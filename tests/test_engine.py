@@ -359,6 +359,14 @@ def test_task_attempt_limit_is_configurable(nano_run):
     assert get_task(state, "TASK-001")["status"] == "escalated"
 
 
+def test_task_zero_attempt_limit_escalates_immediately(nano_run):
+    run, _, _ = nano_run
+    _plan_run(run)
+    state = load_state(run)
+    reject_task(state, "TASK-001", "no retries", max_attempts=0)
+    assert get_task(state, "TASK-001")["status"] == "escalated"
+
+
 def test_task_default_attempt_limit_matches_budget(nano_run):
     run, _, _ = nano_run
     _plan_run(run)

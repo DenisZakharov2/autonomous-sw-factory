@@ -23,6 +23,46 @@ def test_the_verification_cluster_is_its_own_module():
         assert getattr(engine, name) is getattr(verification, name), name
 
 
+def test_the_submit_cluster_is_its_own_module():
+    from factory.engine import submit
+
+    for name in ("submit_work", "artifact_rerecord"):
+        assert getattr(engine, name) is getattr(submit, name), name
+
+
+def test_public_api_imports():
+    from factory.engine import (
+        artifact_rerecord,
+        gate_approve,
+        import_plan,
+        init_run,
+        model_for,
+        next_action,
+        status_summary,
+        submit_work,
+        task_accept,
+        task_claim,
+        task_reject,
+        task_submit,
+    )
+
+    for func in (
+        init_run,
+        next_action,
+        submit_work,
+        artifact_rerecord,
+        import_plan,
+        task_claim,
+        task_submit,
+        task_accept,
+        task_reject,
+        status_summary,
+        model_for,
+        gate_approve,
+    ):
+        assert callable(func)
+
+
 def test_the_names_the_runtime_imports_from_the_package_are_present():
     for name in (
         "VERIFIER",

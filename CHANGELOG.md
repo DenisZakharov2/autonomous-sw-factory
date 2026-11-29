@@ -4,6 +4,17 @@ All notable changes are recorded here. From `1.0.0` the project follows Semantic
 
 ---
 
+## [1.0.22] — 2026-11-29
+
+Продолжение разделения `factory/engine/__init__.py` (engine split шаг 4).
+
+### Рефакторинг
+
+- **`factory/engine/submit.py` (новый).** `submit_work`, `_declared_for_path`, `artifact_rerecord` перенесены из `__init__.py`. `__init__.py` ре-экспортирует публичные имена из `.submit`.
+- **`factory/engine/__init__.py`.** Удалены локальные определения submit-функций и ставшие ненужными импорты. Размер снижен с 594 до 341 строки.
+- **Публичный API не изменился.** Все импорты из `factory.engine` работают как раньше.
+- **Тесты.** Добавлены `test_public_api_imports` и проверка, что submit-кластер живёт в `factory.engine.submit`. Полный прогон: 561/561.
+
 ## [1.0.21] — 2026-11-27
 
 Продолжение разделения `factory/engine/__init__.py` (engine split шаг 3).

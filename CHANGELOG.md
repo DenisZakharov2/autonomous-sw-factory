@@ -4,6 +4,17 @@ All notable changes are recorded here. From `1.0.0` the project follows Semantic
 
 ---
 
+## [1.0.25] — 2026-11-30
+
+Завершение разделения `factory/engine/__init__.py` (engine split шаг 6).
+
+### Рефакторинг
+
+- **`factory/engine/status.py` (новый).** `status_summary` и `model_for` перенесены из `__init__.py` без изменения логики.
+- **`factory/engine/__init__.py`.** Теперь содержит только ре-экспорты и `__all__`, без определений функций. Размер снижен с 165 до 127 строк; все 49 имён `__all__` сохранены.
+- **Публичный API не изменился.** `factory.engine` по-прежнему отдаёт все публичные и приватные имена, которые импортируют CLI, рантайм, UI и тесты.
+- **Тесты.** Добавлен `test_the_status_cluster_is_its_own_module`. Полный прогон: 564/564.
+
 ## [1.0.24] — 2026-11-30
 
 Продолжение разделения `factory/engine/__init__.py` (engine split шаг 5).

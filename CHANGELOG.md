@@ -14,6 +14,7 @@ All notable changes are recorded here. From `1.0.0` the project follows Semantic
 - **`factory/engine/__init__.py`.** Теперь содержит только ре-экспорты и `__all__`, без определений функций. Размер снижен с 165 до 127 строк; все 49 имён `__all__` сохранены.
 - **Публичный API не изменился.** `factory.engine` по-прежнему отдаёт все публичные и приватные имена, которые импортируют CLI, рантайм, UI и тесты.
 - **Тесты.** Добавлен `test_the_status_cluster_is_its_own_module`. Полный прогон: 564/564.
+- **CI.** macOS-джоб переведён с `macos-latest` (arm64 macOS 26) на `macos-15-intel`: при нехватке ёмкости GitHub отменял job в arm64-пуле после 15 минут ожидания.
 
 ## [1.0.24] — 2026-11-30
 

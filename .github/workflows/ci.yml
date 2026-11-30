@@ -23,6 +23,8 @@ jobs:
       fail-fast: false
       matrix:
         # macOS runners are capacity-constrained and flaky; test only latest Python there.
+        # Pin the Intel image instead of `macos-latest`: the arm64 macOS 26 pool
+        # cancels queued jobs after 15 minutes when capacity is exhausted.
         # Ubuntu and Windows test all supported versions for installability coverage.
         include:
           - os: ubuntu-latest
@@ -41,7 +43,7 @@ jobs:
             python-version: "3.12"
           - os: windows-latest
             python-version: "3.13"
-          - os: macos-latest
+          - os: macos-15-intel
             python-version: "3.13"
     steps:
       - uses: actions/checkout@v4

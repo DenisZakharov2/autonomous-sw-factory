@@ -16,7 +16,7 @@ include CONTRIBUTING.md
 recursive-include docs *
 recursive-include eval *
 recursive-include examples *
-recursive-include tests *.py
+recursive-include tests *.py *.json
 recursive-include factory *.yaml *.md *.json *.tmpl
 recursive-include factory/ui/static *
 recursive-include factory/runtime/fixtures *

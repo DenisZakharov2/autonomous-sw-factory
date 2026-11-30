@@ -10,9 +10,12 @@ This file contains the technical details extracted from the main README for deve
 
 ```
 factory/                 # Engine and configs
-  cli.py                 # Commands
+  cli/                   # Commands: one module per subcommand
+    __init__.py          # Parser assembly, main(), error handling
+    common.py            # Shared CLI helpers and executor construction
+    commands/            # doctor, init, run, gate, verify, ...
   journal.py             # Hash chain, locking, state anchor
-  engine.py              # init/next/submit/gate/task
+  engine/                # init/next/submit/gate/task/status clusters
   artifacts.py           # Registry, Markdown/JSON checks
   pipeline.py            # Stages, modes, owners
   quarantine.py          # SkillSpector adapter

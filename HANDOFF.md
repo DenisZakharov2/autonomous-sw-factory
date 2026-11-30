@@ -1,6 +1,6 @@
 # Handoff — план работ и развития Autonomous Software Factory
 
-**Версия репозитория:** 1.0.25
+**Версия репозитория:** 1.0.26
 **Статус:** актуальный план разработки  
 **Авторы:** пользователь + Hermes Agent (совместно, без подрядчиков)  
 **Режим:** не торопимся, но системно и постоянно
@@ -39,7 +39,7 @@
 
 ---
 
-## 3. Текущее состояние (v1.0.25)
+## 3. Текущее состояние (v1.0.26)
 
 | Компонент | Состояние | Замечание |
 |-----------|-----------|-----------|
@@ -50,11 +50,11 @@
 | `factory/engine/submit.py` | Новый файл (v1.0.22) | `submit_work`, `_declared_for_path`, `artifact_rerecord` | Есть |
 | `factory/engine/tasks.py` | Новый файл (v1.0.24) | `import_plan`, `task_claim`, `task_submit`, `task_accept`, `task_reject` | Есть |
 | `factory/engine/status.py` | Новый файл (v1.0.25) | `status_summary`, `model_for` | Есть |
-| `factory/cli.py` | 1202 строки монолит | Нужно разбить на `cli/commands/` | Не начато |
+| `factory/cli/` | Пакет: `__init__.py` + `common.py` + 27 модулей в `commands/` | Задача 1.2 выполнена в v1.0.26; `factory/cli.py` удалён, `python -m factory.cli` сохранён | Готово |
 | `factory/ui/static/index.html` | 2636 строк inline JS + CSS | CSP содержит `unsafe-inline` | Не начато |
 | `factory/engine/gates.py` | Есть | Требует сверки со стейт-машиной мульти-аппрувера | Не начато |
 | `factory/verify.py` vs `factory/engine/verification.py` | Дублирование | Неизвестен source of truth | Не начато |
-| Тесты | 564/564 зелёны | Полный локальный прогон 2026-11-30; CI — после пуша | Обновлено |
+| Тесты | 570/570 зелёны | Полный локальный прогон 2026-11-30; CI — после пуша | Обновлено |
 | JTI-токены для гейтов | Внедрены | `FACTORY_APPROVAL_KEY`required, spent JTI store | Есть |
 | Credential proxy | Есть | E2E интеграционные тесты созданы | Есть |
 
@@ -69,7 +69,7 @@
 | # | Задача | Источник | Критерии готовности |
 |---|--------|----------|---------------------|
 | 1.1 | Разбить `factory/engine/__init__.py` на `lifecycle.py`, `work_order.py`, `next.py`, `submit.py`, `tasks.py`, `status.py` | Аудит раздел 1, `03_engine_split_patch_plan.md` | **Готово.** `lifecycle.py` (v1.0.19) + `work_order.py` (v1.0.20) + `next.py` (v1.0.21) + `submit.py` (v1.0.22) + `tasks.py` (v1.0.24) + `status.py` (v1.0.25) созданы; `__init__.py` 127 строк, содержит только ре-экспорты, публичный API сохранён. |
-| 1.2 | Разбить `factory/cli.py` на `factory/cli/commands/` | Аудит раздел 2, CODE_REVIEW P1 | Каждый subcommand в своём файле, snapshot-тест `--help` проходит |
+| 1.2 | Разбить `factory/cli.py` на `factory/cli/commands/` | Аудит раздел 2, CODE_REVIEW P1 | **Готово (v1.0.26).** `factory/cli.py` (1202 строки) → пакет `factory/cli/` с `common.py` и 27 модулями в `commands/`; каждый subcommand владеет парсером и обработчиком; `python -m factory.cli` и entry point сохранены; снимок CLI-поверхности и тест `--help` добавлены. |
 | 1.3 | Doctor INV-01..08 + проверка консистентности docs ↔ code | Аудит раздел 3, CODE_REVIEW P1, стратегия фаза 1 | `--strict` → ошибки, тест с удалением роли проходит |
 | 1.4 | `factory quickstart` — интерактивный + `--mode --run-id --yes` | DEVELOPMENT_BACKLOG P0-04, стратегия направление A | Валидация run_id с повтором, тест non-interactive |
 | 1.5 | Policy-as-code — реальная интеграция в `gate_approve` (заменить заглушку) | Аудит раздел 9, `04_policy_as_code.md`, стратегия направление B | Тесты pass/fail/missing/invalid schema, политики блокируют approve |

@@ -1,4 +1,4 @@
-# DESIGN.md — концепция Autonomous Software Factory v1.0.23
+# DESIGN.md — концепция Autonomous Software Factory v1.0.24
 
 ## 1. Задача
 

@@ -30,6 +30,19 @@ def test_the_submit_cluster_is_its_own_module():
         assert getattr(engine, name) is getattr(submit, name), name
 
 
+def test_the_tasks_cluster_is_its_own_module():
+    from factory.engine import tasks
+
+    for name in (
+        "import_plan",
+        "task_claim",
+        "task_submit",
+        "task_accept",
+        "task_reject",
+    ):
+        assert getattr(engine, name) is getattr(tasks, name), name
+
+
 def test_public_api_imports():
     from factory.engine import (
         artifact_rerecord,

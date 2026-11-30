@@ -95,7 +95,7 @@ def _next_action(run_id: str, *, root: str | Path | None = None) -> dict[str, An
     if stage["id"] == "s4_build":
         tasks = [task for task in state["tasks"].values() if task.get("stage") == "s4_build"]
         if not tasks:
-            from . import import_plan
+            from .tasks import import_plan
 
             tasks = import_plan(run_id, root=root)
             state = load_state(run_dir)

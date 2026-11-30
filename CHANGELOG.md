@@ -4,6 +4,18 @@ All notable changes are recorded here. From `1.0.0` the project follows Semantic
 
 ---
 
+## [1.0.24] — 2026-11-30
+
+Продолжение разделения `factory/engine/__init__.py` (engine split шаг 5).
+
+### Рефакторинг
+
+- **`factory/engine/tasks.py` (новый).** `import_plan`, `task_claim`, `task_submit`, `task_accept`, `task_reject` перенесены из `__init__.py` без изменения логики. `__init__.py` ре-экспортирует эти имена из `.tasks`.
+- **`factory/engine/__init__.py`.** Удалены локальные определения task-функций и ставшие ненужными импорты. Размер снижен с 341 до 165 строк.
+- **`factory/engine/next.py`.** Ленивый импорт `import_plan` переведён с пакета на `.tasks`, чтобы не создавать цикл через `__init__.py`.
+- **Публичный API не изменился.** Все импорты из `factory.engine` работают как раньше.
+- **Тесты.** Добавлен `test_the_tasks_cluster_is_its_own_module`. Полный прогон: 563/563.
+
 ## [1.0.23] — 2026-11-29
 
 Исправление `reject_task`: `max_attempts=0` больше не трактуется как «не задано».

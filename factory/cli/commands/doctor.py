@@ -1,0 +1,114 @@
+"""`factory doctor` — validate configuration, roles, schemas and templates."""
+from __future__ import annotations
+
+import argparse
+import re
+
+from ... import __version__
+from ...config import PACKAGE_ROOT, project_root
+from ...verify import doctor_report
+from ..common import _print_json
+
+
+def cmd_doctor(args: argparse.Namespace) -> int:
+    report = doctor_report()
+    errors = list(report["errors"])
+    project = project_root()
+    # Only check VERSION/pyproject.toml/LICENSE if FACTORY_ROOT points to
+    # the package's own repository, not a different project.
+    pkg_repo = PACKAGE_ROOT.parent
+    if project == pkg_repo and (project / "pyproject.toml").exists():
+        version_file = project / "VERSION"
+        if version_file.exists() and version_file.read_text(encoding="utf-8").strip() != __version__:
+            errors.append("VERSION does not match factory.__version__")
+        # When using dynamic version from VERSION file, pyproject.toml has a placeholder
+        # Read the actual version from VERSION file for comparison
+        if version_file.exists():
+            actual_version = version_file.read_text(encoding="utf-8").strip()
+            pyproject_text = (project / "pyproject.toml").read_text(encoding="utf-8")
+            m_ver = re.search(r'(?m)^version\s*=\s*"([^"]+)"', pyproject_text)
+            # If pyproject.toml uses dynamic version (placeholder), skip the check
+            if m_ver and m_ver.group(1) != "0.0.0" and m_ver.group(1) != actual_version:
+                errors.append(f"pyproject.toml version ({m_ver.group(1)}) does not match VERSION file ({actual_version})")
+        license_file = project / "LICENSE"
+        if license_file.exists() and "Permission is hereby granted" not in license_file.read_text(encoding="utf-8"):
+            errors.append("LICENSE is missing the MIT grant text")
+    report["errors"] = errors
+    warnings = list(report.get("warnings") or [])
+    if args.json:
+        _print_json(report)
+    else:
+        print(
+            f"roles={report['roles']} templates={report['templates']} schemas={report['schemas']} "
+            f"stages={report['stages']} artifacts={report['artifacts']} modes={','.join(report['modes'])}"
+        )
+        masks = report.get("executor_masks")
+        if masks:
+            print(
+                "executor masks: "
+                f"secret_home={len(masks['secret_home_paths'])} "
+                f"env_deny={len(masks['env_denied'])} "
+                f"env_prefixes={len(masks['env_denied_prefixes'])} "
+                f"env_suffixes={len(masks['env_denied_suffixes'])}"
+            )
+            print("  secret home paths: " + ", ".join(masks["secret_home_paths"]))
+            print("  env denied: " + ", ".join(masks["env_denied"]))
+            print(
+                "  env denied prefixes: "
+                + ", ".join(f"{prefix}*" for prefix in masks["env_denied_prefixes"])
+            )
+            print(
+                "  env denied suffixes: "
+                + ", ".join(f"*{suffix}" for suffix in masks["env_denied_suffixes"])
+            )
+            print(
+                f"  ~/{masks['hermes_home']} pass-through: "
+                + ", ".join(masks["hermes_passthrough"])
+            )
+            print(
+                f"  ~/{masks['hermes_home']} read-only: "
+                + ", ".join(masks["hermes_read_only"])
+            )
+        verify = report.get("host_verify")
+        if verify:
+            state = "available" if verify["available"] else "unavailable (bubblewrap not installed)"
+            print(
+                "host verify: "
+                f"{len(verify['commands'])} allowlisted command(s) "
+                f"timeout={verify['timeout_s']:g}s max={verify['max_commands']} "
+                f"output={verify['output']} required={verify['require_for_pass']} "
+                f"{state}"
+            )
+            for entry in verify["commands"]:
+                print("  " + " ".join(entry))
+        cred_proxy = report.get("credential_proxy")
+        if cred_proxy:
+            if not cred_proxy.get("configured"):
+                print("credential proxy: not configured (add credential_proxy to budget.yaml)")
+            elif cred_proxy.get("error"):
+                print(f"credential proxy: configuration error: {cred_proxy['error']}")
+            elif cred_proxy.get("operator_resolution_failed"):
+                print(f"credential proxy: operator resolution failed: {cred_proxy['operator_resolution_failed']}")
+            else:
+                print(
+                    "credential proxy: "
+                    f"port={cred_proxy['port']} allowlist={len(cred_proxy['allowlist'])} host(s) "
+                    f"upstream={cred_proxy['upstream_host']}{cred_proxy['upstream_path']} "
+                    f"model={cred_proxy['model']} mode={cred_proxy['api_mode']} "
+                    f"transport={cred_proxy['transport']}"
+                )
+        if errors:
+            print("DOCTOR FAILED:")
+            for error in errors:
+                print(f"- {error}")
+        else:
+            print("DOCTOR OK: configuration, roles, schemas, templates and pipeline are consistent.")
+        for warning in warnings:
+            print(f"WARNING: {warning}")
+    return 1 if errors else 0
+
+
+def register(sub: argparse._SubParsersAction) -> None:
+    parser = sub.add_parser("doctor", help="validate config, roles, schemas and templates")
+    parser.add_argument("--json", action="store_true")
+    parser.set_defaults(func=cmd_doctor)

@@ -1,0 +1,127 @@
+"""Helpers shared by the CLI command modules."""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+from ..errors import FactoryError
+
+
+def _print_json(data: object) -> None:
+    print(json.dumps(data, indent=2, ensure_ascii=False))
+
+
+def _runs_root(args: argparse.Namespace) -> Path | None:
+    value = getattr(args, "runs_root", None)
+    return Path(value) if value else None
+
+
+def add_executor_arguments(parser: argparse.ArgumentParser) -> None:
+    """Executor options shared by `factory run` and `factory eval`."""
+    parser.add_argument("--executor", default="fake", choices=["fake", "opencode", "hermes"])
+    parser.add_argument("--executor-model", help="model override handed to the executor CLI")
+    parser.add_argument(
+        "--executor-tools",
+        default="auto",
+        help="Hermes toolsets for a step (`auto`: file, plus terminal on s4_build; `all` keeps the full set)",
+    )
+    parser.add_argument(
+        "--executor-skills",
+        default=None,
+        help="value for Hermes --skills (default: leave the host setting untouched)",
+    )
+    parser.add_argument("--timeout", type=float, default=1800.0, help="per-step timeout in seconds")
+    sandbox = parser.add_mutually_exclusive_group()
+    sandbox.add_argument(
+        "--sandbox",
+        dest="sandbox",
+        action="store_true",
+        default=None,
+        help="wrap the executor in bubblewrap (default for hermes/opencode)",
+    )
+    sandbox.add_argument(
+        "--no-sandbox",
+        dest="sandbox",
+        action="store_false",
+        help="run the executor without the trust boundary (debugging only)",
+    )
+    parser.add_argument("--sandbox-rw", action="append", help="extra path the sandboxed executor may write (repeatable)")
+    parser.add_argument(
+        "--allow-unsafe-no-sandbox",
+        action="store_true",
+        help="allow --no-sandbox together with --executor-user (the control "
+        "plane is left without a boundary; debugging only)",
+    )
+    parser.add_argument(
+        "--executor-user",
+        nargs="?",
+        const="factory-executor",
+        default=None,
+        metavar="USER",
+        help="run the executor as a separate Unix user via the root helper "
+        "(default: factory-executor; one-time `factory setup-executor` required)",
+    )
+    parser.add_argument("--yolo", action="store_true", help="pass --yolo to hermes")
+    parser.add_argument("--reasoning", default="medium", help="reasoning effort passed to hermes")
+    parser.add_argument("--opencode-mode", default="run", choices=["run", "prompt"])
+    parser.add_argument(
+        "--fake-scenario",
+        default="ok",
+        choices=["ok", "break-artifact", "write-state", "escape", "slow", "verification-fail"],
+    )
+
+
+def _build_executor(args: argparse.Namespace):
+    if args.executor == "fake":
+        from ..runtime.fake import FakeExecutor
+
+        return FakeExecutor(scenario=args.fake_scenario)
+    # A real CLI is untrusted code: the sandbox is the trust boundary and is on
+    # unless the operator explicitly turns it off.
+    sandbox = True if args.sandbox is None else bool(args.sandbox)
+    executor_user = getattr(args, "executor_user", None)
+    if not sandbox:
+        if executor_user and not getattr(args, "allow_unsafe_no_sandbox", False):
+            # Without the sandbox the separate user is the only boundary left,
+            # and it is not a boundary for the control plane: the executor can
+            # write the report, the journal and the state.  A warning in
+            # stderr is easy to miss in a log; a refusal is not.
+            raise FactoryError(
+                "--no-sandbox together with --executor-user leaves the control "
+                "plane without a boundary: the executor can write the journal "
+                "and close its own gates. Run with the sandbox, or pass "
+                "--allow-unsafe-no-sandbox if you know what you are doing."
+            )
+        print(
+            "WARNING: --no-sandbox disables the trust boundary; the executor can "
+            "write state.json and close its own gates (tripwire detects it, but "
+            "after the fact).",
+            file=sys.stderr,
+        )
+    if args.executor == "opencode":
+        from ..runtime.opencode import OpenCodeExecutor
+
+        return OpenCodeExecutor(
+            model=args.executor_model,
+            mode=args.opencode_mode,
+            timeout=args.timeout,
+            sandbox=sandbox,
+            read_write=tuple(args.sandbox_rw or ()),
+            executor_user=executor_user,
+        )
+    from ..runtime.hermes import HermesExecutor
+
+    toolset = None if (args.executor_tools or "").strip().lower() in {"", "all"} else args.executor_tools
+    return HermesExecutor(
+        model=args.executor_model,
+        reasoning=args.reasoning,
+        timeout=args.timeout,
+        sandbox=sandbox,
+        read_write=tuple(args.sandbox_rw or ()),
+        yolo=args.yolo,
+        toolset=toolset,
+        skills=args.executor_skills,
+        executor_user=executor_user,
+    )

@@ -1,0 +1,509 @@
+{
+  "commands": [
+    {
+      "name": "doctor",
+      "help": "validate config, roles, schemas and templates",
+      "options": [
+        "--help",
+        "--json",
+        "-h"
+      ],
+      "positionals": [],
+      "handler": "cmd_doctor"
+    },
+    {
+      "name": "setup-executor",
+      "help": "one-time setup for running the executor as a separate Unix user (polkit rule, user, ACLs)",
+      "options": [
+        "--help",
+        "--json",
+        "--user",
+        "-h"
+      ],
+      "positionals": [],
+      "handler": "cmd_setup_executor"
+    },
+    {
+      "name": "init",
+      "help": "create a new isolated run",
+      "options": [
+        "--force",
+        "--help",
+        "--idea",
+        "--json",
+        "--mode",
+        "--run-id",
+        "--runs-root",
+        "-h"
+      ],
+      "positionals": [],
+      "handler": "cmd_init"
+    },
+    {
+      "name": "status",
+      "help": "show run state",
+      "options": [
+        "--help",
+        "--json",
+        "--run-id",
+        "--runs-root",
+        "-h"
+      ],
+      "positionals": [],
+      "handler": "cmd_status"
+    },
+    {
+      "name": "next",
+      "help": "print the next work order as JSON",
+      "options": [
+        "--help",
+        "--run-id",
+        "--runs-root",
+        "-h"
+      ],
+      "positionals": [],
+      "handler": "cmd_next"
+    },
+    {
+      "name": "run",
+      "help": "execute work orders with a runtime executor",
+      "options": [
+        "--allow-unsafe-no-sandbox",
+        "--budget-minutes",
+        "--budget-tokens",
+        "--budget-usd",
+        "--executor",
+        "--executor-model",
+        "--executor-skills",
+        "--executor-tools",
+        "--executor-user",
+        "--fake-scenario",
+        "--help",
+        "--idea",
+        "--json",
+        "--max-steps",
+        "--mode",
+        "--no-init",
+        "--no-sandbox",
+        "--opencode-mode",
+        "--parallel-tasks",
+        "--reasoning",
+        "--run-id",
+        "--runs-root",
+        "--sandbox",
+        "--sandbox-rw",
+        "--timeout",
+        "--yolo",
+        "-h"
+      ],
+      "positionals": [],
+      "handler": "cmd_run"
+    },
+    {
+      "name": "eval",
+      "help": "run the external eval cases against a baseline",
+      "options": [
+        "--allow-unsafe-no-sandbox",
+        "--baseline",
+        "--budget-minutes",
+        "--budget-tokens",
+        "--budget-usd",
+        "--case",
+        "--cases",
+        "--executor",
+        "--executor-model",
+        "--executor-skills",
+        "--executor-tools",
+        "--executor-user",
+        "--fake-scenario",
+        "--help",
+        "--json",
+        "--no-sandbox",
+        "--opencode-mode",
+        "--reasoning",
+        "--runs-root",
+        "--sandbox",
+        "--sandbox-rw",
+        "--stamp",
+        "--timeout",
+        "--update-baseline",
+        "--yolo",
+        "-h"
+      ],
+      "positionals": [],
+      "handler": "cmd_eval"
+    },
+    {
+      "name": "compare",
+      "help": "delta between two runs",
+      "options": [
+        "--help",
+        "--json",
+        "--left",
+        "--right",
+        "--runs-root",
+        "-h"
+      ],
+      "positionals": [],
+      "handler": "cmd_compare"
+    },
+    {
+      "name": "usage",
+      "help": "read-only spend report from a run's runtime/usage.jsonl",
+      "options": [
+        "--by",
+        "--help",
+        "--json",
+        "--run-id",
+        "--runs-root",
+        "-h"
+      ],
+      "positionals": [],
+      "handler": "cmd_usage"
+    },
+    {
+      "name": "submit",
+      "help": "submit artifacts for a stage",
+      "options": [
+        "--artifact",
+        "--help",
+        "--role",
+        "--run-id",
+        "--runs-root",
+        "--stage",
+        "--task-id",
+        "-h"
+      ],
+      "positionals": [],
+      "handler": "cmd_submit"
+    },
+    {
+      "name": "artifact",
+      "help": "artifact commands (re-record an accepted artifact)",
+      "options": [
+        "--evidence",
+        "--help",
+        "--json",
+        "--path",
+        "--reason",
+        "--role",
+        "--run-id",
+        "--runs-root",
+        "-h"
+      ],
+      "positionals": [
+        {
+          "name": "artifact_command",
+          "nargs": null,
+          "choices": [
+            "re-record"
+          ]
+        }
+      ],
+      "handler": "cmd_artifact"
+    },
+    {
+      "name": "task",
+      "help": "task commands",
+      "options": [
+        "--approval-token",
+        "--approver",
+        "--artifact",
+        "--help",
+        "--reason",
+        "--role",
+        "--run-id",
+        "--runs-root",
+        "--task-id",
+        "-h"
+      ],
+      "positionals": [
+        {
+          "name": "task_command",
+          "nargs": null,
+          "choices": [
+            "import",
+            "list",
+            "claim",
+            "submit",
+            "accept",
+            "reject",
+            "reset"
+          ]
+        }
+      ],
+      "handler": "cmd_task"
+    },
+    {
+      "name": "gate",
+      "help": "approve, reject or accept risk on a gate",
+      "options": [
+        "--approval-token",
+        "--approver",
+        "--evidence",
+        "--expires",
+        "--gate",
+        "--help",
+        "--mitigation",
+        "--risk",
+        "--run-id",
+        "--runs-root",
+        "-h"
+      ],
+      "positionals": [
+        {
+          "name": "gate_command",
+          "nargs": null,
+          "choices": [
+            "approve",
+            "reject",
+            "accept-risk"
+          ]
+        }
+      ],
+      "handler": "cmd_gate"
+    },
+    {
+      "name": "approval-token",
+      "help": "mint a short-lived HMAC for one human decision",
+      "options": [
+        "--action",
+        "--approver",
+        "--gate",
+        "--help",
+        "--run-id",
+        "--stage",
+        "--task-id",
+        "--ttl",
+        "-h"
+      ],
+      "positionals": [],
+      "handler": "cmd_approval_token"
+    },
+    {
+      "name": "stage",
+      "help": "stage recovery commands",
+      "options": [
+        "--approval-token",
+        "--approver",
+        "--help",
+        "--reason",
+        "--run-id",
+        "--runs-root",
+        "--stage",
+        "-h"
+      ],
+      "positionals": [
+        {
+          "name": "stage_command",
+          "nargs": null,
+          "choices": [
+            "reset"
+          ]
+        }
+      ],
+      "handler": "cmd_stage"
+    },
+    {
+      "name": "veto",
+      "help": "blocking veto by a role",
+      "options": [
+        "--code",
+        "--evidence",
+        "--help",
+        "--role",
+        "--run-id",
+        "--runs-root",
+        "--stage",
+        "-h"
+      ],
+      "positionals": [],
+      "handler": "cmd_veto"
+    },
+    {
+      "name": "verify",
+      "help": "deterministic run verification",
+      "options": [
+        "--help",
+        "--json",
+        "--key-file",
+        "--require-gate",
+        "--run-id",
+        "--runs-root",
+        "--stage",
+        "--store",
+        "-h"
+      ],
+      "positionals": [],
+      "handler": "cmd_verify"
+    },
+    {
+      "name": "sign",
+      "help": "sign the journal head into a checkpoint store",
+      "options": [
+        "--help",
+        "--json",
+        "--key-file",
+        "--run-id",
+        "--runs-root",
+        "--store",
+        "-h"
+      ],
+      "positionals": [],
+      "handler": "cmd_sign"
+    },
+    {
+      "name": "log",
+      "help": "journal commands",
+      "options": [
+        "--help",
+        "--rebuild",
+        "--run-id",
+        "--runs-root",
+        "-h"
+      ],
+      "positionals": [
+        {
+          "name": "log_command",
+          "nargs": null,
+          "choices": [
+            "verify",
+            "show",
+            "audit"
+          ]
+        }
+      ],
+      "handler": "cmd_log"
+    },
+    {
+      "name": "quarantine",
+      "help": "SkillSpector gate",
+      "options": [
+        "--approved-by",
+        "--commit",
+        "--help",
+        "--license",
+        "--lock",
+        "--min-coverage",
+        "--name",
+        "--no-llm",
+        "--pack",
+        "--run-id",
+        "--runs-root",
+        "--scanner",
+        "--skills-root",
+        "-h"
+      ],
+      "positionals": [
+        {
+          "name": "quarantine_command",
+          "nargs": null,
+          "choices": [
+            "scan",
+            "verify-lock"
+          ]
+        },
+        {
+          "name": "path",
+          "nargs": "?",
+          "choices": null
+        }
+      ],
+      "handler": "cmd_quarantine"
+    },
+    {
+      "name": "trace",
+      "help": "REQ traceability matrix",
+      "options": [
+        "--help",
+        "--json",
+        "--run-id",
+        "--runs-root",
+        "-h"
+      ],
+      "positionals": [],
+      "handler": "cmd_trace"
+    },
+    {
+      "name": "metrics",
+      "help": "compute the eight health metrics",
+      "options": [
+        "--help",
+        "--run-id",
+        "--runs-root",
+        "--write",
+        "-h"
+      ],
+      "positionals": [],
+      "handler": "cmd_metrics"
+    },
+    {
+      "name": "artifacts",
+      "help": "list the artifact registry",
+      "options": [
+        "--help",
+        "--json",
+        "-h"
+      ],
+      "positionals": [],
+      "handler": "cmd_artifacts"
+    },
+    {
+      "name": "models",
+      "help": "show resolved model tiers",
+      "options": [
+        "--help",
+        "-h"
+      ],
+      "positionals": [],
+      "handler": "cmd_models"
+    },
+    {
+      "name": "index",
+      "help": "RAG-индекс репозитория фабрики",
+      "options": [
+        "--help",
+        "--k",
+        "--query",
+        "--rebuild",
+        "-h"
+      ],
+      "positionals": [],
+      "handler": "cmd_index"
+    },
+    {
+      "name": "budget",
+      "help": "show attempt limits and mode budgets",
+      "options": [
+        "--help",
+        "--run-id",
+        "--runs-root",
+        "-h"
+      ],
+      "positionals": [],
+      "handler": "cmd_budget"
+    },
+    {
+      "name": "ui",
+      "help": "serve the read-only dashboard (GET only, 127.0.0.1)",
+      "options": [
+        "--help",
+        "--host",
+        "--open",
+        "--port",
+        "--runs-dir",
+        "-h"
+      ],
+      "positionals": [
+        {
+          "name": "ui_command",
+          "nargs": "?",
+          "choices": [
+            "serve"
+          ]
+        }
+      ],
+      "handler": "cmd_ui"
+    }
+  ]
+}

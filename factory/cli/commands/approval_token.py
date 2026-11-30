@@ -1,0 +1,64 @@
+"""`factory approval-token` — mint a short-lived HMAC for one human decision."""
+from __future__ import annotations
+
+import argparse
+
+from ...engine import approval_key_bytes, make_approval_token
+from ...errors import FactoryError
+
+
+APPROVAL_SUBJECT = {
+    "approve": "gate",
+    "reject": "gate",
+    "accept-risk": "gate",
+    "reset": "stage",
+    "task-reset": "task-id",
+}
+
+
+def cmd_approval_token(args: argparse.Namespace) -> int:
+    key = approval_key_bytes()
+    if key is None:
+        raise FactoryError(
+            "set FACTORY_APPROVAL_KEY (at least 32 bytes) before minting a token"
+        )
+    wanted = APPROVAL_SUBJECT[args.action]
+    given = {
+        "gate": args.gate,
+        "stage": args.stage,
+        "task-id": args.task_id,
+    }
+    if not given[wanted]:
+        raise FactoryError(f"--{wanted} is required for action {args.action!r}")
+    extra = [name for name, value in given.items() if value and name != wanted]
+    if extra:
+        raise FactoryError(
+            f"action {args.action!r} takes only --{wanted}; drop --{', --'.join(extra)}"
+        )
+    subject = given[wanted]
+    token = make_approval_token(
+        key=key,
+        run_id=args.run_id,
+        subject=subject,
+        approver=args.approver,
+        action=args.action,
+        ttl_s=args.ttl,
+    )
+    print(token)
+    return 0
+
+
+def register(sub: argparse._SubParsersAction) -> None:
+    parser = sub.add_parser("approval-token", help="mint a short-lived HMAC for one human decision")
+    parser.add_argument("--run-id", required=True)
+    parser.add_argument("--approver", required=True, help="human:<id>")
+    parser.add_argument(
+        "--action",
+        required=True,
+        choices=["approve", "reject", "accept-risk", "reset", "task-reset"],
+    )
+    parser.add_argument("--gate", help="gate id for approve, reject and accept-risk")
+    parser.add_argument("--stage", help="stage id for reset")
+    parser.add_argument("--task-id", help="task id for task-reset")
+    parser.add_argument("--ttl", type=int, default=900, help="lifetime in seconds, at most 24h")
+    parser.set_defaults(func=cmd_approval_token)

@@ -4,6 +4,23 @@ All notable changes are recorded here. From `1.0.0` the project follows Semantic
 
 ---
 
+## [1.0.26] — 2026-11-30
+
+Завершение разделения `factory/cli.py` (CLI split, задача 1.2).
+
+### Рефакторинг
+
+- **`factory/cli/` (новый пакет).** Монолитный `factory/cli.py` (1202 строки) разложен на пакет: `__init__.py` собирает парсер и обрабатывает ошибки, `common.py` хранит общие helper’ы (`_print_json`, `_runs_root`, `add_executor_arguments`, `_build_executor`), `commands/` — по одному модулю на каждый из 27 subcommand’ов.
+- **Каждый subcommand владеет своим парсером и обработчиком.** Модуль `factory/cli/commands/<name>.py` экспортирует `register(sub)` и `cmd_<name>`; список `COMMANDS` задаёт порядок `factory --help`.
+- **`python -m factory.cli` сохранён** через `factory/cli/__main__.py`; entry point `factory = "factory.cli:main"` не изменился.
+- **Публичная поверхность CLI не изменилась.** Те же 27 команд, те же флаги и обработчики; `factory.cli` по-прежнему ре-экспортирует `build_parser`, `main`, `cmd_*`, `_build_executor` и `_print_json`.
+- **Документация.** `TECHNICAL.md` и `TECHNICAL_README.md` показывают новую структуру `factory/cli/`.
+
+### Тесты
+
+- **`tests/test_cli_layout.py` (новый).** Каждый модуль владеет ровно одной командой; список модулей на диске совпадает с `COMMANDS`; порядок команд зафиксирован; снимок CLI-поверхности (`tests/snapshots/cli_surface.json`); `--help` перечисляет все команды; старые импорты из `factory.cli` продолжают работать.
+- **Полный прогон:** 570/570.
+
 ## [1.0.25] — 2026-11-30
 
 Завершение разделения `factory/engine/__init__.py` (engine split шаг 6).

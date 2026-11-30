@@ -4,6 +4,15 @@ All notable changes are recorded here. From `1.0.0` the project follows Semantic
 
 ---
 
+## [1.0.23] — 2026-11-29
+
+Исправление `reject_task`: `max_attempts=0` больше не трактуется как «не задано».
+
+### Исправления
+
+- **`factory/state.py`.** Вместо `max_attempts or default` используется явная проверка `max_attempts is None`. Нулевой лимит теперь означает «эскалировать после первого отказа», а не «взять `default_max_attempts` из бюджета».
+- **Тесты.** Добавлен `test_task_zero_attempt_limit_escalates_immediately`. Полный прогон: 562/562.
+
 ## [1.0.22] — 2026-11-29
 
 Продолжение разделения `factory/engine/__init__.py` (engine split шаг 4).

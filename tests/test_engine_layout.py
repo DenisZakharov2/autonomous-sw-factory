@@ -43,6 +43,13 @@ def test_the_tasks_cluster_is_its_own_module():
         assert getattr(engine, name) is getattr(tasks, name), name
 
 
+def test_the_status_cluster_is_its_own_module():
+    from factory.engine import status
+
+    for name in ("status_summary", "model_for"):
+        assert getattr(engine, name) is getattr(status, name), name
+
+
 def test_public_api_imports():
     from factory.engine import (
         artifact_rerecord,

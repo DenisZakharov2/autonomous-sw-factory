@@ -75,7 +75,7 @@ def _doctor_report(errors=None):
         "warnings": [],
         "roles": 22,
         "templates": 39,
-        "schemas": 13,
+        "schemas": 14,
         "stages": 13,
         "artifacts": 44,
         "modes": ["nano"],

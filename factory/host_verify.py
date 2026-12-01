@@ -277,6 +277,23 @@ def _run(argv: list[str], run_dir: Path, timeout: float) -> tuple[int | None, st
     return completed.returncode, output, None
 
 
+def is_allowlisted(argv: list[str], commands: list[list[str]] | None = None) -> bool:
+    """Does argv start with an operator allowlist prefix?
+
+    Gate policies use the same fence as report replay: an operator config file
+    never turns into an arbitrary command runner just because it is trusted.
+    """
+    prefixes = config()["commands"] if commands is None else commands
+    return any(_matches(argv, prefix) for prefix in prefixes)
+
+
+def run_command(
+    argv: list[str], run_dir: Path, timeout: float | None = None
+) -> tuple[int | None, str, str | None]:
+    """Run one argv in the verification sandbox (see `_run`)."""
+    return _run(argv, run_dir, float(timeout) if timeout is not None else config()["timeout_s"])
+
+
 def replay_report(
     report_path: Path,
     run_dir: Path,

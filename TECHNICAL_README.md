@@ -51,7 +51,7 @@ factory/                 # Engine and configs
     worktree.py          # Parallel s4_build tasks in git worktrees
     fixtures/nano/       # Reference artifacts for fake
   roles/                 # 22 role cards
-  schemas/               # 13 JSON schemas
+  schemas/               # 14 JSON schemas
   templates/             # 39 templates
   pipeline.yaml          # Stage graph and modes
   artifacts.yaml         # Artifact registry
@@ -110,6 +110,10 @@ Since `0.2.0` this contract is executed by `factory run`: it receives the order,
 - **Verifier gates:** `gate_s15`, `gate_s2`, `gate_s3`, `gate_s4`, `gate_s5`, `gate_s6`, `gate_s8`.
 
 A gate closes only after `factory verify`, which checks schemas, journal, state, artifacts, REQ parity, and plan coverage.
+
+### Operator gate policies
+
+An operator may add rules of its own in `factory/policies.yaml` (or point `FACTORY_POLICIES_FILE` at a copy). The file is outside the run, so the executor sandbox cannot rewrite it. Two policy types are supported: `required_sections` (an artifact must contain named headings) and `command` (an argv is replayed in the verification sandbox, with the same `budget.yaml verify_commands` allowlist used for report replay). A `required: true` failure blocks `gate approve` with a `VerificationError`; a `required: false` failure is recorded in the gate evidence only. With no policies file, behaviour is unchanged. See `factory/policies.example.yaml` for a complete example.
 
 ---
 

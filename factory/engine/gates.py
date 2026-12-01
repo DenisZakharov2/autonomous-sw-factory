@@ -17,6 +17,7 @@ from ..errors import RunError, VerificationError
 from ..journal import read_events, record_event, run_lock
 from ..paths import run_dir as safe_run_dir, validate_task_id
 from ..pipeline import effective_roles
+from ..policies import evaluate_policies
 from ..state import (
     find_stage,
     gate_record,
@@ -272,6 +273,16 @@ def gate_approve(
                 evidence=[f"gate {gate_id} approval"],
             )
             evidence = list(evidence) + [f"VERIFY {verify_event['event_id']}"]
+        # Operator policies are evaluated after all built-in gates and before
+        # the decision is recorded.  A required failure is a VerificationError,
+        # not a journaled FAIL: the gate never closes and the stage stays in
+        # review for rework.  Optional failures are recorded as evidence only.
+        policy_result = evaluate_policies(run_dir, gate_id, registry=registry)
+        if not policy_result.ok:
+            raise VerificationError(
+                "gate policies failed:\n- " + "\n- ".join(policy_result.failures)
+            )
+        evidence = list(evidence) + policy_result.evidence
         entries = _stage_entries(run_dir, stage, pipeline, registry, state)
         prepared_plan = _prepare_plan(run_dir, state) if stage["id"] == "s3_plan" else None
         gate_record(state, stage, status="approved", decided_by=approver, evidence=evidence)

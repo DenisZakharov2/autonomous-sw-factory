@@ -1,0 +1,41 @@
+# Example gate policies. Copy to factory/policies.yaml (or point
+# FACTORY_POLICIES_FILE at your copy) to activate them.
+#
+# With no policies.yaml the factory behaves exactly as before: gate_approve
+# relies on verify_run and the independent verifier's report only.
+#
+# A policy may be `required: true` (the default) — its failure blocks the gate
+# with VerificationError — or `required: false`, which only records the failure
+# in the gate evidence.  Command argv must start with an entry from
+# budget.yaml verify_commands; commands run in the verification sandbox.
+schema_version: "1.0"
+policies:
+  gate_s5:
+    - id: product_suite
+      type: command
+      argv: ["python3", "-m", "pytest", "-q"]
+      timeout_s: 180
+      expected_exit: 0
+      required: true
+    - id: acceptance_sections
+      type: required_sections
+      artifact: acceptance
+      sections:
+        - "## Verdict"
+        - "## Covered Requirements"
+      required: true
+  gate_s7:
+    - id: release_notes_present
+      type: required_sections
+      artifact: release_notes
+      sections:
+        - "## Changes"
+        - "## Rollback"
+      required: true
+  gate_s6:
+    - id: bandit_advisory
+      type: command
+      argv: ["pytest", "-q"]
+      timeout_s: 60
+      expected_exit: 0
+      required: false

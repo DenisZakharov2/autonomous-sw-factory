@@ -22,7 +22,7 @@ from .config import PACKAGE_ROOT, load_artifacts, load_pipeline
 
 EXPECTED_STAGES = 13
 EXPECTED_ROLES = 22
-EXPECTED_SCHEMAS = 13
+EXPECTED_SCHEMAS = 14
 EXPECTED_TEMPLATES = 39
 
 ERROR = "error"

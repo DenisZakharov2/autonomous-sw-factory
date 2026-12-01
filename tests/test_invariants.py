@@ -19,6 +19,7 @@ from factory.config import PACKAGE_ROOT
 from factory.invariants import (
     ERROR,
     EXPECTED_ROLES,
+    EXPECTED_SCHEMAS,
     WARNING,
     check_invariants,
     docs_consistency_errors,
@@ -46,7 +47,13 @@ def _minimal_registry(template: str = "templates/a.tmpl") -> dict:
 DECLARED_ROLES = ("00-orchestrator", "12-fullstack-developer")
 
 
-def _package(tmp_path: Path, *, roles: int = EXPECTED_ROLES, schemas: int = 13, templates: int = 39) -> Path:
+def _package(
+    tmp_path: Path,
+    *,
+    roles: int = EXPECTED_ROLES,
+    schemas: int = EXPECTED_SCHEMAS,
+    templates: int = 39,
+) -> Path:
     root = tmp_path / "factory"
     (root / "roles").mkdir(parents=True)
     (root / "schemas").mkdir()
@@ -92,7 +99,7 @@ def test_inv_02_counts_role_cards(tmp_path):
 
 
 def test_inv_03_counts_schemas(tmp_path):
-    root = _package(tmp_path, schemas=12)
+    root = _package(tmp_path, schemas=EXPECTED_SCHEMAS - 1)
     findings = check_invariants(root, _minimal_pipeline(), _minimal_registry())
     assert "INV-03" in _ids(findings)
 
@@ -180,7 +187,7 @@ def test_strict_json_reports_ok_false(monkeypatch, capsys):
     monkeypatch.setattr(
         doctor_module,
         "doctor_report",
-        lambda: {"roles": 22, "templates": 39, "schemas": 13, "stages": 13,
+        lambda: {"roles": 22, "templates": 39, "schemas": 14, "stages": 13,
                  "artifacts": 44, "modes": ["nano"], "errors": [],
                  "warnings": ["inventory drift"], "invariants": []},
     )
@@ -195,6 +202,6 @@ def test_the_invariant_ids_are_the_documented_ones():
 
     assert invariants.EXPECTED_STAGES == 13
     assert invariants.EXPECTED_ROLES == 22
-    assert invariants.EXPECTED_SCHEMAS == 13
+    assert invariants.EXPECTED_SCHEMAS == 14
     assert invariants.EXPECTED_TEMPLATES == 39
     assert yaml.safe_load((PACKAGE_ROOT / "pipeline.yaml").read_text(encoding="utf-8"))

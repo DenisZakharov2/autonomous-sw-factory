@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Gate policies",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "policies"],
+  "properties": {
+    "schema_version": {"const": "1.0"},
+    "policies": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "array",
+        "items": {"$ref": "#/$defs/policy"}
+      }
+    }
+  },
+  "$defs": {
+    "policy": {
+      "oneOf": [
+        {"$ref": "#/$defs/command_policy"},
+        {"$ref": "#/$defs/sections_policy"}
+      ]
+    },
+    "command_policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "type", "argv"],
+      "properties": {
+        "id": {"type": "string", "minLength": 1, "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$"},
+        "type": {"const": "command"},
+        "argv": {
+          "type": "array",
+          "items": {"type": "string", "minLength": 1},
+          "minItems": 1
+        },
+        "timeout_s": {"type": "number", "exclusiveMinimum": 0, "maximum": 7200},
+        "expected_exit": {"type": "integer", "minimum": 0, "maximum": 255},
+        "required": {"type": "boolean"},
+        "cwd_relative": {"type": "string", "minLength": 1}
+      }
+    },
+    "sections_policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "type", "artifact", "sections"],
+      "properties": {
+        "id": {"type": "string", "minLength": 1, "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$"},
+        "type": {"const": "required_sections"},
+        "artifact": {"type": "string", "minLength": 1},
+        "sections": {
+          "type": "array",
+          "items": {"type": "string", "minLength": 1},
+          "minItems": 1
+        },
+        "required": {"type": "boolean"}
+      }
+    }
+  }
+}

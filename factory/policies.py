@@ -1,0 +1,182 @@
+"""Operator-defined gate policies, evaluated before a gate can close.
+
+A gate's `verify` checks the shape of artifacts and the journal.  An operator
+may also want a policy of its own: "gate_s7 may close only if the acceptance
+report has a Verdict section" or "gate_s5 may close only if the product suite
+passes".  Those rules live in `factory/policies.yaml`, outside the run, where
+the executor sandbox cannot write to them.
+
+Two kinds of policy are supported:
+
+* `required_sections` — an artifact must contain the named Markdown headings.
+  This reuses `artifacts.check_sections`, the same check the registry applies.
+* `command` — an argv is re-run in the verification sandbox (`host_verify`),
+  with the same `budget.yaml verify_commands` allowlist that gates report
+  replay.  A required command that cannot be replayed fails closed.
+
+There is no policies.yaml in the shipped package, so the default behaviour is
+unchanged: no policy is active until an operator writes one.  A malformed file
+is never silently ignored — it is a doctor error and a gate failure.
+"""
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from .artifacts import check_sections
+from .config import (
+    PACKAGE_ROOT,
+    SCHEMA_DIR,
+    _read_yaml,
+    load_artifacts,
+    load_json,
+    validate_instance,
+)
+from .errors import ConfigError
+
+POLICIES_FILE_ENV = "FACTORY_POLICIES_FILE"
+DEFAULT_POLICIES_FILE = PACKAGE_ROOT / "policies.yaml"
+
+
+@dataclass
+class PolicyResult:
+    """Blocking failures, advisory warnings and journal evidence for one gate."""
+
+    failures: list[str] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
+    evidence: list[str] = field(default_factory=list)
+
+    @property
+    def ok(self) -> bool:
+        return not self.failures
+
+
+def policies_path(path: str | Path | None = None) -> Path:
+    """Where the operator's policies live; an explicit path wins over the env."""
+    if path is not None:
+        return Path(path).expanduser()
+    env = os.environ.get(POLICIES_FILE_ENV)
+    if env and env.strip():
+        return Path(env.strip()).expanduser()
+    return DEFAULT_POLICIES_FILE
+
+
+def load_policies(path: str | Path | None = None) -> dict[str, Any]:
+    """Load and validate policies.yaml; an absent file means no policies."""
+    target = policies_path(path)
+    if not target.is_file():
+        return {"schema_version": "1.0", "policies": {}}
+    data = _read_yaml(target)
+    schema = load_json(SCHEMA_DIR / "policies.schema.json")
+    validate_instance(data, schema, str(target))
+    return data
+
+
+def policies_config_errors(path: str | Path | None = None) -> list[str]:
+    """Doctor-facing validation: a malformed policy file is an error."""
+    try:
+        load_policies(path)
+    except ConfigError as exc:
+        return [str(exc)]
+    return []
+
+
+def _safe_relative(raw: str) -> str | None:
+    """A cwd_relative must stay inside the run and never escape it."""
+    if Path(raw).is_absolute():
+        return None
+    parts = Path(raw).parts
+    if ".." in parts:
+        return None
+    return str(Path(*parts)) if parts else "."
+
+
+def _eval_command(run_dir: Path, policy: dict[str, Any]) -> list[str]:
+    # Imported lazily: host_verify pulls in factory.runtime, which imports the
+    # engine back.  At call time the engine is fully loaded; at module import
+    # time it is not (gates imports policies).
+    from .host_verify import is_allowlisted, run_command
+    from .runtime.sandbox import sandbox_available
+
+    pid = str(policy["id"])
+    argv = [str(token) for token in policy["argv"]]
+    if not is_allowlisted(argv):
+        return [
+            f"{pid}: argv {argv!r} is not allowed by budget.yaml verify_commands"
+        ]
+    if not sandbox_available():
+        # A required command policy must not turn into "no policy ran" on a
+        # machine without bubblewrap.  Optional callers downgrade this to a
+        # warning, but the check is still reported.
+        return [f"{pid}: bubblewrap is unavailable; the command cannot be replayed"]
+    cwd_relative = _safe_relative(str(policy.get("cwd_relative", ".")))
+    if cwd_relative is None:
+        return [f"{pid}: cwd_relative must be a relative path inside the run"]
+    timeout = float(policy.get("timeout_s", 60))
+    expected = int(policy.get("expected_exit", 0))
+    exit_code, output, problem = run_command(argv, run_dir / cwd_relative, timeout)
+    if problem is not None:
+        return [f"{pid}: command {argv!r} could not run: {problem}"]
+    if exit_code != expected:
+        tail = " | ".join(output.splitlines()[-3:])[:400]
+        return [
+            f"{pid}: command {argv!r} exited {exit_code}, expected {expected}"
+            + (f"; output: {tail}" if tail else "")
+        ]
+    return []
+
+
+def _eval_sections(
+    run_dir: Path, policy: dict[str, Any], registry: dict[str, Any] | None
+) -> list[str]:
+    pid = str(policy["id"])
+    artifact_id = str(policy["artifact"])
+    entries = (registry or load_artifacts()).get("artifacts", {})
+    spec = entries.get(artifact_id) or {}
+    raw = str(spec.get("path") or f"artifacts/{artifact_id}")
+    if "{" in raw:
+        raw = f"artifacts/{artifact_id}"
+    target = (run_dir / raw).resolve()
+    if not target.is_relative_to(run_dir.resolve()):
+        return [f"{pid}: artifact path escapes the run: {raw}"]
+    if not target.is_file():
+        return [f"{pid}: artifact is missing: {raw}"]
+    try:
+        text = target.read_text(encoding="utf-8", errors="replace")
+    except OSError as exc:
+        return [f"{pid}: cannot read {raw}: {exc}"]
+    missing = check_sections(text, [str(section) for section in policy["sections"]])
+    if missing:
+        return [f"{pid}: {raw} is missing sections {missing}"]
+    return []
+
+
+def evaluate_policies(
+    run_dir: Path,
+    gate_id: str,
+    *,
+    path: str | Path | None = None,
+    registry: dict[str, Any] | None = None,
+) -> PolicyResult:
+    """Evaluate every policy declared for `gate_id` in the operator's file."""
+    data = load_policies(path)
+    policies = data.get("policies", {}).get(gate_id, []) or []
+    result = PolicyResult()
+    for policy in policies:
+        pid = str(policy["id"])
+        required = bool(policy.get("required", True))
+        if policy["type"] == "command":
+            failures = _eval_command(run_dir, policy)
+            detail = " ".join(str(token) for token in policy["argv"])
+        else:
+            failures = _eval_sections(run_dir, policy, registry)
+            detail = str(policy["artifact"])
+        if failures:
+            (result.failures if required else result.warnings).extend(failures)
+            status = "FAIL" if required else "WARN"
+        else:
+            status = "PASS"
+        result.evidence.append(f"policy {pid} ({policy['type']}, {detail}): {status}")
+    return result

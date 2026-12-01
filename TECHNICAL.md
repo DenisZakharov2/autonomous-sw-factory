@@ -51,7 +51,7 @@ factory/                 # Engine and configs
     worktree.py          # Parallel s4_build tasks in git worktrees
     fixtures/nano/       # Reference artifacts for fake
   roles/                 # 22 role cards
-  schemas/               # 13 JSON schemas
+  schemas/               # 14 JSON schemas
   templates/             # 39 templates
   pipeline.yaml          # Stage graph and modes
   artifacts.yaml         # Artifact registry

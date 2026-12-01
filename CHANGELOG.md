@@ -4,6 +4,24 @@ All notable changes are recorded here. From `1.0.0` the project follows Semantic
 
 ---
 
+## [1.0.28] — 2026-12-01
+
+Фаза 1: Policy-as-code для гейтов (задача 1.5).
+
+### Новое
+
+- **`factory/policies.py` (новый).** Загрузка и валидация `factory/policies.yaml` (или `FACTORY_POLICIES_FILE`) по `factory/schemas/policies.schema.json` (14-я схема). Два типа политик: `required_sections` (проверка заголовков артефакта через `artifacts.check_sections`) и `command` (argv перезапускается в песочнице `host_verify` с тем же allowlist `budget.yaml verify_commands`). Файл лежит вне прогона — исполнитель не может его переписать.
+- **`gate_approve` теперь оценивает политики.** Required-политика с нарушением блокирует гейт через `VerificationError` до записи решения; optional (`required: false`) — попадает только в evidence гейта. Без файла политик поведение не меняется.
+- **`factory/policies.example.yaml` (новый).** Готовый пример с обоими типами политик; проходит валидацию по схеме.
+- **`factory doctor` проверяет политики.** Битой конфиг — ошибка, а не тихое игнорирование.
+- **`host_verify.is_allowlisted()` / `run_command()` (новые публичные хелперы).** Политики переиспользуют ту же границу, что и replay отчёта верификатора.
+
+### Тесты
+
+- **`tests/test_policies.py` (новый, 10 тестов).** Валидация примера и невалидной схемы, отсутствующий файл, pass/fail/missing артефакт, optional-предупреждение, отказ не-allowlisted argv, pass/fail/отсутствие bwrap для команд, реальная интеграция с `gate_approve` (блокировка и evidence в журнале).
+- **`tests/test_invariants.py`.** Ожидаемое число схем 13 → 14.
+- **Полный прогон:** 597/597, `ruff check` чист, `factory doctor` → DOCTOR OK.
+
 ## [1.0.27] — 2026-12-01
 
 Фаза 1: doctor инварианты и quickstart (задачи 1.3, 1.4).

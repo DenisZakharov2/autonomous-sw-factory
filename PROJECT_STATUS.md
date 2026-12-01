@@ -1,10 +1,10 @@
 # PROJECT_STATUS — снимок состояния проекта
 
 **Дата снимка:** 2026-12-01  
-**Версия:** 1.0.27 (незакоммиченные изменения: задачи 1.3 и 1.4)  
-**Коммит `main`:** `2a2381e` (`refactor: CLI split — one module per subcommand (#6)`)  
-**Последний релиз:** [v1.0.26 — CLI split: one module per subcommand](https://github.com/DenisZakharov2/autonomous-sw-factory/releases/tag/v1.0.26)  
-**Состояние репозитория:** незакоммиченные изменения в рабочем дереве (задачи 1.3 и 1.4); PR и релиз v1.0.27 — после пуша.
+**Версия:** 1.0.28 (незакоммиченные изменения: задача 1.5)  
+**Коммит `main`:** `8721661` (`feat: doctor invariants and guided quickstart (v1.0.27) (#7)`)  
+**Последний релиз:** [v1.0.27 — Doctor invariants & guided quickstart](https://github.com/DenisZakharov2/autonomous-sw-factory/releases/tag/v1.0.27)  
+**Состояние репозитория:** незакоммиченные изменения в рабочем дереве (задача 1.5); PR и релиз v1.0.28 — после пуша.
 
 > Это снимок «как есть» на указанную дату. Плановый документ — `HANDOFF.md`, история изменений — `CHANGELOG.md`.
 
@@ -14,9 +14,9 @@
 
 - **CLI split завершён:** монолитный `factory/cli.py` (1202 строки) разложен на пакет `factory/cli/` — `__init__.py` собирает парсер, `common.py` держит общие helper’ы, `commands/` содержит по модулю на каждый из 27 subcommand’ов.
 - **Поверхность CLI не изменилась:** те же 27 команд, флаги и обработчики; `python -m factory.cli` и entry point `factory.cli:main` работают как раньше.
-- **Тесты:** 584/584 зелёные локально (включая задачи 1.3 и 1.4); CI — после пуша.
-- **Последний релиз:** `v1.0.26`; тег запушен, GitHub Release опубликован. v1.0.27 — после пуша.
-- **Что сделать дальше по плану:** задача 1.5 — Policy-as-code в `gate_approve`.
+- **Тесты:** 597/597 зелёные локально (включая задачу 1.5); CI — после пуша.
+- **Последний релиз:** `v1.0.27`; тег запушен, GitHub Release опубликован. v1.0.28 — после пуша.
+- **Что сделать дальше по плану:** задача 1.6 — SBOM на стадии `s6_security`.
 
 ---
 
@@ -54,7 +54,7 @@
 
 ### 2.3. Базовые возможности проекта
 
-- **Процесс:** 13 стадий от `s_in`/`s00_intake` до `s9_learn`, 22 ролевые карты, 4 режима (`nano`, `standard`, `enterprise`, `brownfield`), 39 шаблонов и 13 схем.
+- **Процесс:** 13 стадий от `s_in`/`s00_intake` до `s9_learn`, 22 ролевые карты, 4 режима (`nano`, `standard`, `enterprise`, `brownfield`), 39 шаблонов и 14 схем.
 - **Движок:** `factory init`, `next`, `submit`, `gate`, `verify`, `task`, `quarantine`, `trace`, `metrics`, `usage`, `doctor`.
 - **Рантайм:** `factory run` с исполнителями `fake`, `hermes`, `opencode`; реальные CLI работают в песочнице `bwrap`.
 - **Безопасность:** JTI-токены для человеческих гейтов, `FACTORY_APPROVAL_KEY`, spent-JTI store; credential proxy с allowlist и одноразовым токеном; хост повторяет проверки верификатора в отдельном `bwrap`.
@@ -67,8 +67,8 @@
 
 | Проверка | Результат |
 |---|---|
-| Локальный pytest | **584/584 passed**, 2026-12-01 |
-| Pytest из распакованного sdist | **584/584 passed** (после сборки v1.0.27) |
+| Локальный pytest | **597/597 passed**, 2026-12-01 |
+| Pytest из распакованного sdist | **597/597 passed** (после сборки v1.0.28) |
 | Ruff | `ruff check factory/ tests/` — чисто |
 | Doctor | `factory doctor` → `DOCTOR OK` |
 | CI на PR #6 | run [46522517669](https://github.com/DenisZakharov2/autonomous-sw-factory/actions/runs/46522517669) — success, 13/13 |
@@ -90,7 +90,7 @@
 | 1.2 | Разбить `factory/cli.py` на `factory/cli/commands/` | ✅ **Готово** (1.0.26) | 27 модулей; снимок CLI-поверхности и тест `--help` |
 | 1.3 | Doctor INV-01..08 + проверка консистентности docs ↔ code + `--strict` | ✅ **Готово** (1.0.26) | `factory/invariants.py` с INV-01..08 и DOC-01/DOC-02; `--strict` повышает warnings до ошибок; `factory doctor --strict` → `DOCTOR OK`; 570 тестов зелёны |
 | 1.4 | `factory quickstart` — интерактивный и `--mode --run-id --yes` | ⏳ Не начато | Валидация `run_id` с повтором; тест non-interactive |
-| 1.5 | Policy-as-code — реальная интеграция в `gate_approve` | ⏳ Не начато | Тесты pass/fail/missing/invalid schema; политики блокируют approve |
+| 1.5 | Policy-as-code — реальная интеграция в `gate_approve` | ✅ **Готово** (1.0.28, незакоммичено) | `factory/policies.py` + схема + пример; sandbox/allowlist; 10 тестов; required блокирует approve |
 | 1.6 | SBOM на стадии `s6_security` | ⏳ Не начато | Артефакт в `artifacts.yaml`; 2 способа генерации; верификатор структуры |
 | 1.7 | UI CSP — вынос JS/CSS, nonce, удаление `unsafe-inline` | ⏳ Не начато | Тест наличия nonce; `unsafe-inline` отсутствует в CSP |
 
@@ -131,21 +131,22 @@
 
 ## 4. Ближайший рекомендуемый шаг
 
-**Задача 1.5 — Policy-as-code — реальная интеграция в `gate_approve`.**
+**Задача 1.6 — SBOM на стадии `s6_security`.**
 
-Задачи 1.1–1.4 завершены (1.3 и 1.4 — в незакоммиченном дереве, версия 1.0.27). Остаток Фазы 1: политики блокируют approve, UI без `unsafe-inline`.
+Задачи 1.1–1.5 завершены (1.5 — в незакоммиченном дереве, версия 1.0.28). Остаток Фазы 1: SBOM и UI без `unsafe-inline`.
 
 Порядок работы:
 
-1. Создать ветку `feat/policy-as-code`.
-2. Реализовать по `Audit4/04_policy_as_code.md` (и разделу 9 `IMPLEMENTATION_GUIDE.md`): `factory/schemas/policies.schema.json`, `factory/policies.py`, пример `policies.example.yaml`.
-3. Интегрировать `evaluate_policies(run_dir, gate_id)` в `factory/engine/gates.py` перед финальным approve; required-политика с failure блокирует approve с внятным `VerificationError`.
-4. Тесты: pass, fail, missing file, invalid schema (по критерию DoD).
-5. Прогнать `pytest`, `ruff check factory/ tests/`, `factory doctor --strict`.
-6. Обновить `CHANGELOG.md`, `HANDOFF.md`, `PROJECT_STATUS.md`.
-7. Отдельный PR → зелёный CI → squash-merge → тег и GitHub Release.
+1. Создать ветку `feat/sbom`.
+2. Объявить артефакт `sbom` в `factory/artifacts.yaml` для `s6_security` (владелец `16-security-engineer`); добавить JSON-схему/шаблон при необходимости.
+3. Документировать два способа генерации: `cyclonedx-py environment` и `syft dir:. -o cyclonedx-json`.
+4. Верификатор проверяет базовую структуру CycloneDX (`bomFormat`, `specVersion`, `components`), расширить `artifacts.validate_stage`.
+5. Тесты: валидный/битый SBOM, отсутствующий файл, оба способа генерации в документации.
+6. Прогнать `pytest`, `ruff check factory/ tests/`, `factory doctor`.
+7. Обновить `CHANGELOG.md`, `HANDOFF.md`, `PROJECT_STATUS.md`, поднять версию до `1.0.29`.
+8. Отдельный PR → зелёный CI → squash-merge → тег и GitHub Release.
 
-После 1.5 логично брать 1.6 (SBOM) и 1.7 (UI CSP).
+После 1.6 логично брать 1.7 (UI CSP).
 
 ---
 

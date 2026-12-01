@@ -823,6 +823,9 @@ def doctor_report() -> dict[str, Any]:
     errors.extend(validate_roles())
     errors.extend(validate_schemas())
     errors.extend(validate_templates())
+    from .policies import policies_config_errors
+
+    errors.extend(policies_config_errors())
     errors.extend(_check_resource_limits())
     for mode in sorted(pipeline["modes"]):
         try:

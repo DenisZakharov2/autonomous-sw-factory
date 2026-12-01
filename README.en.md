@@ -2,13 +2,13 @@
 
 [![CI](https://github.com/DenisZakharov2/autonomous-sw-factory/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/DenisZakharov2/autonomous-sw-factory/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-1.0.27-blue.svg)](https://github.com/DenisZakharov2/autonomous-sw-factory/releases/tag/v1.0.27)
+[![Version](https://img.shields.io/badge/version-1.0.28-blue.svg)](https://github.com/DenisZakharov2/autonomous-sw-factory/releases/tag/v1.0.28)
 
 [Русский README](README.md) · [License](LICENSE) · [Reference run](examples/nano-todo/) · [Technical docs](TECHNICAL.md) · [Quick start](docs/quickstart.md)
 
 ---
 
-**Version 1.0.27.**
+**Version 1.0.28.**
 
 ## What this is in plain words
 
@@ -80,7 +80,7 @@ Start with `nano` — it's the simplest way to see how it all works on a live ex
 - **Independent verifier** — PASS only from `02-independent-verifier`; human can accept risk as separate event
 - **Skill quarantine** — SkillSpector with fail-closed and hash lock before installing third-party skills
 - **Run dashboard** — `factory ui`: local read-only console, 9 panels, free grid, CSV/`.xlsx` export, run comparison
-- **39 templates and 13 JSON schemas** — templates never pre-fill PASS
+- **39 templates and 14 JSON schemas** — templates never pre-fill PASS
 - **Reference run** — `examples/nano-todo/`: 49 events, 2 tasks, 3 requirements with tests, every stage accepted, product runs
 
 Numbers: 4 modes (all 4 exercised on real runs), 6 reference cases, 464 tests, CI on Ubuntu, macOS, Windows (Python 3.10–3.13).

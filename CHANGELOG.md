@@ -4,6 +4,30 @@ All notable changes are recorded here. From `1.0.0` the project follows Semantic
 
 ---
 
+## [1.0.27] — 2026-12-01
+
+Фаза 1: doctor инварианты и quickstart (задачи 1.3, 1.4).
+
+### Новое
+
+- **`factory quickstart` (новая команда, задача 1.4).** Интерактивный мастер первого прогона: спрашивает mode, run_id (с валидацией и повтором) и sandbox; поддерживает non-interactive `--mode --run-id --yes` для CI и скриптов. Выводит следующий шаг (`factory next --run-id <id>`).
+- **`factory doctor --strict` (задача 1.3).** Инварианты INV-01..08 и проверка консистентности docs ↔ code (DOC-01/DOC-02) теперь включены в отчёт doctor; флаг `--strict` повышает warnings до ошибок (код возврата ненулевой). ID инварианта включается в сообщение (`INV-05: ...`).
+
+### Рефакторинг
+
+- **`factory/cli/commands/quickstart.py` (новый).** 28-я команда CLI, зарегистрирована в `COMMANDS` между `setup-executor` и `init`.
+- **`factory/verify.py`.** `doctor_report()` прикрепляет ID инварианта к каждому сообщении Findings (`{id}: {message}`).
+
+### Тесты
+
+- **`tests/test_invariants.py`.** すべて инварианты INV-01..08 + DOC-01/DOC-02, включая сценарий удаления роли (`test_deleting_a_role_card_fails_doctor`) и strict JSON (`test_strict_json_reports_ok_false`).
+- **`tests/test_cli_layout.py`.** 3 новых теста для `quickstart`: non-interactive создаёт run, `--yes` требует `--run-id`, некорректный run_id отвергается. Сnapshot CLI-поверхности обновлён (28 команд, порядок зафиксирован).
+
+### Исправлено
+
+- `tests/snapshots/cli_surface.json` — снимок не обновлялся после добавления `--strict` в `doctor` (теперь актуален).
+- `factory/verify.py` — ID инварианта не попадал в сообщения ошибок doctor; тест с удалением роли падал, так как искал `INV-05` в тексте.
+
 ## [1.0.26] — 2026-11-30
 
 Завершение разделения `factory/cli.py` (CLI split, задача 1.2).

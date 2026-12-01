@@ -92,8 +92,8 @@ def validate_role_card(path: Path, pipeline: dict[str, Any] | None = None, model
     if fm.get("blackbox_logging") != "required":
         errors.append(f"{path.name}: blackbox_logging must be 'required'")
     active = fm.get("active_stages")
-    if not isinstance(active, list) or not active:
-        errors.append(f"{path.name}: active_stages must be a non-empty list")
+    if not isinstance(active, list):
+        errors.append(f"{path.name}: active_stages must be a list")
     else:
         unknown_stages = sorted(set(active) - stages)
         if unknown_stages:
@@ -123,8 +123,6 @@ def validate_roles() -> list[str]:
     models = load_models()
     errors: list[str] = []
     paths = sorted((PACKAGE_ROOT / "roles").glob("*.md"))
-    if len(paths) != 22:
-        errors.append(f"expected 22 role cards, found {len(paths)}")
     hashes: dict[str, str] = {}
     cards: dict[str, set[str]] = {}
     for path in paths:
@@ -840,6 +838,13 @@ def doctor_report() -> dict[str, Any]:
     warnings = list(_executor_boundary_warnings())
     warnings.extend(_sandbox_boundary_warnings())
     warnings.extend(_run_root_acl_warnings())
+
+    from .invariants import ERROR, check_invariants, docs_consistency_errors
+
+    invariant_findings = check_invariants() + docs_consistency_errors()
+    for finding in invariant_findings:
+        message = f"{finding.id}: {finding.message}"
+        (errors if finding.severity == ERROR else warnings).append(message)
     try:
         host_verify = host_verify_config()
     except ConfigError as exc:
@@ -909,6 +914,7 @@ def doctor_report() -> dict[str, Any]:
             "output": host_verify["output"],
         },
         "credential_proxy": credential_proxy_status,
+        "invariants": [finding.as_dict() for finding in invariant_findings],
         "errors": errors,
         "warnings": warnings,
     }

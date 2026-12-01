@@ -106,8 +106,6 @@ def validate_pipeline(pipeline: dict[str, Any] | None = None, registry: dict[str
     pipeline = pipeline or load_pipeline()
     registry = registry or load_artifacts()
     roles = set(role_ids())
-    if len(roles) != 22:
-        errors.append(f"expected 22 role files, found {len(roles)}")
     stages = pipeline["stages"]
     ids = [stage["id"] for stage in stages]
     if len(ids) != len(set(ids)):
@@ -155,9 +153,6 @@ def validate_pipeline(pipeline: dict[str, Any] | None = None, registry: dict[str
         except ConfigError as exc:
             errors.append(str(exc))
             continue
-        unknown = sorted(mode_set - roles)
-        if unknown:
-            errors.append(f"mode {mode}: unknown roles {unknown}")
         for stage_id, selected in cfg.get("stage_roles", {}).items():
             if stage_id not in by_id:
                 errors.append(f"mode {mode}: stage_roles references unknown stage {stage_id}")

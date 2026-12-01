@@ -6,6 +6,7 @@
       "options": [
         "--help",
         "--json",
+        "--strict",
         "-h"
       ],
       "positionals": [],
@@ -22,6 +23,23 @@
       ],
       "positionals": [],
       "handler": "cmd_setup_executor"
+    },
+    {
+      "name": "quickstart",
+      "help": "guided first run for new users",
+      "options": [
+        "--help",
+        "--json",
+        "--mode",
+        "--no-sandbox",
+        "--run-id",
+        "--runs-root",
+        "--sandbox",
+        "--yes",
+        "-h"
+      ],
+      "positionals": [],
+      "handler": "cmd_quickstart"
     },
     {
       "name": "init",

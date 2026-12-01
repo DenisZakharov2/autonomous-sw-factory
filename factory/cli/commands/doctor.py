@@ -35,8 +35,10 @@ def cmd_doctor(args: argparse.Namespace) -> int:
             errors.append("LICENSE is missing the MIT grant text")
     report["errors"] = errors
     warnings = list(report.get("warnings") or [])
+    strict = bool(getattr(args, "strict", False))
+    failed = bool(errors) or (strict and bool(warnings))
     if args.json:
-        _print_json(report)
+        _print_json({**report, "strict": strict, "ok": not failed})
     else:
         print(
             f"roles={report['roles']} templates={report['templates']} schemas={report['schemas']} "
@@ -101,14 +103,24 @@ def cmd_doctor(args: argparse.Namespace) -> int:
             print("DOCTOR FAILED:")
             for error in errors:
                 print(f"- {error}")
+        elif strict and warnings:
+            print(f"DOCTOR FAILED (--strict): {len(warnings)} warning(s) treated as errors:")
+            for warning in warnings:
+                print(f"- {warning}")
         else:
             print("DOCTOR OK: configuration, roles, schemas, templates and pipeline are consistent.")
-        for warning in warnings:
-            print(f"WARNING: {warning}")
-    return 1 if errors else 0
+        if errors or not (strict and warnings):
+            for warning in warnings:
+                print(f"WARNING: {warning}")
+    return 1 if failed else 0
 
 
 def register(sub: argparse._SubParsersAction) -> None:
     parser = sub.add_parser("doctor", help="validate config, roles, schemas and templates")
     parser.add_argument("--json", action="store_true")
+    parser.add_argument(
+        "--strict",
+        action="store_true",
+        help="treat warnings (inventory drift, docs mismatch) as failures",
+    )
     parser.set_defaults(func=cmd_doctor)

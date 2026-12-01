@@ -22,6 +22,7 @@ from . import (
     models,
     next,
     quarantine,
+    quickstart,
     run,
     setup_executor,
     sign,
@@ -39,6 +40,7 @@ from . import (
 COMMANDS = [
     doctor,
     setup_executor,
+    quickstart,
     init,
     status,
     next,

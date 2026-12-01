@@ -98,6 +98,7 @@ def test_the_command_order_is_the_documented_help_order():
     assert [command_name(module) for module in COMMANDS] == [
         "doctor",
         "setup-executor",
+        "quickstart",
         "init",
         "status",
         "next",
@@ -155,3 +156,57 @@ def test_the_old_import_surface_still_works():
         "main",
     ):
         assert hasattr(cli, name), name
+
+
+def test_quickstart_non_interactive_creates_run(tmp_path, monkeypatch, capsys):
+    from factory.cli.commands.quickstart import cmd_quickstart
+
+    runs_root = tmp_path / "runs"
+    args = argparse.Namespace(
+        mode="nano",
+        run_id="qs-demo",
+        yes=True,
+        sandbox=None,
+        runs_root=str(runs_root),
+        json=False,
+    )
+    exit_code = cmd_quickstart(args)
+    assert exit_code == 0
+    assert (runs_root / "qs-demo" / "state.json").is_file()
+    out = capsys.readouterr().out
+    assert "QUICKSTART_OK" in out
+    assert "factory next --run-id qs-demo" in out
+
+
+def test_quickstart_non_interactive_requires_run_id(tmp_path, monkeypatch, capsys):
+    from factory.cli.commands.quickstart import cmd_quickstart
+
+    args = argparse.Namespace(
+        mode="nano",
+        run_id=None,
+        yes=True,
+        sandbox=None,
+        runs_root=None,
+        json=False,
+    )
+    exit_code = cmd_quickstart(args)
+    assert exit_code == 1
+    err = capsys.readouterr().err
+    assert "--run-id is required" in err
+
+
+def test_quickstart_invalid_run_id_rejected(tmp_path, monkeypatch, capsys):
+    from factory.cli.commands.quickstart import cmd_quickstart
+
+    args = argparse.Namespace(
+        mode="nano",
+        run_id="Bad Id!",
+        yes=True,
+        sandbox=None,
+        runs_root=None,
+        json=False,
+    )
+    exit_code = cmd_quickstart(args)
+    assert exit_code == 1
+    err = capsys.readouterr().err
+    assert "Invalid run id" in err or "run_id must match" in err

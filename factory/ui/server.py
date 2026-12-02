@@ -7,6 +7,7 @@ operator asks for it with `--host`.
 from __future__ import annotations
 
 import json
+import secrets
 import time
 import webbrowser
 from http import HTTPStatus
@@ -29,15 +30,26 @@ DEFAULT_PORT = 8420
 SSE_POLL_INTERVAL_S = 0.25
 SSE_HEARTBEAT_INTERVAL_S = 15.0
 
-CSP = (
-    "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
-    "img-src data:; connect-src 'self'; base-uri 'none'; form-action 'none'; "
+# CSP template with nonce placeholder. The nonce is generated per-request.
+CSP_TEMPLATE = (
+    "default-src 'none'; "
+    "script-src 'nonce-{nonce}'; "
+    "style-src 'self'; "
+    "img-src data:; "
+    "connect-src 'self'; "
+    "base-uri 'none'; "
+    "form-action 'none'; "
     "frame-ancestors 'none'"
 )
 
 
 def page_bytes() -> bytes:
     return (resources.files("factory.ui") / "static" / "index.html").read_bytes()
+
+
+def _static_path(filename: str) -> Path:
+    """Return the path to a static file in the package."""
+    return resources.files("factory.ui") / "static" / filename
 
 
 class DashboardHandler(BaseHTTPRequestHandler):
@@ -94,6 +106,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
         query = parse_qs(parts.query)
         if path in ("/", "/index.html"):
             return self._page()
+        if path.startswith("/static/"):
+            return self._serve_static(path[len("/static/"):])
         if path == "/api/runs":
             return self._runs()
         if path == "/api/export/runs.csv":
@@ -142,11 +156,30 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 content_type="text/plain; charset=utf-8",
             )
             return
+        nonce = secrets.token_urlsafe(16)
+        body = body.replace(b"{{NONCE}}", nonce.encode("ascii"))
+        csp = CSP_TEMPLATE.format(nonce=nonce)
         self._send(
             HTTPStatus.OK,
             body,
             content_type="text/html; charset=utf-8",
-            headers={"Content-Security-Policy": CSP},
+            headers={"Content-Security-Policy": csp},
+        )
+
+    def _serve_static(self, filename: str) -> None:
+        """Serve a static file from the package."""
+        try:
+            path = _static_path(filename)
+            content = path.read_bytes()
+        except (OSError, ModuleNotFoundError):
+            self._json(HTTPStatus.NOT_FOUND, {"error": "static file not found"})
+            return
+        content_type = "application/javascript" if filename.endswith(".js") else "text/css"
+        self._send(
+            HTTPStatus.OK,
+            content,
+            content_type=f"{content_type}; charset=utf-8",
+            headers={"Cache-Control": "public, max-age=31536000, immutable"},
         )
 
     def _runs(self) -> None:

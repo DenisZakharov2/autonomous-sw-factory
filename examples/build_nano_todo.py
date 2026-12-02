@@ -52,6 +52,22 @@ def doc(title: str, sections: list[tuple[str, str]]) -> str:
     return "\n".join(lines)
 
 
+def write_sbom() -> Path:
+    """Write minimal valid CycloneDX SBOM for the reference run."""
+    sbom = {
+        "bomFormat": "CycloneDX",
+        "specVersion": "1.5",
+        "version": 1,
+        "metadata": {
+            "component": {"type": "application", "name": "nano-todo", "version": "0.1.0"}
+        },
+        "components": [
+            {"type": "library", "name": "stdlib", "version": "3.10+", "bom-ref": "pkg:generic/stdlib@3.10%2B"}
+        ],
+    }
+    return write("artifacts/sbom.cdx.json", json.dumps(sbom, indent=2))
+
+
 def stage_artifacts() -> None:
     write(
         "artifacts/interview-brief.md",
@@ -584,6 +600,7 @@ def main() -> int:
     submit_and_gate("s4_build", "12-fullstack-developer", "gate_s4", "02-independent-verifier", "all tasks accepted")
 
     submit_and_gate("s5_acceptance", "12-fullstack-developer", "gate_s5", "02-independent-verifier", "100% PASS")
+    write_sbom()
     submit_and_gate("s6_security", "12-fullstack-developer", "gate_s6", "02-independent-verifier", "no Critical/High")
     submit_and_gate("s7_release", "12-fullstack-developer", "gate_s7", "human:example", "rollback drill passed")
     submit_and_gate("s8_docs", "12-fullstack-developer", "gate_s8", "02-independent-verifier", "commands verified")

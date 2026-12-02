@@ -17,6 +17,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+# ruff: noqa: E402  # imports after sys.path.insert for this build script
 from factory.engine import (
     approval_key_bytes,
     gate_approve,

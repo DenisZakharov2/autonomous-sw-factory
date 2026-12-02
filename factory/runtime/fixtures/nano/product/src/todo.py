@@ -1,4 +1,5 @@
 """Minimal todo CLI: stdlib only."""
+# ruff: noqa: E702  # compact style for demo fixture
 from __future__ import annotations
 
 import argparse

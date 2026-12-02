@@ -55,7 +55,11 @@ def get(base, path, headers=None):
 
 
 def page_text() -> str:
-    return (ROOT / "factory" / "ui" / "static" / "index.html").read_text(encoding="utf-8")
+    """Read the HTML and append external JS/CSS for testing purposes."""
+    html = (ROOT / "factory" / "ui" / "static" / "index.html").read_text(encoding="utf-8")
+    js = (ROOT / "factory" / "ui" / "static" / "app.js").read_text(encoding="utf-8")
+    css = (ROOT / "factory" / "ui" / "static" / "styles.css").read_text(encoding="utf-8")
+    return html + "\n<!-- JS -->\n" + js + "\n<!-- CSS -->\n" + css
 
 
 # -- A1: stages -------------------------------------------------------------

@@ -1,0 +1,201 @@
+#!/usr/bin/env python3
+"""Sync check/fix between examples/nano-todo and factory/runtime/fixtures/nano.
+
+Usage:
+  python scripts/sync_nano_fixture.py --check    # exit 1 if differences found
+  python scripts/sync_nano_fixture.py --fix      # copy missing files from examples to fixture
+"""
+from __future__ import annotations
+
+import argparse
+import filecmp
+import json
+import shutil
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+EXAMPLES = ROOT / "examples" / "nano-todo"
+FIXTURE = ROOT / "factory" / "runtime" / "fixtures" / "nano"
+
+# Files/dirs that are intentionally different and should be ignored
+IGNORE_PATTERNS = {
+    "blackbox.jsonl",
+    "blackbox.lock",
+    "state.json",
+    "AUDIT_TRAIL.md",
+    "runtime",
+    "backups",
+    "__pycache__",
+    "*.pyc",
+}
+
+# Artifacts that are generated during a run and should NOT be synced from examples
+# These are directory prefixes or exact paths relative to the run root
+GENERATED_ARTIFACTS = {
+    "artifacts/verification",  # verification reports
+    "tasks/TASK-001/verification",
+    "tasks/TASK-002/verification",
+    "blackbox.jsonl",
+    "blackbox.lock",
+    "state.json",
+    "AUDIT_TRAIL.md",
+    "runtime",
+    "backups",
+}
+
+# Exact file names that are generated and should not be synced
+GENERATED_FILES = {
+    "metrics.json",
+}
+
+
+def should_ignore(rel_path: str) -> bool:
+    """Check if a relative path should be ignored."""
+    import fnmatch
+    for pattern in IGNORE_PATTERNS:
+        if fnmatch.fnmatch(rel_path, pattern):
+            return True
+        # Also match directory prefixes
+        if pattern.endswith("*"):
+            prefix = pattern[:-1]
+            if rel_path == prefix or rel_path.startswith(prefix):
+                return True
+        else:
+            if rel_path == pattern or rel_path.startswith(pattern + "/"):
+                return True
+    return False
+
+
+def collect_files(root: Path) -> dict[str, Path]:
+    """Collect all files under root, returning dict of rel_path -> absolute Path."""
+    files = {}
+    for p in root.rglob("*"):
+        if p.is_file():
+            rel = p.relative_to(root).as_posix()
+            if not should_ignore(rel):
+                files[rel] = p
+    return files
+
+
+def compare_files(examples_root: Path, fixture_root: Path, rel: str) -> list[str]:
+    """Compare a single file, return list of difference descriptions."""
+    diffs = []
+    e_path = examples_root / rel
+    f_path = fixture_root / rel
+
+    if not e_path.exists():
+        diffs.append(f"Only in fixture: {rel}")
+        return diffs
+
+    if not f_path.exists():
+        diffs.append(f"Only in examples: {rel}")
+        return diffs
+
+    if e_path.suffix == ".json":
+        try:
+            e_data = json.loads(e_path.read_text(encoding="utf-8"))
+            f_data = json.loads(f_path.read_text(encoding="utf-8"))
+            if e_data != f_data:
+                diffs.append(f"JSON content differs: {rel}")
+        except json.JSONDecodeError:
+            if not filecmp.cmp(e_path, f_path, shallow=False):
+                diffs.append(f"Binary content differs: {rel}")
+    else:
+        if not filecmp.cmp(e_path, f_path, shallow=False):
+            diffs.append(f"Content differs: {rel}")
+
+    return diffs
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Sync nano fixtures")
+    group = parser.add_mutually_exclusive_group(required=True)
+    group.add_argument("--check", action="store_true", help="Check for differences, exit 1 if found")
+    group.add_argument("--fix", action="store_true", help="Copy missing files from examples to fixture")
+    parser.add_argument("--verbose", "-v", action="store_true", help="Verbose output")
+    args = parser.parse_args()
+
+    if not EXAMPLES.exists():
+        print(f"ERROR: Examples directory not found: {EXAMPLES}", file=sys.stderr)
+        return 2
+    if not FIXTURE.exists():
+        print(f"ERROR: Fixture directory not found: {FIXTURE}", file=sys.stderr)
+        return 2
+
+    example_files = collect_files(EXAMPLES)
+    fixture_files = collect_files(FIXTURE)
+
+    all_rels = set(example_files.keys()) | set(fixture_files.keys())
+    diffs = []
+
+    for rel in sorted(all_rels):
+        if rel in example_files and rel in fixture_files:
+            diffs.extend(compare_files(EXAMPLES, FIXTURE, rel))
+        elif rel in example_files:
+            is_generated = any(rel.startswith(gen + "/") for gen in GENERATED_ARTIFACTS) or Path(rel).name in GENERATED_FILES
+            if not is_generated:
+                diffs.append(f"Missing in fixture: {rel}")
+        else:
+            diffs.append(f"Extra in fixture (not in examples): {rel}")
+
+    if args.verbose or diffs:
+        for d in diffs:
+            print(d)
+
+    if args.check:
+        if diffs:
+            print(f"\nFAIL: {len(diffs)} difference(s) found", file=sys.stderr)
+            return 1
+        print("OK: fixtures are in sync")
+        return 0
+
+    if args.fix:
+        copied = 0
+        updated = 0
+        for rel in sorted(all_rels):
+            if rel in example_files and rel not in fixture_files:
+                is_generated = any(rel.startswith(gen + "/") for gen in GENERATED_ARTIFACTS) or Path(rel).name in GENERATED_FILES
+                if is_generated:
+                    if args.verbose:
+                        print(f"Skipping generated artifact: {rel}")
+                    continue
+                src = example_files[rel]
+                dst = FIXTURE / rel
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(src, dst)
+                print(f"Copied: {rel}")
+                copied += 1
+            elif rel in example_files and rel in fixture_files:
+                # Update files that differ (but skip generated artifacts)
+                is_generated = any(rel.startswith(gen + "/") for gen in GENERATED_ARTIFACTS) or Path(rel).name in GENERATED_FILES
+                if is_generated:
+                    continue
+                e_path = example_files[rel]
+                f_path = fixture_files[rel]
+                # Compare content
+                differ = False
+                if e_path.suffix == ".json":
+                    try:
+                        e_data = json.loads(e_path.read_text(encoding="utf-8"))
+                        f_data = json.loads(f_path.read_text(encoding="utf-8"))
+                        if e_data != f_data:
+                            differ = True
+                    except json.JSONDecodeError:
+                        if not filecmp.cmp(e_path, f_path, shallow=False):
+                            differ = True
+                else:
+                    if not filecmp.cmp(e_path, f_path, shallow=False):
+                        differ = True
+                if differ:
+                    shutil.copy2(e_path, f_path)
+                    print(f"Updated: {rel}")
+                    updated += 1
+        print(f"Fixed: {copied} file(s) copied, {updated} file(s) updated")
+        return 0
+
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

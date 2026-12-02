@@ -1,7 +1,7 @@
 # Handoff — план работ и развития Autonomous Software Factory
 
-**Версия репозитория:** 1.0.28
-**Статус:** актуальный план разработки (Фаза 1 завершена: задачи 1.1–1.5)  
+**Версия репозитория:** 1.0.29
+**Статус:** актуальный план разработки (Фаза 1 завершена: задачи 1.1–1.6)  
 **Авторы:** пользователь + Hermes Agent (совместно, без подрядчиков)  
 **Режим:** не торопимся, но системно и постоянно
 
@@ -39,7 +39,7 @@
 
 ---
 
-## 3. Текущее состояние (v1.0.28)
+## 3. Текущее состояние (v1.0.29)
 
 | Компонент | Состояние | Замечание |
 |-----------|-----------|-----------|
@@ -53,10 +53,12 @@
 | `factory/cli/` | Пакет: `__init__.py` + `common.py` + 28 модулей в `commands/` | Задача 1.2 выполнена в v1.0.26; `quickstart.py` добавлен в v1.0.27; `factory/cli.py` удалён, `python -m factory.cli` сохранён | Готово |
 | `factory/invariants.py` | Новый файл (v1.0.27) | INV-01..08 + DOC-01/DOC-02 + `check_invariants()`/`docs_consistency_errors()` | Готово |
 | `factory/policies.py` | Новый файл (v1.0.28) | Загрузка/валидация политик, `command` через host_verify sandbox, `required_sections` через `check_sections` | Готово |
+| `factory/schemas/sbom.schema.json` | Новый файл (v1.0.29) | CycloneDX 1.4/1.5/1.6, обязательные `bomFormat`/`specVersion`/`components` | Готово |
+| `scripts/sync_nano_fixture.py` | Новый файл (v1.0.29) | Синхронизация `examples/nano-todo` ↔ `factory/runtime/fixtures/nano`, `--check`/`--fix` | Готово |
 | `factory/ui/static/index.html` | 2636 строк inline JS + CSS | CSP содержит `unsafe-inline` | Не начато |
 | `factory/engine/gates.py` | Есть | Требует сверки со стейт-машиной мульти-аппрувера | Не начато |
 | `factory/verify.py` vs `factory/engine/verification.py` | Дублирование | Неизвестен source of truth | Не начато |
-| Тесты | 597/597 зелёны | Полный локальный прогон 2026-12-01; CI — после пуша | Обновлено |
+| Тесты | 604/604 зелёны | Полный локальный прогон 2026-12-01; CI — после пуша | Обновлено |
 | JTI-токены для гейтов | Внедрены | `FACTORY_APPROVAL_KEY`required, spent JTI store | Есть |
 | Credential proxy | Есть | E2E интеграционные тесты созданы | Есть |
 
@@ -75,7 +77,7 @@
 | 1.3 | Doctor INV-01..08 + проверка консистентности docs ↔ code + `--strict` | Аудит раздел 3, CODE_REVIEW P1, стратегия фаза 1 | **Готово (v1.0.27).** `factory/invariants.py` с INV-01..08 и DOC-01/DOC-02; `factory doctor --strict` повышает warnings до ошибок; ID инварианта в сообщениях; `tests/test_invariants.py` (включая удаление роли); чистое дерево → `DOCTOR OK`. |
 | 1.4 | `factory quickstart` — интерактивный + `--mode --run-id --yes` | DEVELOPMENT_BACKLOG P0-04, стратегия направление A | **Готово (v1.0.27).** `factory/cli/commands/quickstart.py` (28-я команда); интерактивный flow (mode/run_id/sandbox) и non-interactive `--mode --run-id --yes`; валидация run_id с повтором; 3 теста в `tests/test_cli_layout.py`; снимок CLI обновлён. |
 | 1.5 | Policy-as-code — реальная интеграция в `gate_approve` | Аудит раздел 9, `04_policy_as_code.md`, стратегия направление B | **Готово (v1.0.28).** `factory/policies.py` + `policies.schema.json` + `policies.example.yaml`; required-политика блокирует approve, optional — в evidence; переиспользован sandbox и allowlist `verify_commands`; `tests/test_policies.py` (10 тестов); doctor validates конфиг. |
-| 1.6 | SBOM на стадии `s6_security` | Аудит раздел 10, стратегия направление B | Объявление в `artifacts.yaml`, 2 способа генерации, верификатор структуры |
+| 1.6 | SBOM на стадии `s6_security` | Аудит раздел 10, стратегия направление B | **Готово (v1.0.29).** `sbom` в реестре и в `s6_security`; CycloneDX-схема (15-я) + `validate_sbom()`; `docs/sbom.md` с `cyclonedx-py` и `syft`; `tests/test_sbom.py` (7 тестов). Синхронизация фикстур `examples/nano-todo` ↔ `factory/runtime/fixtures/nano`: скрипт `scripts/sync_nano_fixture.py` с `--check`/`--fix`, CI-job; `sbom.cdx.json` добавлен в обе фикстуры. |
 | 1.7 | UI CSP — вынос JS/CSS, nonce, удаление `unsafe-inline` | Аудит раздел 4, `06_remaining_sections_details.md` | Тест наличия nonce, отсутствие `unsafe-inline` в CSP |
 
 ### Фаза 2 — Расширение ценности (месяцы 3–4)

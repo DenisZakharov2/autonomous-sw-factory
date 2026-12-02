@@ -4,6 +4,24 @@ All notable changes are recorded here. From `1.0.0` the project follows Semantic
 
 ---
 
+## [1.0.29] — 2026-12-02
+
+Фаза 1: SBOM на стадии `s6_security` (задача 1.6) + синхронизация фикстур (P1-04).
+
+### Новое
+
+- **Артефакт `sbom` в реестре.** `artifacts/sbom.cdx.json`, CycloneDX JSON, владелец `16-security-engineer`; в `nano` владелец переопределён на `12-fullstack-developer`. Добавлен в стадию `s6_security`, обязателен для гейта `gate_s6`.
+- **`factory/schemas/sbom.schema.json` (15-я схема).** Проверяет `bomFormat`, `specVersion` 1.4/1.5/1.6, массив `components` с непустыми `type`/`name`.
+- **`artifacts.validate_sbom()`.** Детерминированная проверка структуры с внятными сообщениями; вызывается из `validate_stage` для `s6_security`. Хеш SBOM попадает в журнал и перепроверяется при `verify`.
+- **`docs/sbom.md` (новый).** Два способа генерации — `cyclonedx-py environment` и `syft dir:product`, минимальный корректный пример и граница ответственности (проверяется структура, не полнота инвентаря).
+- **`scripts/sync_nano_fixture.py` (новый).** Скрипт синхронизации `examples/nano-todo` ↔ `factory/runtime/fixtures/nano` с режимами `--check` (CI) и `--fix` (локально). Игнорирует сгенерированные артефакты (`verification/*`, `metrics.json`, `blackbox.jsonl`, `state.json` и др.). Добавлен в `MANIFEST.in`.
+
+### Тесты
+
+- **`tests/test_sbom.py` (новый, 7 тестов):** объявление артефакта и владельцы по режимам, схема (валид/битые формы), `validate_sbom` (pass и 6 негативных кейсов), `validate_artifact` со схемой, оба способа генерации в документации.
+- **INV-03:** ожидаемое число схем 14 → 15.
+- **Полный прогон:** 604/604, `ruff check` чист, `factory doctor` → DOCTOR OK.
+
 ## [1.0.28] — 2026-12-01
 
 Фаза 1: Policy-as-code для гейтов (задача 1.5).

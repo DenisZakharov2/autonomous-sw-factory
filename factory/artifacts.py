@@ -19,6 +19,7 @@ MIN_SECTION_WORDS = 1
 REPORT_CHECKS_MIN = 3
 CHECK_HEADING_RE = re.compile(r"^###\s+Проверка\s+\d+\b.*$", re.MULTILINE)
 EXIT_CODE_RE = re.compile(r"^\d{1,3}$")
+SBOM_SPEC_RE = re.compile(r"^1\.(4|5|6)$")
 # The deterministic `factory verify` run is a promise the report made in prose
 # and nothing checked.  A stage report is only a witness if one of its checks
 # actually ran the stage's own deterministic verifier; a task report cannot,
@@ -460,6 +461,45 @@ def validate_json_artifact(path: Path, schema_name: str) -> list[str]:
     return []
 
 
+def validate_sbom(path: Path) -> list[str]:
+    """The deterministic structure check for a CycloneDX SBOM artifact.
+
+    The JSON schema checks the format; this check names the contract in the
+    verifier's language: the file must claim CycloneDX, declare a supported
+    spec version, and list components with a type and a name.  An empty
+    component list is legal — a product with no declared dependencies is still
+    a truthful inventory.
+    """
+    if not path.exists():
+        return [f"missing artifact: {path}"]
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        return [f"{path}: invalid JSON: {exc}"]
+    if not isinstance(data, dict):
+        return [f"{path}: SBOM must be a JSON object"]
+    errors: list[str] = []
+    if data.get("bomFormat") != "CycloneDX":
+        errors.append(f"{path}: bomFormat must be 'CycloneDX'")
+    spec_version = str(data.get("specVersion") or "")
+    if not SBOM_SPEC_RE.match(spec_version):
+        errors.append(
+            f"{path}: specVersion {spec_version!r} is unsupported; expected 1.4, 1.5 or 1.6"
+        )
+    components = data.get("components")
+    if not isinstance(components, list):
+        errors.append(f"{path}: components must be an array")
+    else:
+        for index, component in enumerate(components):
+            if not isinstance(component, dict):
+                errors.append(f"{path}: components[{index}] must be an object")
+                continue
+            for field in ("type", "name"):
+                if not str(component.get(field) or "").strip():
+                    errors.append(f"{path}: components[{index}] has no {field!r}")
+    return errors
+
+
 def _row_has_req(row: list[str], req: str) -> bool:
     token = re.compile(rf"(?<![A-Z0-9-]){re.escape(req)}(?![A-Z0-9-])")
     return any(token.search(cell) for cell in row)
@@ -758,6 +798,12 @@ def validate_stage(
         errors.extend(validate_plan(run_dir))
     if stage["id"] == "s5_acceptance":
         errors.extend(validate_acceptance(run_dir))
+    if stage["id"] == "s6_security":
+        sbom_spec = registry["artifacts"].get("sbom")
+        if sbom_spec:
+            sbom_path = artifact_path(run_dir, sbom_spec, stage_id=stage["id"])
+            if sbom_path.is_file():
+                errors.extend(validate_sbom(sbom_path))
     if stage["id"] == "s2_architecture":
         contract = artifact_path(run_dir, {"path": "artifacts/api-contract.md"})
         if contract.exists() and re.search(r"\b(TODO|FIXME)\b", contract.read_text(encoding="utf-8")):

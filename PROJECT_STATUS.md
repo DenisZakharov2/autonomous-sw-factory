@@ -1,10 +1,10 @@
 # PROJECT_STATUS — снимок состояния проекта
 
-**Дата снимка:** 2026-12-01  
-**Версия:** 1.0.28 (незакоммиченные изменения: задача 1.5)  
-**Коммит `main`:** `8721661` (`feat: doctor invariants and guided quickstart (v1.0.27) (#7)`)  
-**Последний релиз:** [v1.0.27 — Doctor invariants & guided quickstart](https://github.com/DenisZakharov2/autonomous-sw-factory/releases/tag/v1.0.27)  
-**Состояние репозитория:** незакоммиченные изменения в рабочем дереве (задача 1.5); PR и релиз v1.0.28 — после пуша.
+**Дата снимка:** 2026-12-02  
+**Версия:** 1.0.29 (незакоммиченные изменения: задача 1.6 + синхронизация фикстур)  
+**Коммит `main`:** `17df16f` (`feat: policy-as-code for gate approval (v1.0.28) (#8)`)  
+**Последний релиз:** [v1.0.28 — Policy-as-code for gate approval](https://github.com/DenisZakharov2/autonomous-sw-factory/releases/tag/v1.0.28)  
+**Состояние репозитория:** незакоммиченные изменения в рабочем дереве (задача 1.6 + sync script); PR и релиз v1.0.29 — после пуша.
 
 > Это снимок «как есть» на указанную дату. Плановый документ — `HANDOFF.md`, история изменений — `CHANGELOG.md`.
 
@@ -12,11 +12,11 @@
 
 ## 1. Краткий итог
 
-- **CLI split завершён:** монолитный `factory/cli.py` (1202 строки) разложен на пакет `factory/cli/` — `__init__.py` собирает парсер, `common.py` держит общие helper’ы, `commands/` содержит по модулю на каждый из 27 subcommand’ов.
-- **Поверхность CLI не изменилась:** те же 27 команд, флаги и обработчики; `python -m factory.cli` и entry point `factory.cli:main` работают как раньше.
-- **Тесты:** 597/597 зелёные локально (включая задачу 1.5); CI — после пуша.
-- **Последний релиз:** `v1.0.27`; тег запушен, GitHub Release опубликован. v1.0.28 — после пуша.
-- **Что сделать дальше по плану:** задача 1.6 — SBOM на стадии `s6_security`.
+- **CLI split завершён:** монолитный `factory/cli.py` (1202 строки) разложен на пакет `factory/cli/` — `__init__.py` собирает парсер, `common.py` держит общие helper’ы, `commands/` содержит по модулю на каждый из 28 subcommand’ов (добавлен `quickstart`).
+- **Поверхность CLI не изменилась:** те же 28 команд, флаги и обработчики; `python -m factory.cli` и entry point `factory.cli:main` работают как раньше.
+- **Тесты:** 604/604 зелёные локально (включая задачу 1.6 + sync); CI — после пуша.
+- **Последний релиз:** `v1.0.28`; тег запушен, GitHub Release опубликован. v1.0.29 — после пуша.
+- **Что сделать дальше по плану:** задача 1.7 — UI CSP (вынос JS/CSS, nonce, удаление `unsafe-inline`).
 
 ---
 
@@ -29,7 +29,7 @@
 | `factory/cli/__init__.py` | 116 | Сборка парсера из `COMMANDS`, `main()`, обработка ошибок, ре-экспорты старого API |
 | `factory/cli/__main__.py` | 9 | `python -m factory.cli` |
 | `factory/cli/common.py` | 127 | `_print_json`, `_runs_root`, `add_executor_arguments`, `_build_executor` |
-| `factory/cli/commands/` | ~1300 | 27 модулей: `doctor`, `setup-executor`, `init`, `status`, `next`, `run`, `eval`, `compare`, `usage`, `submit`, `artifact`, `task`, `gate`, `approval-token`, `stage`, `veto`, `verify`, `sign`, `log`, `quarantine`, `trace`, `metrics`, `artifacts`, `models`, `index`, `budget`, `ui` |
+| `factory/cli/commands/` | ~1300 | 28 модулей: `doctor`, `setup-executor`, `init`, `status`, `next`, `run`, `eval`, `compare`, `usage`, `submit`, `artifact`, `task`, `gate`, `approval-token`, `stage`, `veto`, `verify`, `sign`, `log`, `quarantine`, `trace`, `metrics`, `artifacts`, `models`, `index`, `budget`, `ui`, `quickstart` |
 
 Что проверено:
 
@@ -44,7 +44,7 @@
 
 | Версия | Что вошло |
 |---|---|
-| **1.0.26** | CLI split: `factory/cli/` + 27 модулей команд; снимок CLI-поверхности; `MANIFEST.in` для sdist |
+| **1.0.26** | CLI split: `factory/cli/` + 28 модулей команд (включая `quickstart`); снимок CLI-поверхности; `MANIFEST.in` для sdist |
 | **1.0.25** | `status.py`; `__init__.py` стал чистой витриной; CI macOS переведён на `macos-15-intel` |
 | **1.0.24** | `tasks.py`; `next.py` переведён на прямой импорт `.tasks` |
 | **1.0.23** | Исправление `reject_task`: `max_attempts=0` больше не считается «не задано» |
@@ -67,14 +67,14 @@
 
 | Проверка | Результат |
 |---|---|
-| Локальный pytest | **597/597 passed**, 2026-12-01 |
-| Pytest из распакованного sdist | **597/597 passed** (после сборки v1.0.28) |
+| Локальный pytest | **604/604 passed**, 2026-12-02 |
+| Pytest из распакованного sdist | **604/604 passed** (после сборки v1.0.29) |
 | Ruff | `ruff check factory/ tests/` — чисто |
 | Doctor | `factory doctor` → `DOCTOR OK` |
 | CI на PR #6 | run [46522517669](https://github.com/DenisZakharov2/autonomous-sw-factory/actions/runs/46522517669) — success, 13/13 |
 | CI на `main` | run [46524013765](https://github.com/DenisZakharov2/autonomous-sw-factory/actions/runs/46524013765) — success, 13/13 |
 | Открытые PR | 0 |
-| Рабочее дерево | чистое, кроме нового `PROJECT_STATUS.md`; `main` синхронизирован с `origin/main` |
+| Рабочее дерево | незакоммиченные изменения (задача 1.6 + sync script); `main` синхронизирован с `origin/main` |
 
 ---
 
@@ -88,10 +88,10 @@
 |---|---|---|---|
 | 1.1 | Engine split: `lifecycle.py`, `work_order.py`, `next.py`, `submit.py`, `tasks.py`, `status.py` | ✅ **Готово** (1.0.19–1.0.25) | `__init__.py` 127 строк, только ре-экспорты; публичный API сохранён |
 | 1.2 | Разбить `factory/cli.py` на `factory/cli/commands/` | ✅ **Готово** (1.0.26) | 27 модулей; снимок CLI-поверхности и тест `--help` |
-| 1.3 | Doctor INV-01..08 + проверка консистентности docs ↔ code + `--strict` | ✅ **Готово** (1.0.26) | `factory/invariants.py` с INV-01..08 и DOC-01/DOC-02; `--strict` повышает warnings до ошибок; `factory doctor --strict` → `DOCTOR OK`; 570 тестов зелёны |
-| 1.4 | `factory quickstart` — интерактивный и `--mode --run-id --yes` | ⏳ Не начато | Валидация `run_id` с повтором; тест non-interactive |
-| 1.5 | Policy-as-code — реальная интеграция в `gate_approve` | ✅ **Готово** (1.0.28, незакоммичено) | `factory/policies.py` + схема + пример; sandbox/allowlist; 10 тестов; required блокирует approve |
-| 1.6 | SBOM на стадии `s6_security` | ⏳ Не начато | Артефакт в `artifacts.yaml`; 2 способа генерации; верификатор структуры |
+| 1.3 | Doctor INV-01..08 + проверка консистентности docs ↔ code + `--strict` | ✅ **Готово** (1.0.27) | `factory/invariants.py` с INV-01..08 и DOC-01/DOC-02; `--strict` повышает warnings до ошибок; `factory doctor --strict` → `DOCTOR OK`; 570 тестов зелёны |
+| 1.4 | `factory quickstart` — интерактивный и `--mode --run-id --yes` | ✅ **Готово** (1.0.27) | `factory/cli/commands/quickstart.py` (28-я команда); интерактивный flow + `--mode --run-id --yes`; 3 теста в `tests/test_cli_layout.py` |
+| 1.5 | Policy-as-code — реальная интеграция в `gate_approve` | ✅ **Готово** (1.0.28) | `factory/policies.py` + схема + пример; sandbox/allowlist; 10 тестов; required блокирует approve |
+| 1.6 | SBOM на стадии `s6_security` | ✅ **Готово** (1.0.29, незакоммичено) | Артефакт + схема + `validate_sbom()`; 2 способа в `docs/sbom.md`; 7 тестов |
 | 1.7 | UI CSP — вынос JS/CSS, nonce, удаление `unsafe-inline` | ⏳ Не начато | Тест наличия nonce; `unsafe-inline` отсутствует в CSP |
 
 ### 3.2. Фаза 2 — расширение ценности
@@ -131,22 +131,21 @@
 
 ## 4. Ближайший рекомендуемый шаг
 
-**Задача 1.6 — SBOM на стадии `s6_security`.**
+**Задача 1.7 — UI CSP: вынос JS/CSS, nonce, удаление `unsafe-inline`.**
 
-Задачи 1.1–1.5 завершены (1.5 — в незакоммиченном дереве, версия 1.0.28). Остаток Фазы 1: SBOM и UI без `unsafe-inline`.
+Задачи 1.1–1.6 завершены (1.6 — в незакоммиченном дереве, версия 1.0.29). Это последняя задача Фазы 1.
 
 Порядок работы:
 
-1. Создать ветку `feat/sbom`.
-2. Объявить артефакт `sbom` в `factory/artifacts.yaml` для `s6_security` (владелец `16-security-engineer`); добавить JSON-схему/шаблон при необходимости.
-3. Документировать два способа генерации: `cyclonedx-py environment` и `syft dir:. -o cyclonedx-json`.
-4. Верификатор проверяет базовую структуру CycloneDX (`bomFormat`, `specVersion`, `components`), расширить `artifacts.validate_stage`.
-5. Тесты: валидный/битый SBOM, отсутствующий файл, оба способа генерации в документации.
-6. Прогнать `pytest`, `ruff check factory/ tests/`, `factory doctor`.
-7. Обновить `CHANGELOG.md`, `HANDOFF.md`, `PROJECT_STATUS.md`, поднять версию до `1.0.29`.
-8. Отдельный PR → зелёный CI → squash-merge → тег и GitHub Release.
+1. Создать ветку `feat/ui-csp`.
+2. Вынести весь inline JS из `factory/ui/static/index.html` в `app.js`, CSS — в `styles.css`; отдать их через `/static/`.
+3. Сервер генерирует nonce на каждый ответ `/` и подставляет его в `<script nonce="...">` и в `Content-Security-Policy: script-src 'nonce-...'`; удалить `unsafe-inline` из `script-src`.
+4. Тесты: ответ `/` содержит nonce, CSP не содержит `unsafe-inline`, статические файлы отдаются, все панели работают (ручной чеклист).
+5. Прогнать `pytest`, `ruff check factory/ tests/`, `factory doctor`.
+6. Обновить `CHANGELOG.md`, `HANDOFF.md`, `PROJECT_STATUS.md`, поднять версию до `1.0.30`.
+7. Отдельный PR → зелёный CI → squash-merge → тег и GitHub Release.
 
-После 1.6 логично брать 1.7 (UI CSP).
+После 1.7 Фаза 1 закрыта; дальше — Фаза 2 (multi-approver, backup/restore, portfolio).
 
 ---
 
@@ -184,5 +183,5 @@ gh run list --branch main --limit 1
 - Пользовательская документация: `README.md`
 - Техническая документация: `TECHNICAL_README.md`
 - Быстрый старт: `docs/quickstart.md`
-- Последний релиз: https://github.com/DenisZakharov2/autonomous-sw-factory/releases/tag/v1.0.26
+- Последний релиз: https://github.com/DenisZakharov2/autonomous-sw-factory/releases/tag/v1.0.28
 - Исходный план Audit4: внешняя папка `Audit4/` (не входит в репозиторий)

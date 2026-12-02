@@ -52,6 +52,7 @@ modes:
       security_review_skills: "00-orchestrator"
       skills_lock: "00-orchestrator"
       security_review_app: "12-fullstack-developer"
+      sbom: "12-fullstack-developer"
       db_report: "12-fullstack-developer"
       data_pipeline: "12-fullstack-developer"
       runbook_deploy: "12-fullstack-developer"
@@ -243,7 +244,7 @@ stages:
     entry: ["s5_acceptance.exit"]
     exit: ["no Critical/High issue", "migrations reversible", "pipeline idempotent"]
     roles: ["16-security-engineer", "17-dba", "18-data-engineer", "09-ai-engineer", "11-backend-developer", "12-fullstack-developer", "02-independent-verifier"]
-    artifacts: ["security_review_app", "db_report", "data_pipeline", "verification"]
+    artifacts: ["security_review_app", "sbom", "db_report", "data_pipeline", "verification"]
     gate:
       id: gate_s6
       approver: "02-independent-verifier"

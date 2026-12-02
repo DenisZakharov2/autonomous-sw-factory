@@ -2,13 +2,13 @@
 
 [![CI](https://github.com/DenisZakharov2/autonomous-sw-factory/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/DenisZakharov2/autonomous-sw-factory/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-1.0.28-blue.svg)](https://github.com/DenisZakharov2/autonomous-sw-factory/releases/tag/v1.0.28)
+[![Version](https://img.shields.io/badge/version-1.0.29-blue.svg)](https://github.com/DenisZakharov2/autonomous-sw-factory/releases/tag/v1.0.29)
 
 [English README](README.en.md) · [Лицензия](LICENSE) · [Пример прогона](examples/nano-todo/) · [Техническая документация](TECHNICAL.md) · [Быстрый старт](docs/quickstart.md)
 
 ---
 
-**Версия 1.0.28.**
+**Версия 1.0.29.**
 
 ## Что это такое простыми словами
 
@@ -79,8 +79,9 @@
 - **Журнал с хеш-цепочкой** — SHA-256, защита от случайной правки и наивной подмены
 - **Независимый верификатор** — PASS ставит только он; человек может принять риск отдельным событием
 - **Карантин скиллов** — SkillSpector с fail-closed и локом хешей перед установкой сторонних навыков
+- **SBOM на `s6_security`** — CycloneDX JSON из `cyclonedx-py` или `syft`; верификатор проверяет структуру (см. [docs/sbom.md](docs/sbom.md))
 - **Дашборд прогона** — `factory ui`: локальный read-only пульт, 9 панелей, свободная сетка, экспорт CSV/`.xlsx`, сравнение прогонов
-- **39 шаблонов и 14 JSON-схем** — шаблоны не ставят PASS заранее
+- **39 шаблонов и 15 JSON-схем** — шаблоны не ставят PASS заранее
 - **Эталонный прогон** — `examples/nano-todo/`: 49 событий, 2 задачи, 3 требования с тестами, все этапы приняты, продукт запускается
 
 Цифры: 4 режима (все 4 проверены на реальных прогонах), 6 эталонных кейсов, 464 теста, CI на Ubuntu, macOS, Windows (Python 3.10–3.13).

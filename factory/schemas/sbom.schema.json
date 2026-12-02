@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CycloneDX SBOM",
+  "type": "object",
+  "required": ["bomFormat", "specVersion", "components"],
+  "properties": {
+    "bomFormat": {"const": "CycloneDX"},
+    "specVersion": {"type": "string", "pattern": "^1\\.(4|5|6)$"},
+    "serialNumber": {"type": "string", "minLength": 1},
+    "version": {"type": "integer", "minimum": 0},
+    "metadata": {"type": "object"},
+    "components": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/component"}
+    },
+    "dependencies": {"type": "array"},
+    "vulnerabilities": {"type": "array"}
+  },
+  "$defs": {
+    "component": {
+      "type": "object",
+      "required": ["type", "name"],
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": ["application", "framework", "library", "container", "operating-system", "device", "firmware", "file", "machine-learning-model", "data", "cryptographic-asset"]
+        },
+        "name": {"type": "string", "minLength": 1},
+        "version": {"type": "string"},
+        "group": {"type": "string"},
+        "bom-ref": {"type": "string"},
+        "purl": {"type": "string"},
+        "licenses": {"type": "array"},
+        "hashes": {"type": "array"},
+        "description": {"type": "string"},
+        "externalReferences": {"type": "array"},
+        "components": {"type": "array"}
+      }
+    }
+  }
+}

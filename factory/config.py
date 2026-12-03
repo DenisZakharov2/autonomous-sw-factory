@@ -144,6 +144,34 @@ _ARTIFACTS_CACHE: "OrderedDict[tuple[tuple[str, int, int], str | None], dict[str
 )
 
 
+def _normalize_gate(gate: dict[str, Any]) -> dict[str, Any]:
+    """Normalize gate configuration to support both old and new formats.
+    
+    Old format: {"id": "...", "approver": "human", "blocking": true, "evidence": [...]}
+    New format: {"id": "...", "approvers": [...], "required_approvals": 2, "blocking": true, "evidence": [...]}
+    """
+    gate_id = gate["id"]
+    if "approvers" in gate:
+        # New format
+        approvers = gate["approvers"]
+        required = gate.get("required_approvals", len(approvers))
+        return {
+            "id": gate_id,
+            "approvers": approvers,
+            "required_approvals": required,
+            "blocking": gate["blocking"],
+            "evidence": gate["evidence"],
+        }
+    # Old format (backward compatibility)
+    return {
+        "id": gate_id,
+        "approvers": [gate["approver"]],
+        "required_approvals": 1,
+        "blocking": gate["blocking"],
+        "evidence": gate["evidence"],
+    }
+
+
 def load_pipeline() -> dict[str, Any]:
     path = PACKAGE_ROOT / "pipeline.yaml"
     key = _file_key(path)
@@ -152,6 +180,10 @@ def load_pipeline() -> dict[str, Any]:
         return copy.deepcopy(cached)
     data = _read_yaml(path)
     validate_against_schema(data, "pipeline.schema.json", "factory/pipeline.yaml")
+    # Normalize gates to support both old and new formats
+    for stage in data.get("stages", []):
+        if "gate" in stage:
+            stage["gate"] = _normalize_gate(stage["gate"])
     _PIPELINE_CACHE[key] = copy.deepcopy(data)
     while len(_PIPELINE_CACHE) > _CONFIG_CACHE_LIMIT:
         _PIPELINE_CACHE.popitem(last=False)

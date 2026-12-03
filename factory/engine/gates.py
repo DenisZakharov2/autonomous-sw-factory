@@ -14,7 +14,7 @@ from typing import Any
 from ..checkpoint import store_dir as checkpoint_store_dir
 from ..config import PACKAGE_ROOT, load_artifacts, load_budget, load_pipeline
 from ..errors import RunError, VerificationError
-from ..journal import read_events, record_event, run_lock
+from ..journal import read_events, record_event, run_lock, utc_now
 from ..paths import run_dir as safe_run_dir, validate_task_id
 from ..pipeline import effective_roles
 from ..policies import evaluate_policies
@@ -200,14 +200,18 @@ def _check_human_approval(
 
 
 def _check_gate_approver(stage: dict[str, Any], approver: str) -> None:
-    """A gate is decided only by its declared approver, on approve and on reject."""
-    expected = stage["gate"]["approver"]
+    """A gate is decided only by its declared approvers, on approve and on reject."""
     gate_id = stage["gate"]["id"]
-    if expected == "human":
+    approvers = stage["gate"].get("approvers", [stage["gate"].get("approver", "human")])
+    if not approvers:
+        raise RunError(f"gate {gate_id} has no approvers configured")
+    # Check if approver is in the allowed list
+    if "human" in approvers:
+        # Legacy: any human:* is allowed
         if not approver.startswith("human:"):
             raise RunError(f"gate {gate_id} requires a human approver, got {approver!r}")
-    elif approver != expected:
-        raise RunError(f"gate {gate_id} must be decided by {expected}, got {approver!r}")
+    elif approver not in approvers:
+        raise RunError(f"gate {gate_id} must be decided by one of {approvers}, got {approver!r}")
 
 
 def gate_approve(
@@ -284,35 +288,100 @@ def gate_approve(
             )
         evidence = list(evidence) + policy_result.evidence
         entries = _stage_entries(run_dir, stage, pipeline, registry, state)
-        prepared_plan = _prepare_plan(run_dir, state) if stage["id"] == "s3_plan" else None
-        gate_record(state, stage, status="approved", decided_by=approver, evidence=evidence)
-        if stage["id"] == "s1_spec":
-            state["human_spec_approved"] = True
-        if stage["id"] == "s_in":
-            state["restore_drill_passed"] = True
-        set_current_stage(state, pipeline)
-        model = _model_for("00-orchestrator" if approver.startswith("human:") else approver, "tier-3-frontier")
-        role = "00-orchestrator" if approver.startswith("human:") else approver
-        event = record_event(
-            run_dir,
-            state,
-            stage=stage["id"],
-            task_id=None,
-            role=role,
-            event_type="GATE_DECISION",
-            why=f"Gate {gate_id} decision",
-            for_what=f"Close {stage['id']}",
-            action=f"Gate {gate_id} approved by {approver} (approval: {approval})",
-            verdict_status="PASS",
-            verified_by=approver,
-            evidence=evidence or ["gate approved"],
-            artifacts=entries,
-            model_tier=model["tier"],
-            model_id=model["model_id"],
-            reasoning_effort=model["effort"],
-        )
-        if prepared_plan:
-            _import_plan_state(run_dir, state, prepared_plan)
+        
+        # Multi-approver logic
+        gate = stage_gate(state, stage)
+        
+        # Check if gate already decided
+        if gate["status"] == "approved":
+            raise RunError(f"gate {gate_id} already approved")
+        if gate["status"] == "rejected":
+            raise RunError(f"gate {gate_id} rejected; reset required")
+        
+        # Check for duplicate approval
+        if any(a["approver"] == approver for a in gate["approvals"]):
+            raise RunError(f"{approver} already approved this gate")
+        
+        # Add approval
+        jti = None
+        if approval != "role":
+            # Extract JTI from token for human approvals
+            # The token format is exp.jti.hmac
+            if approval_token and approval_token.count(".") == 2:
+                try:
+                    jti = approval_token.split(".")[1]
+                except (ValueError, IndexError):
+                    pass
+        gate["approvals"].append({
+            "approver": approver,
+            "action": "approve",
+            "at": utc_now(),
+            "jti": jti,
+        })
+        
+        required = gate["required_approvals"]
+        if len(gate["approvals"]) >= required:
+            # All required approvals reached - approve the gate
+            gate["status"] = "approved"
+            gate["decided_by"] = approver
+            gate["decided_at"] = utc_now()
+            gate["evidence"] = evidence
+            state["stage_status"][stage["id"]] = "accepted"
+            
+            # Handle special stages
+            if stage["id"] == "s1_spec":
+                state["human_spec_approved"] = True
+            if stage["id"] == "s_in":
+                state["restore_drill_passed"] = True
+            set_current_stage(state, pipeline)
+            
+            model = _model_for("00-orchestrator" if approver.startswith("human:") else approver, "tier-3-frontier")
+            role = "00-orchestrator" if approver.startswith("human:") else approver
+            event = record_event(
+                run_dir,
+                state,
+                stage=stage["id"],
+                task_id=None,
+                role=role,
+                event_type="GATE_DECISION",
+                why=f"Gate {gate_id} decision",
+                for_what=f"Close {stage['id']}",
+                action=f"Gate {gate_id} approved by {approver} (approval: {approval})",
+                verdict_status="PASS",
+                verified_by=approver,
+                evidence=evidence or ["gate approved"],
+                artifacts=entries,
+                model_tier=model["tier"],
+                model_id=model["model_id"],
+                reasoning_effort=model["effort"],
+            )
+        else:
+            # Partial approval - gate stays pending
+            gate["status"] = "pending"
+            # Record partial approval event
+            model = _model_for("00-orchestrator" if approver.startswith("human:") else approver, "tier-3-frontier")
+            role = "00-orchestrator" if approver.startswith("human:") else approver
+            event = record_event(
+                run_dir,
+                state,
+                stage=stage["id"],
+                task_id=None,
+                role=role,
+                event_type="GATE_DECISION",
+                why=f"Gate {gate_id} partial approval",
+                for_what=f"Close {stage['id']}",
+                action=f"Gate {gate_id} partial approval by {approver} ({len(gate['approvals'])}/{gate['required_approvals']})",
+                verdict_status="PARTIAL",
+                verified_by=approver,
+                evidence=evidence or ["gate partial approval"],
+                artifacts=[],
+                model_tier=model["tier"],
+                model_id=model["model_id"],
+                reasoning_effort=model["effort"],
+            )
+        
+        if stage["id"] == "s3_plan":
+            _import_plan_state(run_dir, state, _prepare_plan(run_dir, state) if stage["id"] == "s3_plan" else None)
         save_state(run_dir, state)
         return event
 
@@ -353,8 +422,39 @@ def gate_reject(
                     evidence=evidence or ["gate rejected"],
                 )
         entries = _stage_entries(run_dir, stage, pipeline, registry, state)
-        gate_record(state, stage, status="rejected", decided_by=approver, evidence=evidence)
+        
+        # Multi-approver logic for reject
         gate = stage_gate(state, stage)
+        
+        # Check if gate already decided
+        if gate["status"] == "approved":
+            raise RunError(f"gate {gate_id} already approved")
+        if gate["status"] == "rejected":
+            raise RunError(f"gate {gate_id} already rejected")
+        
+        # Add rejection (reject immediately overrides any partial approvals)
+        jti = None
+        if approval != "role":
+            if approval_token and approval_token.count(".") == 2:
+                try:
+                    jti = approval_token.split(".")[1]
+                except (ValueError, IndexError):
+                    pass
+        gate["rejections"].append({
+            "approver": approver,
+            "action": "reject",
+            "at": utc_now(),
+            "jti": jti,
+        })
+        
+        # Reject immediately - overrides any partial approvals
+        gate["status"] = "rejected"
+        gate["decided_by"] = approver
+        gate["decided_at"] = utc_now()
+        gate["evidence"] = evidence
+        state["stage_status"][stage["id"]] = "in_progress"
+        gate["attempts"] += 1
+        
         budget = load_budget()
         max_attempts = min(
             int(stage.get("max_attempts", budget["default_max_attempts"])),
@@ -372,11 +472,6 @@ def gate_reject(
             if stage["rework_to"] != stage["id"]:
                 _reset_rework_chain(state, pipeline, stage["rework_to"], stage)
             else:
-                # A stage that reworks into itself (`s4_build` and every
-                # verifier stage) used to keep its tasks accepted: the next
-                # order asked the verifier to look at the same files again and
-                # the gate escalated after `max_attempts`.  The stage is already
-                # `in_progress` (gate_record); its tasks go back to `pending`.
                 _reopen_stage_tasks(state, stage["id"])
             summary = f"Gate {gate_id} rejected by {approver}; rework returned to {stage['rework_to']}"
         set_current_stage(state, pipeline)
@@ -496,10 +591,11 @@ def stage_reset(
         raise RunError("stage reset requires a human approver (human:<id>)")
     if not reason.strip():
         raise RunError("a reset reason is required")
-    _check_human_approval(run_id, stage_id, approver, approval_token, "reset")
     run_dir = safe_run_dir(run_id, root)
     pipeline = load_pipeline()
     stage = find_stage(pipeline, stage_id)
+    gate_id = stage["gate"]["id"]
+    _check_human_approval(run_id, gate_id, approver, approval_token, "reset")
     with run_lock(run_dir):
         state = load_state(run_dir)
         _require_current(state, pipeline, stage)
@@ -509,7 +605,7 @@ def stage_reset(
         state["stage_status"][stage["id"]] = "pending"
         gate = stage_gate(state, stage)
         gate["status"] = "pending"
-        gate["attempts"] = 0
+        # Keep attempts counter to track total rejections across resets
         gate["decided_by"] = None
         gate["decided_at"] = None
         gate["evidence"] = []

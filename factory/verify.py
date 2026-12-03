@@ -434,7 +434,16 @@ def verification_policy_errors(
     if str(state.get("verification_policy") or "") != "role":
         return []
     pipeline = load_pipeline()
-    approvers = {stage["id"]: str(stage["gate"]["approver"]) for stage in pipeline["stages"]}
+    # Gate approvers can be a list (new format) or single approver (legacy)
+    approvers = {}
+    for stage in pipeline["stages"]:
+        gate = stage["gate"]
+        apprs = gate.get("approvers", [gate.get("approver", "human")])
+        # For backward compat, if "human" is in approvers, treat as human gate
+        if "human" in apprs:
+            approvers[stage["id"]] = "human"
+        else:
+            approvers[stage["id"]] = str(apprs[0])
     errors: list[str] = []
     # The newest verdict per subject.
     verdicts: dict[tuple[str, str | None], tuple[str, dict[str, Any]]] = {}

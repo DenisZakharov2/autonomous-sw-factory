@@ -141,8 +141,15 @@ def _next_role(
     if order.get("action") == "verify":
         return VERIFIER
     if order.get("action") == "gate":
-        approver = str(stage["gate"]["approver"])
-        return None if approver == "human" else approver
+        approvers = stage["gate"].get("approvers", [stage["gate"].get("approver", "human")])
+        # For backward compatibility, if "human" is in approvers, return None (means human gate)
+        if "human" in approvers:
+            return None
+        # Return first non-human approver, or first approver
+        for a in approvers:
+            if a != "human":
+                return str(a)
+        return str(approvers[0])
     if pending:
         owner = str(pending[0].get("owner") or "")
         if owner and not owner.startswith("{"):
@@ -265,7 +272,9 @@ def _stage_work_order(
     )
     gate = state["gate_status"].get(stage["gate"]["id"], {})
     status = state["stage_status"].get(stage["id"])
-    approver = str(stage["gate"]["approver"])
+    approvers = stage["gate"].get("approvers", [stage["gate"].get("approver", "human")])
+    # For backward compatibility, if "human" is in approvers, treat as human gate
+    approver = "human" if "human" in approvers else str(approvers[0])
     feedback: list[str] = []
     report_path, report_errors, report_verdict, _reason = (
         verification_report(run_dir, registry, stage_id=stage["id"])

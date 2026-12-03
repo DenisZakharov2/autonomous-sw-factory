@@ -135,8 +135,11 @@ def validate_pipeline(pipeline: dict[str, Any] | None = None, registry: dict[str
         if gate["id"] in gate_ids:
             errors.append(f"{stage['id']}: duplicate gate id {gate['id']}")
         gate_ids.add(gate["id"])
-        if gate["approver"] != "human" and gate["approver"] not in roles:
-            errors.append(f"{stage['id']}: gate approver {gate['approver']} is not a role")
+        # Check approvers (new format) or approver (legacy)
+        approvers = gate.get("approvers", [gate.get("approver", "human")])
+        for approver in approvers:
+            if approver != "human" and approver not in roles:
+                errors.append(f"{stage['id']}: gate approver {approver} is not a role")
         if not stage["exit"]:
             errors.append(f"{stage['id']}: exit criteria are empty")
     for stage in stages:

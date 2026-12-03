@@ -193,7 +193,10 @@
       "additionalProperties": false,
       "required": [
         "status",
-        "approver",
+        "approvers",
+        "required_approvals",
+        "approvals",
+        "rejections",
         "decided_by",
         "decided_at",
         "evidence",
@@ -209,8 +212,44 @@
             "needs_human"
           ]
         },
-        "approver": {
-          "type": "string"
+        "approvers": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1
+        },
+        "required_approvals": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "approvals": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["approver", "action", "at"],
+            "properties": {
+              "approver": {"type": "string"},
+              "action": {"type": "string", "enum": ["approve"]},
+              "at": {"type": "string"},
+              "jti": {"type": ["string", "null"]}
+            }
+          }
+        },
+        "rejections": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["approver", "action", "at"],
+            "properties": {
+              "approver": {"type": "string"},
+              "action": {"type": "string", "enum": ["reject"]},
+              "at": {"type": "string"},
+              "jti": {"type": ["string", "null"]}
+            }
+          }
         },
         "decided_by": {
           "type": [

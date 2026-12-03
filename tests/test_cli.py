@@ -378,16 +378,47 @@ def test_brownfield_starts_at_s_in(tmp_path):
 
 def test_next_exits_one_when_the_stage_is_escalated(tmp_path):
     assert cli("init", "--run-id", "demo", "--mode", "nano", runs_root=tmp_path).returncode == 0
-    for attempt in range(3):
-        token, env = _make_token(tmp_path, "demo", "gate_s00", "human:reviewer", "reject")
-        rejected = cli(
-            "gate", "reject", "--run-id", "demo", "--gate", "gate_s00",
-            "--approver", "human:reviewer", "--evidence", f"reject {attempt}",
-            "--approval-token", token,
-            runs_root=tmp_path,
-            env=env,
-        )
-        assert rejected.returncode == 0, rejected.stderr
+    os.environ["FACTORY_APPROVAL_KEY"] = "a" * 32
+    from factory.engine import make_approval_token
+    
+    # First rejection
+    token1, env = _make_token(tmp_path, "demo", "gate_s00", "human:reviewer", "reject")
+    rejected = cli(
+        "gate", "reject", "--run-id", "demo", "--gate", "gate_s00",
+        "--approver", "human:reviewer", "--evidence", "reject 1",
+        "--approval-token", token1,
+        runs_root=tmp_path,
+        env=env,
+    )
+    assert rejected.returncode == 0, rejected.stderr
+    
+    # After first rejection, stage should be in rework (attempts=1, max_attempts=3)
+    result = cli("next", "--run-id", "demo", runs_root=tmp_path)
+    assert result.returncode == 0
+    order = json.loads(result.stdout)
+    assert order["action"] == "produce"
+    
+    # Reset and reject again
+    from factory.engine import stage_reset
+    token_reset = make_approval_token(key=b"a" * 32, run_id="demo", subject="gate_s00", approver="human:reviewer", action="reset")
+    reset_result = cli("stage", "reset", "--run-id", "demo", "--stage", "s00_intake", "--approver", "human:reviewer", "--reason", "retry", "--approval-token", token_reset, runs_root=tmp_path, env=env)
+    assert reset_result.returncode == 0, f"Reset failed: {reset_result.stderr}"
+    
+    # Second rejection
+    token_reject2, _ = _make_token(tmp_path, "demo", "gate_s00", "human:reviewer", "reject")
+    rejected = cli("gate", "reject", "--run-id", "demo", "--gate", "gate_s00", "--approver", "human:reviewer", "--evidence", "reject 2", "--approval-token", token_reject2, runs_root=tmp_path, env=env)
+    assert rejected.returncode == 0, rejected.stderr
+    
+    # Reset again
+    token_reset2 = make_approval_token(key=b"a" * 32, run_id="demo", subject="gate_s00", approver="human:reviewer", action="reset")
+    reset_result2 = cli("stage", "reset", "--run-id", "demo", "--stage", "s00_intake", "--approver", "human:reviewer", "--reason", "retry again", "--approval-token", token_reset2, runs_root=tmp_path, env=env)
+    assert reset_result2.returncode == 0, f"Reset failed: {reset_result2.stderr}"
+    
+    # Third rejection should escalate (attempts=3, max_attempts=3)
+    token_reject3, _ = _make_token(tmp_path, "demo", "gate_s00", "human:reviewer", "reject")
+    rejected = cli("gate", "reject", "--run-id", "demo", "--gate", "gate_s00", "--approver", "human:reviewer", "--evidence", "reject 3", "--approval-token", token_reject3, runs_root=tmp_path, env=env)
+    assert rejected.returncode == 0, rejected.stderr
+    
     result = cli("next", "--run-id", "demo", runs_root=tmp_path)
     assert result.returncode == 1
     order = json.loads(result.stdout)

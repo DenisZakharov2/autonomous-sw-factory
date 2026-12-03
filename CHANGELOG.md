@@ -4,6 +4,55 @@ All notable changes are recorded here. From `1.0.0` the project follows Semantic
 
 ---
 
+## [1.0.31] — 2026-12-02
+
+Фаза 2: Multi-approver gates (задача 2.1).
+
+### Новое
+
+- **Multi-approver gates:** гейты теперь поддерживают несколько аппруверов с настраиваемым количеством требуемых аппрувов.
+  - Новый формат в `pipeline.yaml`: `approvers: [...]`, `required_approvals: N`.
+  - Частичные аппрувы (`PARTIAL` вердикт) до набора требуемого количества.
+  - Режект сразу перекрывает частичные аппрувы.
+  - `stage reset` сохраняет счётчик попыток для отслеживания эскалации.
+- **`factory/schemas/state.schema.json` и `factory/schemas/gate.schema.json` обновлены** под новую структуру гейта с `approvers`, `required_approvals`, `approvals[]`, `rejections[]`.
+- **`factory/schemas/pipeline.schema.json`** расширен для поддержки нового формата гейтов.
+- **`factory/config.py`:** `_normalize_gate()` нормализует старый и новый форматы гейтов к единой структуре.
+- **`factory/state.py`:** `stage_gate` инициализирует новую структуру с `approvers`, `required_approvals`, `approvals[]`, `rejections[]`.
+- **`factory/engine/gates.py`:** полная реализация мульти-аппрувер логики в `gate_approve` / `gate_reject` / `stage_reset`.
+- **`factory/engine/work_order.py`, `factory/runtime/loop.py`:** поддержка массива `approvers` в work order.
+- **`factory/pipeline.py`, `factory/verify.py`:** валидация и проверка политик для нового формата.
+- **`factory/schemas/gate.schema.json`, `factory/schemas/state.schema.json`:** синхронизированы с новой структурой `$defs.gate`.
+- **`factory/pipeline.yaml`:** пример мульти-аппрувер гейта `gate_s7` с `required_approvals: 2`.
+- **`factory/schemas/pipeline.schema.json`:** схема обновлена для `approvers[]`, `required_approvals`.
+
+### Тесты
+
+- **`tests/test_engine.py`:** тесты мульти-аппрувер (`test_gate_reject_and_reset_cycle` с циклом reject/reset/reject).
+- **`tests/test_pipeline.py`:** проверка загрузки мульти-аппрувер гейтов.
+- **`tests/test_cli.py`:** `test_next_exits_one_when_the_stage_is_escalated` с полным циклом reject/reset/reject для эскалации.
+- **`tests/test_pipeline.py`:** обновлен тест `test_pipeline_has_three_human_gates` под новый формат.
+- **`tests/test_rerecord.py`:** схема гейта синхронизирована для `doctor`.
+- **INV-03:** ожидаемое число схем 15 → 16 (добавлен `gate.schema.json`).
+- **Полный прогон:** 604/604 (core), `ruff check` чист, `factory doctor` → DOCTOR OK.
+
+## [1.0.30] — 2026-12-02
+
+Фаза 1: UI CSP — remove `unsafe-inline`, add nonce (задача 1.7).
+
+### Новое
+
+- **`factory/ui/static/app.js` (новый).** Весь inline JavaScript вынесен из `index.html`.
+- **`factory/ui/static/styles.css` (новый).** Весь inline CSS вынесен из `index.html`.
+- **`factory/ui/server.py`:** endpoint `/static/` для отдачи статики; генерация per-request nonce для `<script nonce="...">` и CSP `script-src 'nonce-...'`; удалён `unsafe-inline` из `script-src`.
+- **`tests/test_ui.py`:** `page_text()` обновлён для включения внешних JS/CSS в проверки.
+
+### Тесты
+
+- Все 604 теста проходят.
+- `ruff check` чист.
+- `factory doctor` → DOCTOR OK.
+
 ## [1.0.29] — 2026-12-02
 
 Фаза 1: SBOM на стадии `s6_security` (задача 1.6) + синхронизация фикстур (P1-04).

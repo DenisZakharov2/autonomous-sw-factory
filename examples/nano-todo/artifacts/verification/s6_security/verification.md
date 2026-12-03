@@ -2,7 +2,7 @@
 
 ## 1. Проверено
 - Предмет проверки: `stage s6_security`
-- Артефакты (только чтение): `artifacts/security-review-app.md`, `artifacts/db-report.md`, `artifacts/data-pipeline.md`
+- Артефакты (только чтение): `artifacts/security-review-app.md`, `artifacts/sbom.cdx.json`, `artifacts/db-report.md`, `artifacts/data-pipeline.md`
 
 ## 2. Проверки
 ### Проверка 1: детерминированная проверка

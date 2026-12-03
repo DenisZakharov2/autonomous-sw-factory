@@ -578,8 +578,10 @@ def run_loop(
             return result
 
         if action == "gate":
-            approver = str(order["gate"]["approver"])
-            if approver == "human" or approver.startswith("human:"):
+            approvers = order["gate"].get("approvers", [order["gate"].get("approver", "human")])
+            # Check if any approver is human
+            is_human_gate = "human" in approvers or any(a.startswith("human:") for a in approvers)
+            if is_human_gate:
                 path = evidence_store.write_human_stop(
                     order,
                     {

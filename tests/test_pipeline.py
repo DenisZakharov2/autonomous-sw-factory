@@ -62,7 +62,7 @@ def test_nano_spec_owner_is_interviewer():
 
 def test_pipeline_has_three_human_gates():
     pipeline = load_pipeline()
-    human = [stage["gate"]["id"] for stage in pipeline["stages"] if stage["gate"]["approver"] == "human"]
+    human = [stage["gate"]["id"] for stage in pipeline["stages"] if "human" in stage["gate"].get("approvers", [stage["gate"].get("approver", "human")])]
     assert human == ["gate_s_in", "gate_s00", "gate_s0", "gate_s1", "gate_s7", "gate_s9"]
 
 

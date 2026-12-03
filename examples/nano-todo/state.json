@@ -22,9 +22,21 @@
   "gate_status": {
     "gate_s_in": {
       "status": "approved",
-      "approver": "system",
+      "approvers": [
+        "system"
+      ],
+      "required_approvals": 1,
+      "approvals": [
+        {
+          "approver": "system",
+          "action": "approve",
+          "at": "2026-12-02T20:55:47Z",
+          "jti": null
+        }
+      ],
+      "rejections": [],
       "decided_by": "system:greenfield",
-      "decided_at": "2026-11-21T03:44:32Z",
+      "decided_at": "2026-12-02T20:55:47Z",
       "evidence": [
         "greenfield mode: s_in not applicable"
       ],
@@ -32,9 +44,21 @@
     },
     "gate_s00": {
       "status": "approved",
-      "approver": "human",
+      "approvers": [
+        "human"
+      ],
+      "required_approvals": 1,
+      "approvals": [
+        {
+          "approver": "human:example",
+          "action": "approve",
+          "at": "2026-12-02T20:55:48Z",
+          "jti": "Y3goJNb2Opz7YtM8EbbQRg"
+        }
+      ],
+      "rejections": [],
       "decided_by": "human:example",
-      "decided_at": "2026-11-21T03:44:33Z",
+      "decided_at": "2026-12-02T20:55:48Z",
       "evidence": [
         "interview accepted"
       ],
@@ -42,9 +66,21 @@
     },
     "gate_s0": {
       "status": "approved",
-      "approver": "human",
+      "approvers": [
+        "human"
+      ],
+      "required_approvals": 1,
+      "approvals": [
+        {
+          "approver": "human:example",
+          "action": "approve",
+          "at": "2026-12-02T20:55:48Z",
+          "jti": "3ZDYtWlLlt-knFepe1RL5g"
+        }
+      ],
+      "rejections": [],
       "decided_by": "human:example",
-      "decided_at": "2026-11-21T03:44:33Z",
+      "decided_at": "2026-12-02T20:55:48Z",
       "evidence": [
         "vision accepted"
       ],
@@ -52,9 +88,21 @@
     },
     "gate_s1": {
       "status": "approved",
-      "approver": "human",
+      "approvers": [
+        "human"
+      ],
+      "required_approvals": 1,
+      "approvals": [
+        {
+          "approver": "human:example",
+          "action": "approve",
+          "at": "2026-12-02T20:55:48Z",
+          "jti": "O2065M-G3MAvuDPYl3813g"
+        }
+      ],
+      "rejections": [],
       "decided_by": "human:example",
-      "decided_at": "2026-11-21T03:44:33Z",
+      "decided_at": "2026-12-02T20:55:48Z",
       "evidence": [
         "spec-human approved"
       ],
@@ -62,9 +110,21 @@
     },
     "gate_s15": {
       "status": "approved",
-      "approver": "02-independent-verifier",
+      "approvers": [
+        "02-independent-verifier"
+      ],
+      "required_approvals": 1,
+      "approvals": [
+        {
+          "approver": "02-independent-verifier",
+          "action": "approve",
+          "at": "2026-12-02T20:55:48Z",
+          "jti": null
+        }
+      ],
+      "rejections": [],
       "decided_by": "02-independent-verifier",
-      "decided_at": "2026-11-21T03:44:34Z",
+      "decided_at": "2026-12-02T20:55:48Z",
       "evidence": [
         "no external skills",
         "VERIFY EVT-000010"
@@ -73,9 +133,21 @@
     },
     "gate_s2": {
       "status": "approved",
-      "approver": "02-independent-verifier",
+      "approvers": [
+        "02-independent-verifier"
+      ],
+      "required_approvals": 1,
+      "approvals": [
+        {
+          "approver": "02-independent-verifier",
+          "action": "approve",
+          "at": "2026-12-02T20:55:48Z",
+          "jti": null
+        }
+      ],
+      "rejections": [],
       "decided_by": "02-independent-verifier",
-      "decided_at": "2026-11-21T03:44:34Z",
+      "decided_at": "2026-12-02T20:55:48Z",
       "evidence": [
         "architecture frozen",
         "VERIFY EVT-000014"
@@ -84,9 +156,21 @@
     },
     "gate_s3": {
       "status": "approved",
-      "approver": "02-independent-verifier",
+      "approvers": [
+        "02-independent-verifier"
+      ],
+      "required_approvals": 1,
+      "approvals": [
+        {
+          "approver": "02-independent-verifier",
+          "action": "approve",
+          "at": "2026-12-02T20:55:49Z",
+          "jti": null
+        }
+      ],
+      "rejections": [],
       "decided_by": "02-independent-verifier",
-      "decided_at": "2026-11-21T03:44:34Z",
+      "decided_at": "2026-12-02T20:55:49Z",
       "evidence": [
         "plan imported",
         "VERIFY EVT-000018"
@@ -95,9 +179,21 @@
     },
     "gate_s4": {
       "status": "approved",
-      "approver": "02-independent-verifier",
+      "approvers": [
+        "02-independent-verifier"
+      ],
+      "required_approvals": 1,
+      "approvals": [
+        {
+          "approver": "02-independent-verifier",
+          "action": "approve",
+          "at": "2026-12-02T20:55:50Z",
+          "jti": null
+        }
+      ],
+      "rejections": [],
       "decided_by": "02-independent-verifier",
-      "decided_at": "2026-11-21T03:44:36Z",
+      "decided_at": "2026-12-02T20:55:50Z",
       "evidence": [
         "all tasks accepted",
         "VERIFY EVT-000032"
@@ -106,9 +202,21 @@
     },
     "gate_s5": {
       "status": "approved",
-      "approver": "02-independent-verifier",
+      "approvers": [
+        "02-independent-verifier"
+      ],
+      "required_approvals": 1,
+      "approvals": [
+        {
+          "approver": "02-independent-verifier",
+          "action": "approve",
+          "at": "2026-12-02T20:55:50Z",
+          "jti": null
+        }
+      ],
+      "rejections": [],
       "decided_by": "02-independent-verifier",
-      "decided_at": "2026-11-21T03:44:36Z",
+      "decided_at": "2026-12-02T20:55:50Z",
       "evidence": [
         "100% PASS",
         "VERIFY EVT-000036"
@@ -117,9 +225,21 @@
     },
     "gate_s6": {
       "status": "approved",
-      "approver": "02-independent-verifier",
+      "approvers": [
+        "02-independent-verifier"
+      ],
+      "required_approvals": 1,
+      "approvals": [
+        {
+          "approver": "02-independent-verifier",
+          "action": "approve",
+          "at": "2026-12-02T20:55:50Z",
+          "jti": null
+        }
+      ],
+      "rejections": [],
       "decided_by": "02-independent-verifier",
-      "decided_at": "2026-11-21T03:44:37Z",
+      "decided_at": "2026-12-02T20:55:50Z",
       "evidence": [
         "no Critical/High",
         "VERIFY EVT-000040"
@@ -128,9 +248,21 @@
     },
     "gate_s7": {
       "status": "approved",
-      "approver": "human",
+      "approvers": [
+        "human"
+      ],
+      "required_approvals": 1,
+      "approvals": [
+        {
+          "approver": "human:example",
+          "action": "approve",
+          "at": "2026-12-02T20:55:51Z",
+          "jti": "CILPFA1rdAj9n_mjXMF75g"
+        }
+      ],
+      "rejections": [],
       "decided_by": "human:example",
-      "decided_at": "2026-11-21T03:44:37Z",
+      "decided_at": "2026-12-02T20:55:51Z",
       "evidence": [
         "rollback drill passed"
       ],
@@ -138,9 +270,21 @@
     },
     "gate_s8": {
       "status": "approved",
-      "approver": "02-independent-verifier",
+      "approvers": [
+        "02-independent-verifier"
+      ],
+      "required_approvals": 1,
+      "approvals": [
+        {
+          "approver": "02-independent-verifier",
+          "action": "approve",
+          "at": "2026-12-02T20:55:51Z",
+          "jti": null
+        }
+      ],
+      "rejections": [],
       "decided_by": "02-independent-verifier",
-      "decided_at": "2026-11-21T03:44:37Z",
+      "decided_at": "2026-12-02T20:55:51Z",
       "evidence": [
         "commands verified",
         "VERIFY EVT-000046"
@@ -149,9 +293,21 @@
     },
     "gate_s9": {
       "status": "approved",
-      "approver": "human",
+      "approvers": [
+        "human"
+      ],
+      "required_approvals": 1,
+      "approvals": [
+        {
+          "approver": "human:example",
+          "action": "approve",
+          "at": "2026-12-02T20:55:51Z",
+          "jti": "KPTf1twqfaWgyNEKVpdfpQ"
+        }
+      ],
+      "rejections": [],
       "decided_by": "human:example",
-      "decided_at": "2026-11-21T03:44:38Z",
+      "decided_at": "2026-12-02T20:55:51Z",
       "evidence": [
         "patch queued for human review"
       ],
@@ -206,8 +362,8 @@
   "veto_counters": {},
   "human_spec_approved": true,
   "restore_drill_passed": true,
-  "last_event_hash": "26964c82c18526a0ad2c48c81c88d1d245264b1a58bec7a4df5ff315853df981",
+  "last_event_hash": "be08a8bc46132ba6756de294a5214a0b09b7a399d902df1dc392d61b32a512dc",
   "event_count": 49,
-  "created_at": "2026-11-21T03:44:32Z",
-  "updated_at": "2026-11-21T03:44:38Z"
+  "created_at": "2026-12-02T20:55:47Z",
+  "updated_at": "2026-12-02T20:55:51Z"
 }

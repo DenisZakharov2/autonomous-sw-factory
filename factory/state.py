@@ -22,7 +22,10 @@ def new_state(run_id: str, mode: str, pipeline: dict[str, Any]) -> dict[str, Any
     gate_status = {
         stage["gate"]["id"]: {
             "status": "pending",
-            "approver": stage["gate"]["approver"],
+            "approvers": stage["gate"].get("approvers", [stage["gate"].get("approver", "human")]),
+            "required_approvals": stage["gate"].get("required_approvals", 1),
+            "approvals": [],
+            "rejections": [],
             "decided_by": None,
             "decided_at": None,
             "evidence": [],
@@ -37,7 +40,10 @@ def new_state(run_id: str, mode: str, pipeline: dict[str, Any]) -> dict[str, Any
         stage_status["s_in"] = "accepted"
         gate_status["gate_s_in"] = {
             "status": "approved",
-            "approver": "system",
+            "approvers": ["system"],
+            "required_approvals": 1,
+            "approvals": [{"approver": "system", "action": "approve", "at": utc_now(), "jti": None}],
+            "rejections": [],
             "decided_by": "system:greenfield",
             "decided_at": utc_now(),
             "evidence": ["greenfield mode: s_in not applicable"],
@@ -148,9 +154,14 @@ def stage_gate(state: dict[str, Any], stage: dict[str, Any]) -> dict[str, Any]:
     gates: dict[str, dict[str, Any]] = state["gate_status"]
     gate_id = stage["gate"]["id"]
     if gate_id not in gates:
+        # New multi-approver structure
+        gate_def = stage["gate"]
         gates[gate_id] = {
             "status": "pending",
-            "approver": stage["gate"]["approver"],
+            "approvers": gate_def.get("approvers", [gate_def.get("approver", "human")]),
+            "required_approvals": gate_def.get("required_approvals", 1),
+            "approvals": [],  # list of {"approver": "...", "action": "approve", "at": "...", "jti": "..."}
+            "rejections": [],  # list of {"approver": "...", "action": "reject", "at": "...", "jti": "..."}
             "decided_by": None,
             "decided_at": None,
             "evidence": [],

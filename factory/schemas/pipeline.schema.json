@@ -54,10 +54,17 @@
           "gate": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["id", "approver", "blocking", "evidence"],
+            "required": ["id", "blocking", "evidence"],
             "properties": {
               "id": {"type": "string", "pattern": "^gate_"},
               "approver": {"type": "string", "minLength": 1},
+              "approvers": {
+                "type": "array",
+                "minItems": 1,
+                "items": {"type": "string", "minLength": 1},
+                "uniqueItems": true
+              },
+              "required_approvals": {"type": "integer", "minimum": 1},
               "blocking": {"type": "boolean"},
               "evidence": {"type": "array", "items": {"type": "string"}}
             }

@@ -581,6 +581,12 @@ def run_loop(
             approvers = order["gate"].get("approvers", [order["gate"].get("approver", "human")])
             # Check if any approver is human
             is_human_gate = "human" in approvers or any(a.startswith("human:") for a in approvers)
+            # Determine the approver to use for gate actions
+            # For human gates, use a generic human approver; for role gates, use first non-human approver
+            if "human" in approvers:
+                approver = "human:runtime"
+            else:
+                approver = next((a for a in approvers if a != "human"), approvers[0])
             if is_human_gate:
                 path = evidence_store.write_human_stop(
                     order,

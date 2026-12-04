@@ -26,7 +26,12 @@ def runs(tmp_path, monkeypatch):
     base.mkdir()
     monkeypatch.setenv("FACTORY_RUNS_ROOT", str(base))
     monkeypatch.setenv("FACTORY_BACKUP_KEY", KEY)
-    shutil.copytree(EXAMPLE, base / "nano-todo")
+    run = base / "nano-todo"
+    shutil.copytree(EXAMPLE, run)
+    # Runtime lock files are gitignored, so a fresh CI checkout has none.
+    # The backup contract preserves an existing lock; create it explicitly
+    # to make the roundtrip test independent of the local working tree.
+    (run / "blackbox.lock").touch()
     return base
 
 

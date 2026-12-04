@@ -292,12 +292,21 @@ def gate_approve(
         # Multi-approver logic
         gate = stage_gate(state, stage)
         
-        # Check if gate already decided
         if gate["status"] == "approved":
             raise RunError(f"gate {gate_id} already approved")
+
+        # A rejection closes the decision about the previous artifacts.  The
+        # reject reopened the stage for rework; by now `_require_stage_status`
+        # and the verdict-freshness checks above have established that new work
+        # reached review with a PASS about the current bytes.  That starts a
+        # new approval cycle: old partial approvals do not carry over.  The
+        # attempts counter stays, so three failed decisions still escalate.
         if gate["status"] == "rejected":
-            raise RunError(f"gate {gate_id} rejected; reset required")
-        
+            gate["status"] = "pending"
+            gate["approvals"] = []
+            gate["decided_by"] = None
+            gate["decided_at"] = None
+
         # Check for duplicate approval
         if any(a["approver"] == approver for a in gate["approvals"]):
             raise RunError(f"{approver} already approved this gate")
@@ -426,12 +435,14 @@ def gate_reject(
         # Multi-approver logic for reject
         gate = stage_gate(state, stage)
         
-        # Check if gate already decided
+        # An approved gate is final.  A rejected gate is not: the reject itself
+        # reopens the stage for rework, so a later reject of the reworked work
+        # is a new failed decision, not an illegal second decision about the
+        # same bytes.  Every rejection is recorded and counts towards
+        # max_attempts, which is what escalates the stage.
         if gate["status"] == "approved":
             raise RunError(f"gate {gate_id} already approved")
-        if gate["status"] == "rejected":
-            raise RunError(f"gate {gate_id} already rejected")
-        
+
         # Add rejection (reject immediately overrides any partial approvals)
         jti = None
         if approval != "role":
@@ -605,7 +616,11 @@ def stage_reset(
         state["stage_status"][stage["id"]] = "pending"
         gate = stage_gate(state, stage)
         gate["status"] = "pending"
-        # Keep attempts counter to track total rejections across resets
+        # A fresh cycle starts after a human reset: old partial approvals and
+        # rejections must not decide the next round.  Attempts are kept so a
+        # reset cannot be used to bypass escalation.
+        gate["approvals"] = []
+        gate["rejections"] = []
         gate["decided_by"] = None
         gate["decided_at"] = None
         gate["evidence"] = []

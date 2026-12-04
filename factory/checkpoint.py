@@ -44,11 +44,13 @@ def key_id(key: bytes) -> str:
     return hashlib.sha256(key).hexdigest()[:16]
 
 
-def load_key(key_file: Path | None = None) -> bytes:
-    """Read the HMAC key from a file or `FACTORY_JOURNAL_KEY`.
+def load_key(key_file: Path | None = None, *, env: str = KEY_ENV) -> bytes:
+    """Read the HMAC key from a file or an environment variable.
 
     Hex-encoded keys are decoded; anything else is used as raw bytes.  A short
     key is refused: an 8-character secret would make the signature decorative.
+    ``env`` lets a caller use a dedicated secret (backups use
+    ``FACTORY_BACKUP_KEY``) without duplicating this validation.
     """
     if key_file is not None:
         path = Path(key_file).expanduser()
@@ -57,14 +59,14 @@ def load_key(key_file: Path | None = None) -> bytes:
         raw = path.read_bytes().strip()
         source = str(path)
     else:
-        env = os.environ.get(KEY_ENV, "")
-        if not env:
+        value = os.environ.get(env, "")
+        if not value:
             raise ConfigError(
-                f"no journal key: pass --key-file or set {KEY_ENV} "
+                f"no key: pass --key-file or set {env} "
                 f"(at least {MIN_KEY_BYTES} bytes, hex or raw)"
             )
-        raw = env.strip().encode("utf-8")
-        source = KEY_ENV
+        raw = value.strip().encode("utf-8")
+        source = env
     try:
         decoded = bytes.fromhex(raw.decode("ascii"))
     except (UnicodeDecodeError, ValueError):

@@ -1,10 +1,10 @@
 # PROJECT_STATUS — снимок состояния проекта
 
-**Дата снимка:** 2026-12-02  
-**Версия:** 1.0.31 (в main: v1.0.31)  
-**Коммит `main`:** `223ae6a` (`feat: UI CSP — remove unsafe-inline, add nonce (v1.0.30) (#9)`)  
+**Дата снимка:** 2026-12-04  
+**Версия:** 1.0.33 (в main: v1.0.31 — изменения подготовлены локально)  
+**Коммит `main`:** `b68530d` (`Update version references to v1.0.31`)  
 **Последний релиз:** [v1.0.31 — Multi-approver gates](https://github.com/DenisZakharov2/autonomous-sw-factory/releases/tag/v1.0.31)  
-**Состояние репозитория:** `main` синхронизирован с `origin/main`; рабочее дерево чистое.
+**Состояние репозитория:** `main` синхронизирован с `origin/main`; v1.0.32/v1.0.33 подготовлены локально и ещё не запушены.
 
 > Это снимок «как есть» на указанную дату. Плановый документ — `HANDOFF.md`, история изменений — `CHANGELOG.md`.
 
@@ -12,13 +12,14 @@
 
 ## 1. Краткий итог
 
-- **CLI split завершён:** монолитный `factory/cli.py` (1202 строки) разложен на пакет `factory/cli/` — `__init__.py` собирает парсер, `common.py` держит общие helper’ы, `commands/` содержит по модулю на каждый из 28 subcommand’ов (добавлен `quickstart`).
-- **Поверхность CLI не изменилась:** те же 28 команд, флаги и обработчики; `python -m factory.cli` и entry point `factory.cli:main` работают как раньше.
+- **CLI split завершён:** монолитный `factory/cli.py` (1202 строки) разложен на пакет `factory/cli/` — `__init__.py` собирает парсер, `common.py` держит общие helper’ы, `commands/` содержит по модулю на каждый subcommand (было 28, стало 30: добавлены `backup` и `restore`).
+- **Поверхность CLI расширена:** 30 команд; прежние флаги и обработчики сохранены; `python -m factory.cli` и entry point `factory.cli:main` работают как раньше.
 - **UI CSP завершён (v1.0.30):** inline JS/CSS вынесены в `app.js`/`styles.css`, nonce в CSP, `unsafe-inline` удалён из `script-src`.
 - **Multi-approver gates завершён (v1.0.31):** `approvers[]`, `required_approvals`, частичные аппрувы, JTI, reset с сохранением attempts.
-- **Тесты:** 604/604 зелёные локально; CI зелёный.
-- **Последний релиз:** `v1.0.31`; тег запушен, GitHub Release опубликован.
-- **Что сделать дальше по плану:** задача 2.2 — Backup/Restore.
+- **Rework-цикл исправлен (v1.0.32):** повторные reject'ы при доработке снова считаются, fresh PASS открывает новый цикл аппрува, старые аппрувы не переносятся; 4 упавших теста 1.0.31 починены без ослабления инвариантов.
+- **Backup/Restore завершён (v1.0.33):** подписанные бандлы, `factory backup`/`factory restore`, 11 тестов, `docs/backup-restore.md`.
+- **Последний опубликованный релиз:** `v1.0.31`; v1.0.32/v1.0.33 подготовлены локально, тег и Release — после пуша.
+- **Что сделать дальше по плану:** задача 2.3 — Portfolio dashboard `/api/portfolio`.
 
 ---
 
@@ -31,7 +32,7 @@
 | `factory/cli/__init__.py` | 116 | Сборка парсера из `COMMANDS`, `main()`, обработка ошибок, ре-экспорты старого API |
 | `factory/cli/__main__.py` | 9 | `python -m factory.cli` |
 | `factory/cli/common.py` | 127 | `_print_json`, `_runs_root`, `add_executor_arguments`, `_build_executor` |
-| `factory/cli/commands/` | ~1300 | 28 модулей: `doctor`, `setup-executor`, `init`, `status`, `next`, `run`, `eval`, `compare`, `usage`, `submit`, `artifact`, `task`, `gate`, `approval-token`, `stage`, `veto`, `verify`, `sign`, `log`, `quarantine`, `trace`, `metrics`, `artifacts`, `models`, `index`, `budget`, `ui`, `quickstart` |
+| `factory/cli/commands/` | ~1350 | 30 модулей: `doctor`, `setup-executor`, `init`, `status`, `next`, `run`, `eval`, `compare`, `usage`, `submit`, `artifact`, `task`, `gate`, `approval-token`, `stage`, `veto`, `verify`, `sign`, `backup`, `restore`, `log`, `quarantine`, `trace`, `metrics`, `artifacts`, `models`, `index`, `budget`, `ui`, `quickstart` |
 
 Что проверено:
 
@@ -46,6 +47,8 @@
 
 | Версия | Что вошло |
 |---|---|
+| **1.0.33** | Backup/Restore: подписанные бандлы, CLI `backup`/`restore`, 11 тестов, документация |
+| **1.0.32** | Исправление rework-цикла гейтов: повторные reject'ы, новый цикл аппрува после fresh PASS, очистка старых аппрувов при reset/rework |
 | **1.0.31** | Multi-approver gates: `approvers[]`, `required_approvals`, `approvals[]`, `rejections[]`, `PARTIAL` вердикт, JTI, reset с сохранением attempts |
 | **1.0.30** | UI CSP: inline JS/CSS вынесены в `app.js`/`styles.css`, nonce в CSP, удалён `unsafe-inline` |
 | **1.0.29** | SBOM на `s6_security`: CycloneDX схема, `validate_sbom()`, `docs/sbom.md`, fixture sync script |
@@ -74,8 +77,8 @@
 
 | Проверка | Результат |
 |---|---|
-| Локальный pytest | **604/604 passed**, 2026-12-02 |
-| Pytest из распакованного sdist | **604/604 passed** (после сборки v1.0.31) |
+| Локальный pytest | **615/615 passed**, 2026-12-04 |
+| Pytest из распакованного sdist | не перепроверялся после v1.0.33 |
 | Ruff | `ruff check factory/ tests/` — чисто |
 | Doctor | `factory doctor` → `DOCTOR OK` |
 | CI на PR #9 | run [46960711680](https://github.com/DenisZakharov2/autonomous-sw-factory/actions/runs/46960711680) — success, 13/13 |
@@ -108,7 +111,7 @@
 | # | Задача | Статус | Критерий готовности |
 |---|---|---|---|
 | 2.1 | Multi-approver gates — сверка `gates.py`, `required_approvals`, JTI, сброс после reject | ✅ **Готово** (1.0.31) | `approvers[]`, `required_approvals`, `approvals[]`, `rejections[]`, `PARTIAL` вердикт, режект перекрывает аппрувы, reset сохраняет attempts |
-| 2.2 | Backup/Restore — подписанные бандлы | ⏳ Не начато | `factory backup`, `factory restore`; проверка HMAC и `run_id` |
+| 2.2 | Backup/Restore — подписанные бандлы | ✅ **Готово** (1.0.33) | `factory backup`, `factory restore`; проверка HMAC, `run_id`, цепочки; 11 тестов |
 | 2.3 | Portfolio dashboard — `/api/portfolio` | ⏳ Не начато | Все прогоны; кэширование по mtime |
 | 2.4 | Knowledge base — `index.jsonl`, поиск по lessons-learned | ⏳ Не начато | Поиск возвращает релевантные записи прошлых прогонов |
 | 2.5 | Brownfield importer — GitHub Issues → `tasks/TASK-GH-NNN/` | ⏳ Не начато | Issue → task с `meta.json` и `deliverable.md` |
@@ -138,20 +141,19 @@
 
 ## 4. Ближайший рекомендуемый шаг
 
-**Задача 2.2 — Backup/Restore: подписанные бандлы.**
+**Задача 2.3 — Portfolio dashboard: `/api/portfolio`.**
 
-Фаза 1 (задачи 1.1–1.7) полностью завершена (v1.0.31). Следующая задача Фазы 2 — Backup/Restore.
+Фаза 1 (1.1–1.7) и задачи 2.1–2.2 Фазы 2 завершены (v1.0.33). Следующая задача — Portfolio.
 
 Порядок работы:
 
-1. Создать ветку `feat/backup-restore`.
-2. Реализовать `factory backup --run-id` → подписанный бандл (manifest.json, signature, payload.tar.gz).
-3. Реализовать `factory restore` с проверкой HMAC и `run_id`.
-4. Документация в `docs/backup-restore.md`.
-5. Тесты: backup/restore roundtrip, проверка HMAC, конфликт `run_id`.
+1. Создать ветку `feat/portfolio`.
+2. Реализовать `GET /api/portfolio` в `factory/ui/server.py` по контракту из `IMPLEMENTATION_GUIDE.md` §11: список прогонов, стадии, event_count, open_tasks, токены/стоимость из `usage.jsonl`, статус active/complete/blocked.
+3. Кэширование по mtime `state.json` (TTL 10 с).
+4. Тест эндпоинта на нескольких прогонах и на пустом `runs/`.
+5. Обновить `docs/`, `CHANGELOG.md`, `HANDOFF.md`, `PROJECT_STATUS.md`, поднять версию до `1.0.34`.
 6. `pytest`, `ruff check factory/ tests/`, `factory doctor`.
-7. Обновить `CHANGELOG.md`, `HANDOFF.md`, `PROJECT_STATUS.md`, поднять версию до `1.0.32`.
-8. Отдельный PR → зелёный CI → squash-merge → тег и GitHub Release.
+7. Отдельный PR → зелёный CI → squash-merge → тег и GitHub Release.
 
 ---
 
@@ -175,7 +177,7 @@ gh run list --branch main --limit 1
 
 - рабочее дерево чистое (кроме `PROJECT_STATUS.md`, пока он не закоммичен);
 - открытых PR нет;
-- 570 тестов проходят;
+- 615 тестов проходят;
 - `ruff` чист;
 - `DOCTOR OK`;
 - последний CI-run на `main` — success.

@@ -4,6 +4,47 @@ All notable changes are recorded here. From `1.0.0` the project follows Semantic
 
 ---
 
+## [1.0.33] — 2026-12-04
+
+Фаза 2: Backup/Restore — подписанные бандлы прогонов (задача 2.2).
+
+### Новое
+
+- **`factory/backup.py`:** создание/проверка/восстановление бандла `manifest.json` + `signature` + `payload.tar.gz`. Подпись HMAC-SHA256 покрывает канонический манифест и sha256 payload; ключ берётся из `--key-file`, `FACTORY_BACKUP_KEY` или `FACTORY_JOURNAL_KEY`.
+- **Бэкап не лаундерит сломанную цепочку:** до записи проверяется `verify_chain`. Секреты (`.env`, `*.pem`, `*.key`, `id_*`), `runtime/agent/**` и символические ссылки в payload не попадают.
+- **`factory backup --run-id ID --output DIR`** и **`factory restore --bundle DIR [--force] [--run-id ID]`** — два новых subcommand'а (`factory/cli/commands/backup.py`, `restore.py`), зарегистрированы в снимке CLI-поверхности.
+- **Restore:** проверяет подпись, хэш payload, `run_id`, безопасность имён tar и цепочку после распаковки; при конфликте `--force` архивирует прежний прогон в `runs/.archive/`, при неудаче откатывает распаковку.
+- **`docs/backup-restore.md`** — формат, ключи, команды, ограничения.
+- **`factory/checkpoint.py`:** `load_key()` получил параметр `env` (по умолчанию `FACTORY_JOURNAL_KEY`), чтобы бэкап мог использовать выделенный `FACTORY_BACKUP_KEY` без дублирования валидации ключа.
+
+### Тесты
+
+- **`tests/test_backup_restore.py`:** 11 тестов — roundtrip, подмена payload/манифеста, неверный ключ, исключение секретов и символических ссылок, отказ бэкапить сломанный журнал, ключ внутри прогона, конфликт `run_id` и `--force`, CLI roundtrip.
+
+### Проверено
+
+- `ruff check factory/ tests/` чист, `factory doctor` → DOCTOR OK.
+
+---
+
+## [1.0.32] — 2026-12-04
+
+Исправление rework-цикла гейтов, сломанного в 1.0.31.
+
+### Исправлено
+
+- **`factory/engine/gates.py`:** повторный `gate_reject` больше не запрещён, пока стадия открыта на доработку: каждый reject фиксируется и увеличивает `attempts` до эскалации. Fresh `VERIFY PASS` после доработки начинает новый цикл аппрува — старые частичные аппрувы не переносятся.
+- **`factory/engine/core.py`:** `_reset_rework_chain()` очищает `approvals`/`rejections` у переоткрытых гейтов, чтобы прошлый аппрувер мог решить заново; счётчик attempts сохраняется.
+- **`stage_reset`:** очищает `approvals`/`rejections` приhuman reset, сохраняя `attempts` (обход эскалации через reset невозможен).
+- **`tests/test_v012_regressions.py`:** тест reset использует правильный subject токена (`gate_s00`, а не `s00_intake`) и проверяет сохранение attempts.
+
+### Проверено
+
+- Исходно на чистом 1.0.31 падали 4 теста (rework-сходимость, два теста эскалации, accept-risk).
+- После исправления: точечные наборы и полный suite зелёные, `ruff check` чист, `DOCTOR OK`.
+
+---
+
 ## [1.0.31] — 2026-12-02
 
 Фаза 2: Multi-approver gates (задача 2.1).

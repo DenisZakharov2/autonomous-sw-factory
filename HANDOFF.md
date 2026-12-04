@@ -1,7 +1,7 @@
 # Handoff — план работ и развития Autonomous Software Factory
 
-**Версия репозитория:** 1.0.31
-**Статус:** актуальный план разработки (Фаза 1 завершена: задачи 1.1–1.7; Фаза 2: задача 2.1)  
+**Версия репозитория:** 1.0.33
+**Статус:** актуальный план разработки (Фаза 1 завершена: задачи 1.1–1.7; Фаза 2: задачи 2.1–2.2)  
 **Авторы:** пользователь + Hermes Agent (совместно, без подрядчиков)  
 **Режим:** не торопимся, но системно и постоянно
 
@@ -39,7 +39,7 @@
 
 ---
 
-## 3. Текущее состояние (v1.0.31)
+## 3. Текущее состояние (v1.0.33)
 
 | Компонент | Состояние | Замечание |
 |-----------|-----------|-----------|
@@ -56,9 +56,9 @@
 | `factory/schemas/sbom.schema.json` | Новый файл (v1.0.29) | CycloneDX 1.4/1.5/1.6, обязательные `bomFormat`/`specVersion`/`components` | Готово |
 | `scripts/sync_nano_fixture.py` | Новый файл (v1.0.29) | Синхронизация `examples/nano-todo` ↔ `factory/runtime/fixtures/nano`, `--check`/`--fix` | Готово |
 | `factory/ui/static/index.html` | 2636 строк inline JS + CSS | CSP содержит `unsafe-inline` | Готово (v1.0.30) |
-| `factory/engine/gates.py` | Есть | Требует сверки со стейт-машиной мульти-аппрувера | **Готово (v1.0.31)** |
+| `factory/engine/gates.py` | Есть | Мульти-аппрувер + rework-цикл без обхода эскалации | **Готово (v1.0.32)** |
 | `factory/verify.py` vs `factory/engine/verification.py` | Дублирование | Неизвестен source of truth | Не начато |
-| Тесты | 604/604 зелёны | Полный локальный прогон 2026-12-01; CI — после пуша | Обновлено |
+| Тесты | 615/615 зелёны | Полный локальный прогон 2026-12-04; CI — после пуша | Обновлено |
 | JTI-токены для гейтов | Внедрены | `FACTORY_APPROVAL_KEY`required, spent JTI store | Есть |
 | Credential proxy | Есть | E2E интеграционные тесты созданы | Есть |
 
@@ -86,7 +86,8 @@
 
 | # | Задача | Источник | Критерии готовности |
 |---|--------|----------|---------------------|
-| 2.1 | Multi-approver gates — сверка с `gates.py`, `required_approvals`, JTI, сброс после reject | Аудит раздел 15, `02_multi_approver_state_machine.md`, стратегия фаза 2 | **Готово (v1.0.31).** `approvers[]`, `required_approvals`, `approvals[]`, `rejections[]`, `PARTIAL` вердикт, режект перекрывает аппрувы, reset сохраняет attempts. |
+| 2.1 | Multi-approver gates — сверка с `gates.py`, `required_approvals`, JTI, сброс после reject | Аудит раздел 15, `02_multi_approver_state_machine.md`, стратегия фаза 2 | **Готово (v1.0.31).** `approvers[]`, `required_approvals`, `approvals[]`, `rejections[]`, `PARTIAL` вердикт, режект перекрывает аппрувы, reset сохраняет attempts. Rework-цикл исправлен в v1.0.32. |
+| 2.2 | Backup/Restore — подписанные бандлы по спецификации | Аудит раздел 14, `05_backup_restore.md`, стратегия направление D | **Готово (v1.0.33).** `factory backup`/`factory restore`, `manifest.json` + `signature` + `payload.tar.gz`, HMAC по манифесту и sha256 payload, проверка `run_id` и цепочки, исключение секретов и symlinks, `--force` архивирует прежний прогон; `docs/backup-restore.md`, 11 тестов. |
 | 2.2 | Backup/Restore — подписанные бандлы по спецификации | Аудит раздел 14, `05_backup_restore.md`, стратегия направление D | `factory backup --run-id`, `factory restore`, проверка HMAC и run_id |
 | 2.3 | Portfolio dashboard — эндпоинт `/api/portfolio` | Аудит раздел 11, стратегия направление C | Показывает все прогоны, кэширование по mtime |
 | 2.4 | Knowledge base — индекс `index.jsonl`, поиск по прошлым lessons-learned | Аудит раздел 12, стратегия направление C | Поиск возвращает релевантные записи из предыдущих прогонов |

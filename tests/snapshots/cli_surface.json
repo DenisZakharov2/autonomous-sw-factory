@@ -371,6 +371,37 @@
       "handler": "cmd_sign"
     },
     {
+      "name": "backup",
+      "help": "write a signed backup bundle of a run",
+      "options": [
+        "--help",
+        "--json",
+        "--key-file",
+        "--output",
+        "--run-id",
+        "--runs-root",
+        "-h"
+      ],
+      "positionals": [],
+      "handler": "cmd_backup"
+    },
+    {
+      "name": "restore",
+      "help": "verify and restore a signed backup bundle",
+      "options": [
+        "--bundle",
+        "--force",
+        "--help",
+        "--json",
+        "--key-file",
+        "--run-id",
+        "--runs-root",
+        "-h"
+      ],
+      "positionals": [],
+      "handler": "cmd_restore"
+    },
+    {
       "name": "log",
       "help": "journal commands",
       "options": [

@@ -1,10 +1,10 @@
 # PROJECT_STATUS — снимок состояния проекта
 
 **Дата снимка:** 2026-12-04  
-**Версия:** 1.0.33 (в main: v1.0.31 — изменения подготовлены локально)  
-**Коммит `main`:** `b68530d` (`Update version references to v1.0.31`)  
-**Последний релиз:** [v1.0.31 — Multi-approver gates](https://github.com/DenisZakharov2/autonomous-sw-factory/releases/tag/v1.0.31)  
-**Состояние репозитория:** `main` синхронизирован с `origin/main`; v1.0.32/v1.0.33 подготовлены локально и ещё не запушены.
+**Версия:** 1.0.33 (в main: v1.0.33)  
+**Коммит `main`:** `248fe3c` (`fix: gate rework cycle + signed backup/restore (v1.0.33) (#10)`)  
+**Последний релиз:** [v1.0.33 — Gate rework fix + signed Backup/Restore](https://github.com/DenisZakharov2/autonomous-sw-factory/releases/tag/v1.0.33)  
+**Состояние репозитория:** `main` синхронизирован с `origin/main`; v1.0.32/v1.0.33 опубликованы через PR #10, тег и Release v1.0.33 созданы.
 
 > Это снимок «как есть» на указанную дату. Плановый документ — `HANDOFF.md`, история изменений — `CHANGELOG.md`.
 
@@ -18,7 +18,7 @@
 - **Multi-approver gates завершён (v1.0.31):** `approvers[]`, `required_approvals`, частичные аппрувы, JTI, reset с сохранением attempts.
 - **Rework-цикл исправлен (v1.0.32):** повторные reject'ы при доработке снова считаются, fresh PASS открывает новый цикл аппрува, старые аппрувы не переносятся; 4 упавших теста 1.0.31 починены без ослабления инвариантов.
 - **Backup/Restore завершён (v1.0.33):** подписанные бандлы, `factory backup`/`factory restore`, 11 тестов, `docs/backup-restore.md`.
-- **Последний опубликованный релиз:** `v1.0.31`; v1.0.32/v1.0.33 подготовлены локально, тег и Release — после пуша.
+- **Последний опубликованный релиз:** `v1.0.33` (включает v1.0.32 и v1.0.33); PR #10 мержен, тег и Release созданы.
 - **Что сделать дальше по плану:** задача 2.3 — Portfolio dashboard `/api/portfolio`.
 
 ---
@@ -38,7 +38,7 @@
 
 - каждый модуль экспортирует `register(sub)` и `cmd_<name>`; список `COMMANDS` задаёт порядок `factory --help`;
 - снимок CLI-поверхности (`tests/snapshots/cli_surface.json`) фиксирует команды, флаги, позиционные аргументы и обработчики;
-- `factory --help` и `factory <cmd> --help` проходят для всех 27 команд;
+- `factory --help` и `factory <cmd> --help` проходят для всех 30 команд;
 - `python -m factory.cli --version` → `factory 1.0.26`;
 - собранный wheel содержит `factory/cli/` и не содержит старого `factory/cli.py`;
 - sdist включает `tests/snapshots/*.json` (исправление `MANIFEST.in`).
@@ -81,8 +81,8 @@
 | Pytest из распакованного sdist | не перепроверялся после v1.0.33 |
 | Ruff | `ruff check factory/ tests/` — чисто |
 | Doctor | `factory doctor` → `DOCTOR OK` |
-| CI на PR #9 | run [46960711680](https://github.com/DenisZakharov2/autonomous-sw-factory/actions/runs/46960711680) — success, 13/13 |
-| CI на `main` | run [46935353418](https://github.com/DenisZakharov2/autonomous-sw-factory/actions/runs/46935353418) — success, 13/13 |
+| CI на PR #10 | run [47379334769](https://github.com/DenisZakharov2/autonomous-sw-factory/actions/runs/47379334769) — success, 13/13 |
+| CI на `main` | run [47380964842](https://github.com/DenisZakharov2/autonomous-sw-factory/actions/runs/47380964842) — success, 13/13 |
 | Открытые PR | 0 |
 | Рабочее дерево | чистое; `main` синхронизирован с `origin/main` |
 
@@ -97,7 +97,7 @@
 | # | Задача | Статус | Критерий готовности |
 |---|---|---|---|
 | 1.1 | Engine split: `lifecycle.py`, `work_order.py`, `next.py`, `submit.py`, `tasks.py`, `status.py` | ✅ **Готово** (1.0.19–1.0.25) | `__init__.py` 127 строк, только ре-экспорты; публичный API сохранён |
-| 1.2 | Разбить `factory/cli.py` на `factory/cli/commands/` | ✅ **Готово** (1.0.26) | 27 модулей; снимок CLI-поверхности и тест `--help` |
+| 1.2 | Разбить `factory/cli.py` на `factory/cli/commands/` | ✅ **Готово** (1.0.26) | 30 модулей; снимок CLI-поверхности и тест `--help` |
 | 1.3 | Doctor INV-01..08 + проверка консистентности docs ↔ code + `--strict` | ✅ **Готово** (1.0.27) | `factory/invariants.py` с INV-01..08 и DOC-01/DOC-02; `--strict` повышает warnings до ошибок; `factory doctor --strict` → `DOCTOR OK`; 570 тестов зелёны |
 | 1.4 | `factory quickstart` — интерактивный и `--mode --run-id --yes` | ✅ **Готово** (1.0.27) | `factory/cli/commands/quickstart.py` (28-я команда); интерактивный flow + `--mode --run-id --yes`; 3 теста в `tests/test_cli_layout.py` |
 | 1.5 | Policy-as-code — реальная интеграция в `gate_approve` | ✅ **Готово** (1.0.28) | `factory/policies.py` + схема + пример; sandbox/allowlist; 10 тестов; required блокирует approve |
@@ -175,7 +175,7 @@ gh run list --branch main --limit 1
 
 Ожидаемо:
 
-- рабочее дерево чистое (кроме `PROJECT_STATUS.md`, пока он не закоммичен);
+- рабочее дерево чистое;
 - открытых PR нет;
 - 615 тестов проходят;
 - `ruff` чист;
@@ -191,5 +191,5 @@ gh run list --branch main --limit 1
 - Пользовательская документация: `README.md`
 - Техническая документация: `TECHNICAL_README.md`
 - Быстрый старт: `docs/quickstart.md`
-- Последний релиз: https://github.com/DenisZakharov2/autonomous-sw-factory/releases/tag/v1.0.31
+- Последний релиз: https://github.com/DenisZakharov2/autonomous-sw-factory/releases/tag/v1.0.33
 - Исходный план Audit4: внешняя папка `Audit4/` (не входит в репозиторий)

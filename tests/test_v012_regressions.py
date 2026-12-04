@@ -339,7 +339,8 @@ def test_accept_risk_unblocks_an_escalated_gate(nano_run, monkeypatch):
     assert state["gate_status"]["gate_s00"]["status"] == "approved"
 
 
-def test_stage_reset_unblocks_and_clears_attempts(nano_run, monkeypatch):
+def test_stage_reset_unblocks_and_preserves_attempts(nano_run, monkeypatch):
+    """A reset opens a new decision cycle but keeps the escalation counter."""
     run, _, _ = nano_run
     monkeypatch.setenv("FACTORY_APPROVAL_KEY", "a" * 32)
     key = b"a" * 32
@@ -347,12 +348,14 @@ def test_stage_reset_unblocks_and_clears_attempts(nano_run, monkeypatch):
         token = _approval_token(key, "run-01", "gate_s00", "human:denis", "reject")
         gate_reject("run-01", gate_id="gate_s00", approver="human:denis",
                     evidence=[f"reject {attempt}"], root=run.parent, approval_token=token)
-    token = _approval_token(key, "run-01", "s00_intake", "human:denis", "reset")
+    token = _approval_token(key, "run-01", "gate_s00", "human:denis", "reset")
     stage_reset("run-01", stage_id="s00_intake", approver="human:denis",
                 reason="Retry with a better brief", root=run.parent, approval_token=token)
     state = load_state(run)
     assert state["stage_status"]["s00_intake"] == "pending"
-    assert state["gate_status"]["gate_s00"]["attempts"] == 0
+    assert state["gate_status"]["gate_s00"]["status"] == "pending"
+    assert state["gate_status"]["gate_s00"]["approvals"] == []
+    assert state["gate_status"]["gate_s00"]["attempts"] == 3
 
 
 def test_blocking_veto_reopens_and_then_escalates(nano_run, monkeypatch):

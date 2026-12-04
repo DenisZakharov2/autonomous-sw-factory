@@ -15,6 +15,7 @@ from .commands import COMMANDS
 from .commands.approval_token import APPROVAL_SUBJECT, cmd_approval_token
 from .commands.artifact import cmd_artifact
 from .commands.artifacts import cmd_artifacts
+from .commands.backup import cmd_backup
 from .commands.budget import cmd_budget
 from .commands.compare import cmd_compare
 from .commands.doctor import cmd_doctor
@@ -27,6 +28,7 @@ from .commands.metrics import cmd_metrics
 from .commands.models import cmd_models
 from .commands.next import cmd_next
 from .commands.quarantine import cmd_quarantine
+from .commands.restore import cmd_restore
 from .commands.run import cmd_run
 from .commands.setup_executor import cmd_setup_executor
 from .commands.sign import cmd_sign
@@ -52,6 +54,7 @@ __all__ = [
     "cmd_approval_token",
     "cmd_artifact",
     "cmd_artifacts",
+    "cmd_backup",
     "cmd_budget",
     "cmd_compare",
     "cmd_doctor",
@@ -64,6 +67,7 @@ __all__ = [
     "cmd_models",
     "cmd_next",
     "cmd_quarantine",
+    "cmd_restore",
     "cmd_run",
     "cmd_setup_executor",
     "cmd_sign",

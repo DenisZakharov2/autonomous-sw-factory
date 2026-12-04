@@ -160,6 +160,11 @@ def _reset_rework_chain(
             continue
         gate = stage_gate(state, stage)
         gate["status"] = "pending"
+        # Reopening for rework starts a new decision cycle.  Approvals from the
+        # previous cycle must not block (or silently satisfy) the next one;
+        # attempts stay so repeated rejections still escalate.
+        gate["approvals"] = []
+        gate["rejections"] = []
         gate["decided_by"] = None
         gate["decided_at"] = None
         gate["evidence"] = []

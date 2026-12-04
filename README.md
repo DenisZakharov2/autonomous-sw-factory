@@ -2,13 +2,13 @@
 
 [![CI](https://github.com/DenisZakharov2/autonomous-sw-factory/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/DenisZakharov2/autonomous-sw-factory/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-1.0.31-blue.svg)](https://github.com/DenisZakharov2/autonomous-sw-factory/releases/tag/v1.0.31)
+[![Version](https://img.shields.io/badge/version-1.0.33-blue.svg)](https://github.com/DenisZakharov2/autonomous-sw-factory/releases/tag/v1.0.33)
 
-[English README](README.en.md) · [Лицензия](LICENSE) · [Пример прогона](examples/nano-todo/) · [Техническая документация](TECHNICAL.md) · [Быстрый старт](docs/quickstart.md)
+[English README](README.en.md) · [Лицензия](LICENSE) · [Пример прогона](examples/nano-todo/) · [Техническая документация](TECHNICAL.md) · [Быстрый старт](docs/quickstart.md) · [Backup и restore](docs/backup-restore.md)
 
 ---
 
-**Версия 1.0.31.**
+**Версия 1.0.33.**
 
 ## Что это такое простыми словами
 
@@ -84,7 +84,7 @@
 - **39 шаблонов и 15 JSON-схем** — шаблоны не ставят PASS заранее
 - **Эталонный прогон** — `examples/nano-todo/`: 49 событий, 2 задачи, 3 требования с тестами, все этапы приняты, продукт запускается
 
-Цифры: 4 режима (все 4 проверены на реальных прогонах), 6 эталонных кейсов, 464 теста, CI на Ubuntu, macOS, Windows (Python 3.10–3.13).
+Цифры: 4 режима (все 4 проверены на реальных прогонах), 6 эталонных кейсов, 615 тестов, CI на Ubuntu, macOS, Windows (Python 3.10–3.13).
 
 ![Экран прогона со стадиями и решениями](docs/screenshots/run-screen.png)
 ![Панель сравнения прогонов — time-series](docs/screenshots/compare-timeseries.png)
@@ -166,6 +166,8 @@ factory verify --run-id nano-todo --stage s9_learn --require-gate
 | `factory submit --run-id ID --stage S --role R --artifact P` | Сдать артефакты продюсера |
 | `factory verify --run-id ID [--stage S] [--require-gate]` | Детерминированная проверка |
 | `factory sign --run-id ID --key-file KEY` | Подписать голову журнала HMAC-чекпоинтом вне `runs/` |
+| `factory backup --run-id ID --output DIR` | Подписанный бандл прогона (manifest + signature + payload.tar.gz) |
+| `factory restore --bundle DIR [--force]` | Проверить подпись, `run_id`, цепочку и восстановить прогон |
 | `factory gate approve\|reject\|accept-risk --gate G --approver human:ID` | Решение по этапу: принять, отклонить или принять риск |
 | `factory trace --run-id ID` | Матрица `REQ → task → test → acceptance` |
 | `factory metrics --run-id ID [--write]` | Восемь метрик здоровья прогона |

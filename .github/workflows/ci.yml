@@ -67,11 +67,11 @@ jobs:
         run: pytest -q --timeout=180
       - name: Coverage
         run: |
-          if [ "$RUNNER_OS" = "Linux" ]; then
+          if ($env:RUNNER_OS -eq 'Linux') {
             pytest -q --timeout=180 --cov=factory --cov-report=term-missing --cov-fail-under=80
-          else
+          } else {
             pytest -q --timeout=180 --cov=factory --cov-report=term-missing
-          fi
+          }
 
   lint:
     # Static checks run once, on one platform: they read the source, not the

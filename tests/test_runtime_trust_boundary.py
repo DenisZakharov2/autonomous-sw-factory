@@ -46,6 +46,11 @@ POSIX_ONLY = pytest.mark.skipif(
     reason="O_NOFOLLOW is POSIX-only; the Windows writer is a best-effort fallback",
 )
 
+pytestmark = pytest.mark.skipif(
+    sys.platform != "linux",
+    reason="trust-boundary tests require real bwrap sandbox (Linux only)",
+)
+
 
 def _sandbox_works() -> bool:
     """GitHub runners may install bwrap and still forbid user namespaces."""

@@ -272,6 +272,14 @@
         "attempts": {
           "type": "integer",
           "minimum": 0
+        },
+        "external_webhook": {
+          "type": ["string", "null"],
+          "format": "uri"
+        },
+        "approval_ttl_seconds": {
+          "type": ["integer", "null"],
+          "minimum": 0
         }
       }
     }

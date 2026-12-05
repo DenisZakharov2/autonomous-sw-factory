@@ -30,6 +30,8 @@ def new_state(run_id: str, mode: str, pipeline: dict[str, Any]) -> dict[str, Any
             "decided_at": None,
             "evidence": [],
             "attempts": 0,
+            "external_webhook": stage["gate"].get("external_webhook"),
+            "approval_ttl_seconds": stage["gate"].get("approval_ttl_seconds"),
         }
         for stage in stages
     }
@@ -48,7 +50,9 @@ def new_state(run_id: str, mode: str, pipeline: dict[str, Any]) -> dict[str, Any
             "decided_at": utc_now(),
             "evidence": ["greenfield mode: s_in not applicable"],
             "attempts": 0,
-        }
+            "external_webhook": None,
+            "approval_ttl_seconds": None,
+            }
     start = "s_in" if mode == "brownfield" else "s00_intake"
     now = utc_now()
     return {

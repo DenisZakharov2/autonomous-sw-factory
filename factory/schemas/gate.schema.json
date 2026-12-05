@@ -45,6 +45,8 @@
     "decided_by": {"type": ["string", "null"]},
     "decided_at": {"type": ["string", "null"]},
     "evidence": {"type": "array", "items": {"type": "string"}},
-    "attempts": {"type": "integer", "minimum": 0}
+    "attempts": {"type": "integer", "minimum": 0},
+    "external_webhook": {"type": ["string", "null"], "format": "uri"},
+    "approval_ttl_seconds": {"type": ["integer", "null"], "minimum": 0}
   }
 }

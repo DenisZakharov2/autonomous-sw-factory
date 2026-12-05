@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import hmac
 import json
@@ -10,12 +11,14 @@ import secrets
 import time
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 from ..checkpoint import store_dir as checkpoint_store_dir
 from ..config import PACKAGE_ROOT, load_artifacts, load_budget, load_pipeline
 from ..errors import RunError, VerificationError
 from ..journal import read_events, record_event, run_lock, utc_now
-from ..paths import run_dir as safe_run_dir, validate_task_id
+from ..paths import run_dir as safe_run_dir
+from ..paths import validate_task_id
 from ..pipeline import effective_roles
 from ..policies import evaluate_policies
 from ..state import (
@@ -45,7 +48,6 @@ from .verification import (
     stage_declares_verification,
     verification_report,
 )
-
 
 APPROVAL_ACTIONS = frozenset({"approve", "reject", "accept-risk", "reset", "task-reset"})
 MAX_APPROVAL_TTL_S = 24 * 60 * 60
@@ -141,7 +143,7 @@ def make_approval_token(
     jti = secrets.token_urlsafe(16)
     digest = hmac.new(
         key,
-        f"{run_id}|{subject}|{approver}|{action}|{exp}|{jti}".encode("utf-8"),
+        f"{run_id}|{subject}|{approver}|{action}|{exp}|{jti}".encode(),
         hashlib.sha256,
     ).hexdigest()
     return f"{exp}.{jti}.{digest}"
@@ -187,7 +189,7 @@ def _check_human_approval(
         raise RunError(f"approval token replay detected: jti {jti} has already been used")
     expected = hmac.new(
         key,
-        f"{run_id}|{gate_id}|{approver}|{action}|{exp}|{jti}".encode("utf-8"),
+        f"{run_id}|{gate_id}|{approver}|{action}|{exp}|{jti}".encode(),
         hashlib.sha256,
     ).hexdigest()
     if not hmac.compare_digest(expected, digest):
@@ -214,7 +216,7 @@ def _check_gate_approver(stage: dict[str, Any], approver: str) -> None:
         raise RunError(f"gate {gate_id} must be decided by one of {approvers}, got {approver!r}")
 
 
-def gate_approve(
+def gate_approve(  # noqa: C901
     run_id: str,
     *,
     gate_id: str,
@@ -288,9 +290,11 @@ def gate_approve(
             )
         evidence = list(evidence) + policy_result.evidence
         entries = _stage_entries(run_dir, stage, pipeline, registry, state)
-        
+       
         # Multi-approver logic
         gate = stage_gate(state, stage)
+        _validate_gate_external_webhook(gate)
+        _validate_gate_approval_ttl(gate)
         
         if gate["status"] == "approved":
             raise RunError(f"gate {gate_id} already approved")
@@ -313,14 +317,12 @@ def gate_approve(
         
         # Add approval
         jti = None
-        if approval != "role":
+        if approval != "role":  # noqa: SIM102
             # Extract JTI from token for human approvals
             # The token format is exp.jti.hmac
             if approval_token and approval_token.count(".") == 2:
-                try:
+                with contextlib.suppress(ValueError, IndexError):
                     jti = approval_token.split(".")[1]
-                except (ValueError, IndexError):
-                    pass
         gate["approvals"].append({
             "approver": approver,
             "action": "approve",
@@ -364,7 +366,7 @@ def gate_approve(
                 model_id=model["model_id"],
                 reasoning_effort=model["effort"],
             )
-        else:
+        else:  # noqa: RET505
             # Partial approval - gate stays pending
             gate["status"] = "pending"
             # Record partial approval event
@@ -392,10 +394,10 @@ def gate_approve(
         if stage["id"] == "s3_plan":
             _import_plan_state(run_dir, state, _prepare_plan(run_dir, state) if stage["id"] == "s3_plan" else None)
         save_state(run_dir, state)
-        return event
+        return event  # noqa: RET503
 
 
-def gate_reject(
+def gate_reject(  # noqa: RET503
     run_id: str,
     *,
     gate_id: str,
@@ -445,12 +447,9 @@ def gate_reject(
 
         # Add rejection (reject immediately overrides any partial approvals)
         jti = None
-        if approval != "role":
-            if approval_token and approval_token.count(".") == 2:
-                try:
-                    jti = approval_token.split(".")[1]
-                except (ValueError, IndexError):
-                    pass
+        if approval != "role" and approval_token and approval_token.count(".") == 2:
+            with contextlib.suppress(ValueError, IndexError):
+                jti = approval_token.split(".")[1]
         gate["rejections"].append({
             "approver": approver,
             "action": "reject",
@@ -763,7 +762,7 @@ def veto(
             action = f"Veto {code} by {role}: stage reopened for rework"
         set_current_stage(state, pipeline)
         model = _model_for(role)
-        event = record_event(
+        record_event(
             run_dir,
             state,
             stage=stage["id"],
@@ -782,4 +781,24 @@ def veto(
             reasoning_effort=model["effort"],
         )
         save_state(run_dir, state)
-        return event
+
+
+
+def _validate_gate_external_webhook(gate: dict[str, Any]) -> None:
+    """external_webhook, если задан, должен быть валидным HTTP(S) URL."""
+    webhook = gate.get("external_webhook")
+    if webhook is None:
+        return
+    if not isinstance(webhook, str) or not webhook:
+        raise RunError(f"external_webhook must be a non-empty string, got {webhook!r}")
+    parsed = urlparse(webhook)
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        raise RunError(f"external_webhook must be a valid http(s) URL: {webhook!r}")
+
+def _validate_gate_approval_ttl(gate: dict[str, Any]) -> None:
+    """approval_ttl_seconds, если задан, должен быть неотрицательным целым."""
+    ttl = gate.get("approval_ttl_seconds")
+    if ttl is None:
+        return
+    if not isinstance(ttl, int) or isinstance(ttl, bool) or ttl < 0:
+        raise RunError(f"approval_ttl_seconds must be a non-negative integer, got {ttl!r}")

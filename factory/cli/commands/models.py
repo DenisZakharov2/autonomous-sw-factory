@@ -7,7 +7,7 @@ from ...engine import model_for
 from ..common import _print_json
 
 
-def cmd_models(args: argparse.Namespace) -> int:
+def cmd_models(_args: argparse.Namespace) -> int:
     _print_json({tier: model_for(tier) for tier in ("tier-1-economy", "tier-2-balanced", "tier-3-frontier")})
     return 0
 

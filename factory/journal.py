@@ -16,7 +16,7 @@ import hashlib
 import json
 import os
 import time
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -71,7 +71,7 @@ def sha256_file(path: Path) -> str:
 
 
 @contextmanager
-def _locked(lock_path: Path):
+def _locked(lock_path: Path) -> Iterator[None]:
     """Exclusive advisory lock around read-tail/write/update.
 
     POSIX uses `flock`; Windows has no `fcntl`, and silently dropping the lock
@@ -105,7 +105,7 @@ def _locked(lock_path: Path):
 
 
 @contextmanager
-def run_lock(run_dir: Path):
+def run_lock(run_dir: Path) -> Iterator[None]:
     """The single transaction lock for one run.
 
     Every state mutation must run inside this lock.  `record_event` writes the
@@ -224,7 +224,7 @@ def _check_verify_artifacts(event_type: str, artifacts: list[dict[str, Any]]) ->
         raise JournalError("VERIFY must record the verification report path")
 
 
-def _check_semantics(
+def _check_semantics(  # noqa: C901
     event_type: str,
     role: str,
     verdict: str,
@@ -451,7 +451,7 @@ def append_event(
         return event
 
 
-def verify_chain(log_path: Path, state_path: Path | None = None) -> list[str]:
+def verify_chain(log_path: Path, state_path: Path | None = None) -> list[str]:  # noqa: C901
     errors: list[str] = []
     if not log_path.exists():
         return [f"journal not found: {log_path}"]

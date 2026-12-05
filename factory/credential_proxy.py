@@ -46,11 +46,11 @@ import yaml
 from .config import CREDENTIAL_PROXY_DEFAULT_KEYS, load_budget
 from .runtime.base import RuntimeFailure
 
-BRIDGE_MOUNT = "/tmp/factory-proxy"
+BRIDGE_MOUNT = "/tmp/factory-proxy"  # noqa: S108
 BRIDGE_SCRIPT = "bridge.py"
 SOCKET_NAME = "proxy.sock"
 CONFIG_NAME = "config.yaml"
-TOKEN_PREFIX = "factory-proxy-key-"
+TOKEN_PREFIX = "factory-proxy-key-"  # noqa: S105
 MAX_BODY = 32 * 1024 * 1024
 TIMEOUT_S = 600.0
 HOP_BY_HOP = frozenset(
@@ -306,7 +306,7 @@ if _UNIX_STREAM_SERVER is not None:
 else:
 
     class _Server:
-        def __init__(self, path: str, settings: ProxySettings) -> None:
+        def __init__(self, _path: str, _settings: ProxySettings) -> None:
             raise RuntimeFailure(
                 "credential proxy requires Unix domain sockets: supported platform is Ubuntu"
             )
@@ -317,14 +317,14 @@ class _Handler(BaseHTTPRequestHandler):
     server_version = "factory-credential-proxy"
     sys_version = ""
 
-    def log_message(self, format: str, *args: Any) -> None:
+    def log_message(self, format: str, *args: Any) -> None:  # noqa: ARG002
         return
 
     def _fail(self, code: int, message: str) -> None:
         self.send_error(code, message)
         self.close_connection = True
 
-    def _handle(self) -> None:
+    def _handle(self) -> None:  # noqa: C901
         settings = self.server.settings
         self._headers_sent = False
         method = self.command.upper()
@@ -475,7 +475,7 @@ class CredentialProxy:
         self._server: _Server | None = None
         self._thread: threading.Thread | None = None
 
-    def __enter__(self) -> "CredentialProxy":
+    def __enter__(self) -> CredentialProxy:
         self.start()
         return self
 

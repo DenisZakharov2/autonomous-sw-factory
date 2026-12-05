@@ -142,7 +142,7 @@ class OpenCodeExecutor:
             seq=seq,
         )
 
-    def execute(self, order: dict[str, Any], context: RunContext) -> ExecutionResult:
+    def execute(self, _order: dict[str, Any], context: RunContext) -> ExecutionResult:
         transcript = context.path_in_runtime()
         cmd = self.command(
             context.prompt,

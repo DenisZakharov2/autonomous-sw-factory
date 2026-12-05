@@ -13,16 +13,18 @@ file copied by the batch is restored and the task is not submitted.
 """
 from __future__ import annotations
 
+import contextlib
 import copy
 import os
 import shutil
 import stat
 import subprocess
 import time
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 from ..config import load_artifacts, load_pipeline, project_root
 from ..engine import _task_work_order, submit_work, task_claim
@@ -33,9 +35,13 @@ from .loop import _context_limit_tokens, _estimate_prompt_tokens
 from .prompt import build_prompt
 from .staging import (
     PreparedStaging,
-    cleanup as cleanup_staging,
-    promote as promote_staging,
     staging_root,
+)
+from .staging import (
+    cleanup as cleanup_staging,
+)
+from .staging import (
+    promote as promote_staging,
 )
 
 # Trees that must never enter a seed repository: the control plane, previous
@@ -55,7 +61,7 @@ SKIP_ANYWHERE = {"__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache"}
 
 def _git(repo: Path, *args: str) -> str:
     completed = subprocess.run(
-        ["git", "-C", str(repo), *args],
+        ["git", "-C", str(repo), *args],  # noqa: S607
         capture_output=True,
         text=True,
         check=False,
@@ -223,15 +229,11 @@ class ParallelBatch:
 def _force_rmtree(path: Path) -> None:
     """Remove a tree even when git marked files read-only (Windows)."""
 
-    def onerror(func, target, exc_info):
-        try:
+    def onerror(func, target, _exc_info):
+        with contextlib.suppress(OSError):
             os.chmod(target, stat.S_IWRITE)
-        except OSError:
-            pass
-        try:
+        with contextlib.suppress(OSError):
             func(target)
-        except OSError:
-            pass
 
     shutil.rmtree(path, onerror=onerror)
 
@@ -272,7 +274,7 @@ class WorktreeWorkspace:
 
     def base_bytes(self, relative: str) -> bytes | None:
         completed = subprocess.run(
-            ["git", "-C", str(self.seed), "show", f"{self.commit}:{relative}"],
+            ["git", "-C", str(self.seed), "show", f"{self.commit}:{relative}"],  # noqa: S607
             capture_output=True,
             check=False,
         )
@@ -339,7 +341,7 @@ class WorktreeWorkspace:
             checks.append((target, base, current))
 
         backups: list[tuple[Path, bytes | None]] = []
-        for relative, (target, _base, current) in zip(changed, checks):
+        for relative, (target, _base, current) in zip(changed, checks, strict=False):
             rel_norm = normalise_allowed(relative)
             source = worktree / rel_norm
             _reject_symlink_chain(worktree, source)
@@ -369,12 +371,12 @@ class WorktreeWorkspace:
         if self.seed.is_dir():
             for path in list(self._created):
                 subprocess.run(
-                    ["git", "-C", str(self.seed), "worktree", "remove", "--force", str(path)],
+                    ["git", "-C", str(self.seed), "worktree", "remove", "--force", str(path)],  # noqa: S607
                     capture_output=True,
                     check=False,
                 )
             subprocess.run(
-                ["git", "-C", str(self.seed), "worktree", "prune"],
+                ["git", "-C", str(self.seed), "worktree", "prune"],  # noqa: S607
                 capture_output=True,
                 check=False,
             )
@@ -412,7 +414,7 @@ def _writable_paths(
     return writable, prepared
 
 
-def run_parallel_tasks(
+def run_parallel_tasks(  # noqa: C901
     run_id: str,
     run_dir: Path,
     stage: dict[str, Any],

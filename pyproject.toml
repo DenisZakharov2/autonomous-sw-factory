@@ -59,16 +59,41 @@ addopts = "-q"
 [tool.mypy]
 python_version = "3.10"
 strict = true
-# Strict mode starts on the modules that are already clean and grows outward.
-# `engine.py` and `verify.py` have hundreds of findings; switching them on in
-# one step would only teach everyone to ignore the job.
-files = ["factory/paths.py", "factory/errors.py", "factory/state.py", "factory/config.py"]
+files = [
+  "factory/paths.py",
+  "factory/errors.py",
+  "factory/state.py",
+  "factory/config.py",
+  "factory/journal.py",
+]
 ignore_missing_imports = true
-# Report errors only for the modules above, not for everything they import.
 follow_imports = "silent"
+
+[tool.coverage.run]
+source = ["factory"]
+omit = ["factory/runtime/fixtures/*", "factory/ui/static/*"]
+
+[tool.coverage.report]
+exclude_lines = [
+  "pragma: no cover",
+  "if TYPE_CHECKING:",
+  "raise NotImplementedError",
+]
 
 [tool.ruff]
 target-version = "py310"
+line-length = 100
 
 [tool.ruff.lint]
-select = ["E4", "E7", "E9", "F"]
+select = [
+  "E4", "E7", "E9", "F",
+  "I", "UP", "B", "SIM", "C90", "S", "ARG", "RET",
+]
+ignore = ["S101", "S603"]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 12
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "ARG001"]
+"factory/runtime/fixtures/**" = ["ALL"]

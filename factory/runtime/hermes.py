@@ -25,8 +25,8 @@ import time
 from pathlib import Path
 from typing import Any
 
-from .base import ExecutionResult, RunContext, RuntimeFailure, safe_write_text
 from ..credential_proxy import CredentialProxy, start_credential_proxy
+from .base import ExecutionResult, RunContext, RuntimeFailure, safe_write_text
 from .sandbox import sandbox_command, sandbox_env
 
 
@@ -132,7 +132,7 @@ class HermesExecutor:
             credential_proxy=credential_proxy,
         )
 
-    def execute(self, order: dict[str, Any], context: RunContext) -> ExecutionResult:
+    def execute(self, _order: dict[str, Any], context: RunContext) -> ExecutionResult:
         transcript = context.path_in_runtime()
         usage_path = context.path_in_executor(f"usage-{context.sequence or context.step}.json")
         proxy: CredentialProxy | None = None

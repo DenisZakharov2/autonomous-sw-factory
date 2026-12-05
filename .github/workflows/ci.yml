@@ -65,6 +65,8 @@ jobs:
         # the job down: a job cancelled by GitHub uploads no logs, and the
         # run that hangs on a loaded machine tells nobody where it hung.
         run: pytest -q --timeout=180
+      - name: Coverage
+        run: pytest -q --timeout=180 --cov=factory --cov-report=term-missing --cov-fail-under=80
 
   lint:
     # Static checks run once, on one platform: they read the source, not the

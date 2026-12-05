@@ -32,12 +32,33 @@ from __future__ import annotations
 
 import os
 import shutil
+import warnings
+from collections.abc import Iterable
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any
 
 from .base import RuntimeFailure
 
 BACKEND = "bwrap"
+
+
+def select_backend() -> str:
+    """Выбрать бэкенд песочницы.
+
+    Возвращает ``"bwrap"``, если ``bubblewrap`` установлен, иначе ``"none"``
+    с ``RuntimeWarning`` — без песочницы граница исполнителя держится только на
+    tripwire ``guard.py``, а не на изоляции файловой системы.
+    """
+    if sandbox_available(BACKEND):
+        return BACKEND
+    warnings.warn(
+        "bubblewrap (bwrap) не установлен: песочница — основная граница "
+        "исполнителя, и без неё агент выполняется с правами оператора. "
+        "Установите пакет bubblewrap.",
+        RuntimeWarning,
+        stacklevel=2,
+    )
+    return "none"
 
 # Paths inside a run that must never be mounted writable.  `runtime/agent` is
 # the one exception under `runtime/`: the Hermes adapter writes its usage file
@@ -283,7 +304,7 @@ def verification_dirs(run: Path) -> list[Path]:
     return found
 
 
-def sandbox_command(
+def sandbox_command(  # noqa: C901
     command: list[str],
     run_dir: Path,
     *,
@@ -326,7 +347,11 @@ def sandbox_command(
                 list(command), user=executor_user, run_id=run_id, seq=seq
             )
         return list(command)
+    if backend == BACKEND:
+        backend = select_backend()
     if backend != "bwrap":
+        if backend == "none":
+            return list(command)
         raise RuntimeFailure(
             f"unknown sandbox backend {backend!r}; only 'bwrap' is supported "
             "(systemd user scopes cannot apply ProtectHome/ProtectSystem)"
@@ -401,7 +426,7 @@ def sandbox_command(
             "--proc",
             "/proc",
             "--tmpfs",
-            "/tmp",
+            "/tmp",  # noqa: S108
         ]
     )
     # The run root is a read-only mount.  The previous scheme made the whole

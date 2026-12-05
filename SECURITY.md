@@ -62,6 +62,9 @@ Out of scope:
   inside a step; `FACTORY_*`/`PYTHONPATH` are removed from the child
   environment and runtime-owned files, including the journal append, are
   written with `O_NOFOLLOW`;
+- per-OS sandbox guarantees: see `docs/sandbox-matrix.md` (Linux `bwrap` full;
+  macOS/Windows degrade to `none` with a `RuntimeWarning` and only the
+  `guard.py` tripwire remains).
 - `factory setup-executor` does not grant `systemd1.manage-units`. The only
   passwordless root action is `pkexec` of `/usr/local/libexec/factory-root-helper`,
   which refuses arbitrary commands: its subcommand list is fixed, every path

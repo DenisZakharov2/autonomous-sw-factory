@@ -278,6 +278,56 @@ CI: Python 3.10–3.13, `doctor`, `pytest`, example check, package build.
 
 ---
 
+## Quick Start (minimal)
+
+Быстрый старт перенесён из основного README — см. раздел «Быстрый старт (минимально)» в этом файле.
+
+```bash
+# 1. Поставить и проверить окружение
+python3 -m venv .venv && . .venv/bin/activate
+pip install -e ".[dev]"
+factory doctor
+
+# 2. Создать прогон и получить первое задание
+factory init --run-id demo-01 --mode nano --idea "CLI todo без зависимостей"
+factory next --run-id demo-01
+
+# 3. Взять шаблоны, заполнить документы и сдать их
+cp factory/templates/interview-brief.tmpl runs/demo-01/artifacts/interview-brief.md
+cp factory/templates/GLOSSARY.tmpl runs/demo-01/artifacts/GLOSSARY.md
+factory submit --run-id demo-01 --stage s00_intake \
+  --role 01-smart-interviewer \
+  --artifact artifacts/interview-brief.md \
+  --artifact artifacts/GLOSSARY.md
+factory verify --run-id demo-01 --stage s00_intake
+
+# 4. Принять решение по этапу
+factory gate approve --run-id demo-01 --gate gate_s00 \
+  --approver human:your-name --evidence "brief accepted"
+
+# Если задан FACTORY_APPROVAL_KEY (32+ байта), токен живёт не дольше суток
+# и годится только для этого действия:
+factory approval-token --run-id demo-01 --gate gate_s00 \
+  --approver human:your-name --action approve --ttl 900
+
+# 5. Пройти остальные этапы: руками или исполнителем
+factory run --run-id demo-01 --executor fake --max-steps 60
+```
+
+`factory next` печатает задание: этап, роль, какие документы сдать, кто проверяет и какой командой закрывается этап. Человек или исполнитель заполняет шаблоны, сдаёт их, верификатор выносит вердикт. `factory run` делает то же самое в цикле и останавливается там, где нужно решение человека (код `2`), печатая точную команду.
+
+Проверить эталонный прогон без модели:
+
+```bash
+FACTORY_ROOT="$PWD/examples/nano-todo" \
+FACTORY_RUNS_ROOT="$PWD/examples" \
+factory verify --run-id nano-todo --stage s9_learn --require-gate
+```
+
+Ожидаемо: `VERIFY OK`. В эталоне 49 событий, 2 задачи, 3 требования с тестами; продукт запускается.
+
+---
+
 ## License
 
 MIT. See [LICENSE](LICENSE) and [NOTICE](NOTICE).

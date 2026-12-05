@@ -24,6 +24,7 @@ from typing import Any
 
 from .config import validate_against_schema
 from .errors import ConfigError, JournalError
+from .logging import get_logger
 from .paths import ensure_within, write_bytes_nofollow
 
 try:  # Linux/macOS
@@ -448,6 +449,11 @@ def append_event(
         )
         if state is not None:
             _save_state_file(run_dir, state)
+        log = get_logger("factory.journal")
+        log.info(
+            "event appended",
+            extra={"run_id": run_dir.name, "seq": event["seq"], "stage": stage, "role": role},
+        )
         return event
 
 

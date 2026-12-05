@@ -7,11 +7,13 @@ deadlocked task graph) is a stop with exit code 3, not a retry forever.
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 from ..artifacts import resolve_recorded_path, sha256_dir, validate_stage
 from ..config import load_artifacts, load_budget, load_models, load_pipeline, project_root
@@ -31,6 +33,7 @@ from ..engine import (
 )
 from ..errors import FactoryError, RunError
 from ..journal import sha256_file
+from ..logging import get_logger
 from ..paths import run_dir as safe_run_dir
 from ..state import find_stage, load_state
 from ..verify import verify_run
@@ -40,12 +43,20 @@ from .guard import Fingerprint
 from .prompt import build_prompt
 from .staging import (
     WritableEntry,
-    build_plan as build_staging_plan,
-    cleanup as cleanup_staging,
-    prepare as prepare_staging,
-    promote as promote_staging,
     reject_symlink_chain,
     staging_root,
+)
+from .staging import (
+    build_plan as build_staging_plan,
+)
+from .staging import (
+    cleanup as cleanup_staging,
+)
+from .staging import (
+    prepare as prepare_staging,
+)
+from .staging import (
+    promote as promote_staging,
 )
 from .submit import work_order_submit_plan
 from .usage import UsageLedger
@@ -71,10 +82,8 @@ def _context_limit_tokens(role: str | None) -> int:
     """Context window limit in tokens from factory/models.yaml."""
     tier = "tier-2-balanced"
     if role:
-        try:
+        with contextlib.suppress(Exception):
             tier = str(_model_for(role)["tier"])
-        except Exception:
-            pass
     tier_cfg = load_models()["tiers"][tier]
     window = int(tier_cfg.get("context_window") or tier_cfg["max_tokens"])
     return int(window * MAX_CHARS_RATIO)
@@ -140,11 +149,11 @@ def _artifact_digest(order: dict[str, Any], run_dir: Path, task: dict[str, Any] 
             value = sha256_dir(path) if path.is_dir() else sha256_file(path)
         except OSError:
             value = "unreadable"
-        digest.update(f"{entry['path']}:{value}\n".encode("utf-8"))
+        digest.update(f"{entry['path']}:{value}\n".encode())
     return digest.hexdigest()
 
 
-def _writable_entries(
+def _writable_entries(  # noqa: C901
     order: dict[str, Any], run_dir: Path, task: dict[str, Any] | None
 ) -> list[WritableEntry]:
     """Artifact destinations the executor may change, never the run root.
@@ -441,7 +450,7 @@ def _record_parallel_usage(
         )
 
 
-def run_loop(
+def run_loop(  # noqa: C901
     run_id: str,
     executor: Executor,
     *,
@@ -470,9 +479,23 @@ def run_loop(
     last_order: dict[str, Any] | None = None
     last_digest: str | None = None
     no_progress_strikes = 0
+    log = get_logger("factory.runtime.loop")
+    log.info(
+        "run loop started",
+        extra={"run_id": run_id, "stage": state.get("current_stage"), "mode": mode},
+    )
 
     def finish(status: str, code: int, message: str, stage: str | None = None) -> LoopResult:
         totals = ledger.totals().as_dict()
+        log.info(
+            "run loop finished",
+            extra={
+                "run_id": run_id,
+                "status": status,
+                "steps": steps,
+                "stage": stage,
+            },
+        )
         return LoopResult(
             run_id=run_id,
             status=status,
@@ -495,6 +518,10 @@ def run_loop(
             progress(step, order)
         action = str(order["action"])
         stage_id = order.get("stage")
+        log.info(
+            "step executed",
+            extra={"run_id": run_id, "step": step, "action": action, "stage": stage_id},
+        )
 
         if parallel_tasks > 1 and action == "produce" and stage_id == "s4_build":
             current = load_state(run_dir)
@@ -554,13 +581,12 @@ def run_loop(
                     return stop
                 if not batch.ok:
                     errors = [item.error for item in batch.outcomes if item.error]
-                    stop = finish(
+                    return finish(
                         "parallel_failed",
                         STOP,
                         "; ".join(errors) or "no parallel task produced artifacts",
                         stage_id,
                     )
-                    return stop
                 last_digest = None
                 evidence = []
                 continue
@@ -787,10 +813,8 @@ def run_loop(
         try:
             result = executor.execute(order, context)
         except Exception as exc:  # noqa: BLE001 - an adapter crash is a stop, not a traceback
-            try:
+            with contextlib.suppress(FactoryError):
                 cleanup_staging(prepared, run_dir=run_dir)
-            except FactoryError:
-                pass
             path = evidence_store.write_step(
                 step, order, {"status": "executor_crash", "error": repr(exc), "prompt": prompt}
             )

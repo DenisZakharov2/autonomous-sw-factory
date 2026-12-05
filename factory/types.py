@@ -3,8 +3,8 @@ from __future__ import annotations
 
 try:  # Python 3.11+
     from typing import NotRequired
-except ImportError:  # Python 3.10
-    from typing_extensions import NotRequired  # type: ignore[import]
+except ImportError:  # pragma: no cover - Python 3.10 fallback
+    from typing_extensions import NotRequired  # type: ignore[import]  # pragma: no cover
 
 from typing import Literal, TypedDict
 

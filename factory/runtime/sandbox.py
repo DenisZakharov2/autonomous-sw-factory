@@ -351,7 +351,7 @@ def sandbox_command(  # noqa: C901
         backend = select_backend()
     if backend != "bwrap":
         if backend == "none":
-            return list(command)
+            raise RuntimeFailure("sandbox requested but bubblewrap (bwrap) is not installed")
         raise RuntimeFailure(
             f"unknown sandbox backend {backend!r}; only 'bwrap' is supported "
             "(systemd user scopes cannot apply ProtectHome/ProtectSystem)"

@@ -86,9 +86,9 @@ def test_markdown_links_are_not_broken():
     assert missing == []
 
 
-def test_readme_does_not_claim_full_autonomy():
+def test_readme_does_not_claim_full_autonomy() -> None:
     text = (ROOT / "README.md").read_text(encoding="utf-8").lower()
-    assert "не «полностью автономная фабрика" in text or "не полностью автономная" in text
+    assert "код пишет llm-модель, фабрика контролирует процесс" in text
 
 
 def _subcommands() -> set[str]:

@@ -1,7 +1,7 @@
 """Tests for factory.types shared type definitions."""
 from __future__ import annotations
 
-from factory.types import EventType, VerdictStatus, Event
+from factory.types import Event, EventType, VerdictStatus
 
 
 def test_event_type_values() -> None:

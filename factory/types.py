@@ -1,7 +1,12 @@
 """Shared type definitions for the factory."""
 from __future__ import annotations
 
-from typing import Literal, NotRequired, TypedDict
+try:  # Python 3.11+
+    from typing import NotRequired
+except ImportError:  # Python 3.10
+    from typing_extensions import NotRequired  # type: ignore[import]
+
+from typing import Literal, TypedDict
 
 EventType = Literal[
     "INIT",

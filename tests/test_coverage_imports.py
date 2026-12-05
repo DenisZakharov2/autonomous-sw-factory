@@ -10,9 +10,9 @@ from __future__ import annotations
 
 def test_runtime_modules_are_importable() -> None:
     """Import every runtime module so its top-level code is covered."""
+    import factory.runtime.isolation  # noqa: F401
     import factory.runtime.proxy_bridge  # noqa: F401
     import factory.runtime.root_helper  # noqa: F401
-    import factory.runtime.isolation  # noqa: F401
 
 
 def test_verify_modules_are_importable() -> None:

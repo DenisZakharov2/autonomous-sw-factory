@@ -25,7 +25,8 @@ from ..journal import (
     run_lock,
     sha256_file,
 )
-from ..paths import run_dir as safe_run_dir, safe_write_text
+from ..paths import run_dir as safe_run_dir
+from ..paths import safe_write_text
 from ..state import find_stage, load_state, save_state
 from .common import VERIFIER, _model_for, verification_policy
 
@@ -113,7 +114,7 @@ def _latest_verify(
     return None
 
 
-def verification_is_stale(
+def verification_is_stale(  # noqa: C901
     run_dir: Path,
     *,
     stage_id: str,

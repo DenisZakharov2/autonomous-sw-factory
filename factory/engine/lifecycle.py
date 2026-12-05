@@ -9,7 +9,8 @@ from typing import Any
 from ..config import load_pipeline
 from ..errors import RunError
 from ..journal import record_event, run_lock
-from ..paths import run_dir as safe_run_dir, runs_root, validate_run_id
+from ..paths import run_dir as safe_run_dir
+from ..paths import runs_root, validate_run_id
 from ..state import load_state, new_state, save_state
 from .common import _model_for
 

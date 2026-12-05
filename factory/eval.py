@@ -21,9 +21,10 @@ import shutil
 import subprocess
 import sys
 import tarfile
+from collections.abc import Iterator
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
-from typing import Any, Iterator
+from typing import Any
 
 from .artifacts import artifact_path, pattern_paths
 from .config import load_artifacts, load_json, load_pipeline, validate_against_schema
@@ -135,9 +136,8 @@ def _seed_errors(seed: dict[str, Any]) -> list[str]:
     if not members:
         return [f"seed archive is empty: {seed['archive']}"]
     names = {_normalised_member(member.name).as_posix() for member in members}
-    if seed["manifest"].get("require_git"):
-        if ".git/HEAD" not in names:
-            errors.append("seed archive has no .git/HEAD, so the restore drill has no history")
+    if seed["manifest"].get("require_git") and ".git/HEAD" not in names:
+        errors.append("seed archive has no .git/HEAD, so the restore drill has no history")
     for member in members:
         path = _normalised_member(member.name)
         if path.is_absolute() or ".." in path.parts:
@@ -971,7 +971,7 @@ def run_eval_set(
     return report
 
 
-def format_eval_report(report: dict[str, Any]) -> str:
+def format_eval_report(report: dict[str, Any]) -> str:  # noqa: C901
     """Human table: one line per case plus the first errors."""
     header = (
         f"{'CASE':22} {'STATUS':10} {'STEPS':>5} {'EVENTS':>6} {'TASKS':>5} "

@@ -229,7 +229,7 @@ class FakeExecutor:
         destination.write_text(text, encoding="utf-8")
         return target.relative_to(allowed_root).as_posix()
 
-    def _write_spec(
+    def _write_spec(  # noqa: C901
         self,
         spec: dict[str, Any],
         order: dict[str, Any],
@@ -246,7 +246,7 @@ class FakeExecutor:
         if spec.get("report") == "verification":
             verdict = "PASS"
             subject = f"{order.get('stage')}:{order.get('task_id') or '-'}"
-            if self.scenario == "verification-fail":
+            if self.scenario == "verification-fail":  # noqa: SIM102
                 # Fail the first report for each subject, then pass: the run
                 # must show a rework loop and still converge.
                 if subject not in self._failed_subjects:

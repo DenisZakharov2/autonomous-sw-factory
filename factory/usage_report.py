@@ -7,8 +7,9 @@ means "measured zero", not "the adapter could not tell".
 """
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 from .config import load_pipeline
 from .errors import RunError
@@ -197,7 +198,7 @@ def format_usage(report: dict[str, Any]) -> str:
 
     def render(row: dict[str, Any]) -> str:
         cells = []
-        for (title, field, numeric), width in zip(headers, widths):
+        for (_title, field, numeric), width in zip(headers, widths, strict=False):
             value = _fmt(row.get(field))
             cells.append(value.rjust(width) if numeric else value.ljust(width))
         return "  ".join(cells).rstrip()

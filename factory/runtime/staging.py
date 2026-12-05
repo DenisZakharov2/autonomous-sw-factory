@@ -17,9 +17,9 @@ import fnmatch
 import os
 import shutil
 import stat
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Iterable, Sequence
 
 from ..paths import write_bytes_nofollow
 from .base import RuntimeFailure
@@ -98,7 +98,7 @@ def reject_symlink_chain(root: Path, candidate: Path) -> None:
             raise RuntimeFailure(f"refusing a symlink in the staging path: {probe}")
 
 
-def build_plan(
+def build_plan(  # noqa: C901
     entries: Iterable[WritableEntry],
     *,
     run_dir: Path,
@@ -339,7 +339,7 @@ def _write(target: Path, payload: bytes, anchor: Path) -> None:
     write_bytes_nofollow(target, payload)
 
 
-def promote(plan: Sequence[StagedPath], *, run_dir: Path, project: Path) -> list[Path]:
+def promote(plan: Sequence[StagedPath], *, run_dir: Path, project: Path) -> list[Path]:  # noqa: C901
     """Check every staged destination, then copy it into the real tree."""
     run = Path(run_dir).resolve()
     project = Path(project).resolve()
@@ -369,10 +369,7 @@ def promote(plan: Sequence[StagedPath], *, run_dir: Path, project: Path) -> list
         else:
             if not staged.exists():
                 continue
-            if anchor == run:
-                target_rel = tuple(target.relative_to(run).parts)
-            else:
-                target_rel = ()
+            target_rel = tuple(target.relative_to(run).parts) if anchor == run else ()
             for relative, payload in _tree_files(staged, target_rel):
                 writes.append((target / relative, payload, anchor))
 

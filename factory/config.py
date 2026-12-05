@@ -37,7 +37,7 @@ CREDENTIAL_ENV_RE = re.compile(r"^[A-Z_][A-Z0-9_]*$")
 # costs ~60 ms per validation.  A gate runs dozens of validations against the
 # same handful of package schemas, so the result is cached by content.  Only
 # successful checks are cached; a broken schema still raises every time.
-_CHECKED_SCHEMAS: "OrderedDict[str, bool]" = OrderedDict()
+_CHECKED_SCHEMAS: OrderedDict[str, bool] = OrderedDict()
 _CHECKED_SCHEMAS_LIMIT = 128
 
 
@@ -80,8 +80,8 @@ def _file_key(path: Path) -> tuple[str, int, int]:
 # runtime, and the reason a loaded CI runner could cross the job timeout.
 # The cache is keyed by the file's identity, so a changed file is read again;
 # only successful loads are cached.
-_YAML_CACHE: "OrderedDict[tuple[str, int, int], dict[str, Any]]" = OrderedDict()
-_JSON_CACHE: "OrderedDict[tuple[str, int, int], Any]" = OrderedDict()
+_YAML_CACHE: OrderedDict[tuple[str, int, int], dict[str, Any]] = OrderedDict()
+_JSON_CACHE: OrderedDict[tuple[str, int, int], Any] = OrderedDict()
 _CONFIG_CACHE_LIMIT = 32
 
 
@@ -138,8 +138,8 @@ def validate_against_schema(instance: Any, schema_name: str, label: str) -> None
 
 # The validated pipeline and the validated artifact registry, keyed by the
 # file's identity and the mode.
-_PIPELINE_CACHE: "OrderedDict[tuple[str, int, int], dict[str, Any]]" = OrderedDict()
-_ARTIFACTS_CACHE: "OrderedDict[tuple[tuple[str, int, int], str | None], dict[str, Any]]" = (
+_PIPELINE_CACHE: OrderedDict[tuple[str, int, int], dict[str, Any]] = OrderedDict()
+_ARTIFACTS_CACHE: OrderedDict[tuple[tuple[str, int, int], str | None], dict[str, Any]] = (
     OrderedDict()
 )
 
@@ -190,7 +190,7 @@ def load_pipeline() -> dict[str, Any]:
     return data
 
 
-def load_artifacts(mode: str | None = None) -> dict[str, Any]:
+def load_artifacts(mode: str | None = None) -> dict[str, Any]:  # noqa: C901
     path = PACKAGE_ROOT / "artifacts.yaml"
     cache_key = (_file_key(path), mode)
     cached = _ARTIFACTS_CACHE.get(cache_key)
@@ -327,7 +327,7 @@ def _validate_verify_config(data: dict[str, Any]) -> None:
         raise ConfigError("budget.yaml: verify_output must be strict or ignore")
 
 
-def _validate_credential_proxy(data: dict[str, Any]) -> None:
+def _validate_credential_proxy(data: dict[str, Any]) -> None:  # noqa: C901
     """The allowlist is the only way out of the sandbox, so it is validated here.
 
     A missing section disables the proxy (a live executor then fails with a

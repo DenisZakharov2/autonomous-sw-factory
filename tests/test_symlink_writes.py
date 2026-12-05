@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 
+from factory.checkpoint import _write_atomic
 from factory.engine import init_run
 from factory.journal import _save_state_file, append_audit_row, write_audit_trail
 from factory.paths import write_bytes_nofollow
@@ -18,8 +19,6 @@ from factory.quarantine import write_lock
 from factory.runtime.evidence import EvidenceStore
 from factory.runtime.usage import UsageLedger
 from factory.state import save_state
-from factory.checkpoint import _write_atomic
-
 
 POSIX_ONLY = pytest.mark.skipif(
     not hasattr(os, "O_NOFOLLOW"),
@@ -42,7 +41,7 @@ class TestWriteBytesNofollow:
         leaf = run_root / "usage.jsonl"
         leaf.symlink_to(target_file)
 
-        with pytest.raises(Exception):  # JournalError or RuntimeError
+        with pytest.raises(Exception):  # JournalError or RuntimeError  # noqa: B017
             write_bytes_nofollow(leaf, b"attack", append=False)
         # Target must be unchanged
         assert target_file.read_text() == "original"
@@ -61,7 +60,7 @@ class TestWriteBytesNofollow:
         runtime_link.symlink_to(outside_dir)
 
         leaf = runtime_link / "usage.jsonl"
-        with pytest.raises(Exception):
+        with pytest.raises(Exception):  # noqa: B017
             write_bytes_nofollow(leaf, b"attack", append=False)
         assert target_file.read_text() == "original"
 
@@ -75,7 +74,7 @@ class TestWriteBytesNofollow:
         leaf = run_root / "usage.jsonl"
         leaf.symlink_to(target_file)
 
-        with pytest.raises(Exception):
+        with pytest.raises(Exception):  # noqa: B017
             write_bytes_nofollow(leaf, b"append", append=True)
         assert target_file.read_text() == "original"
 
@@ -113,7 +112,7 @@ class TestSaveStateSymlink:
         tmp_link.symlink_to(outside)
 
         from factory.state import save_state
-        with pytest.raises(Exception):
+        with pytest.raises(Exception):  # noqa: B017
             save_state(run_root, {"run_id": "run-01", "event_count": 1})
         # state.json must not become a symlink and must be unchanged
         assert state_path.is_file()
@@ -133,7 +132,7 @@ class TestSaveStateSymlink:
         state_path = run_root / "state.json"
         state_path.symlink_to(outside)
 
-        with pytest.raises(Exception):
+        with pytest.raises(Exception):  # noqa: B017
             save_state(run_root, {"run_id": "run-01", "event_count": 1})
         assert outside.read_text() == "hacked"
 
@@ -152,7 +151,7 @@ class TestJournalSymlink:
         state_path = run_root / "state.json"
         state_path.symlink_to(outside)
 
-        with pytest.raises(Exception):
+        with pytest.raises(Exception):  # noqa: B017
             _save_state_file(run_root, {"run_id": "run-01", "event_count": 1})
         assert outside.read_text() == "hacked"
 
@@ -166,7 +165,7 @@ class TestJournalSymlink:
         audit_path = run_root / "AUDIT_TRAIL.md"
         audit_path.symlink_to(outside)
 
-        with pytest.raises(Exception):
+        with pytest.raises(Exception):  # noqa: B017
             write_audit_trail(run_root)
         assert outside.read_text() == "hacked"
 
@@ -184,7 +183,7 @@ class TestJournalSymlink:
                  "stage": "init", "task_id": None, "role": "00-orchestrator",
                  "event_type": "INIT", "action": "test", "verdict": {"status": "INIT_OK", "verified_by": "00-orchestrator"},
                  "prev_hash": "0" * 64, "hash": "1" * 64}
-        with pytest.raises(Exception):
+        with pytest.raises(Exception):  # noqa: B017
             append_audit_row(run_root, event)
         assert outside.read_text() == "original"
 
@@ -206,7 +205,7 @@ class TestUsageLedgerSymlink:
         usage_path.symlink_to(outside)
 
         ledger = UsageLedger(usage_path)
-        with pytest.raises(Exception):
+        with pytest.raises(Exception):  # noqa: B017
             ledger.append({"step": 1, "tokens": 100})
         # Target must be unchanged
         assert outside.read_text() == '{"legit": "data"}\n'
@@ -226,7 +225,7 @@ class TestCheckpointSymlink:
         checkpoint_path = store / "run-01.json"
         checkpoint_path.symlink_to(outside)
 
-        with pytest.raises(Exception):
+        with pytest.raises(Exception):  # noqa: B017
             _write_atomic(checkpoint_path, {"run_id": "run-01"}, 0o600)
         assert outside.read_text() == "hacked"
 
@@ -245,7 +244,7 @@ class TestQuarantineSymlink:
         lock_path = lock_dir / "skills-lock.json"
         lock_path.symlink_to(outside)
 
-        with pytest.raises(Exception):
+        with pytest.raises(Exception):  # noqa: B017
             write_lock(lock_path, {"schema_version": "1.0.0", "skills": []})
         assert outside.read_text() == '{"skills": []}'
 
@@ -268,7 +267,7 @@ class TestEvidenceSymlink:
         evidence_path.symlink_to(outside)
 
         store = EvidenceStore(run_root)
-        with pytest.raises(Exception):
+        with pytest.raises(Exception):  # noqa: B017
             store._write("step-0001.json", {"test": "data"})
         assert outside.read_text() == "hacked"
 
@@ -296,7 +295,7 @@ class TestSafeWriteTextSymlink:
         # that the symlink on 'runtime' is caught during path traversal
         evidence_path.parent.mkdir(parents=True, exist_ok=True)
 
-        with pytest.raises(Exception):
+        with pytest.raises(Exception):  # noqa: B017
             safe_write_text(evidence_path, "attack")
         assert outside_file.read_text() == "original"
 

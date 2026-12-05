@@ -13,7 +13,7 @@ from ..artifacts import (
 from ..errors import RunError
 from ..pipeline import effective_roles, stage_artifacts
 from ..state import load_state
-from .common import VERIFIER, VERIFICATION_IDS, verification_policy
+from .common import VERIFICATION_IDS, VERIFIER, verification_policy
 from .core import _collect_paths, _declared_artifact_base, _root_paths  # noqa: F401
 from .verification import (
     _declared_tests,

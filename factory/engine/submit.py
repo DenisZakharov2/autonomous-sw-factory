@@ -111,7 +111,7 @@ def submit_work(
         return event
 
 
-def _declared_for_path(
+def _declared_for_path(  # noqa: C901
     run_dir: Path,
     pipeline: dict[str, Any],
     registry: dict[str, Any],
@@ -168,7 +168,7 @@ def _declared_for_path(
     return matches
 
 
-def artifact_rerecord(
+def artifact_rerecord(  # noqa: C901
     run_id: str,
     *,
     path: str,

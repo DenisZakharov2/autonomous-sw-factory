@@ -23,13 +23,13 @@ from factory.config import project_root as factory_project_root
 from factory.engine import init_run, next_action
 from factory.errors import JournalError
 from factory.runtime.base import RunContext, RuntimeFailure, safe_write_text
+from factory.runtime.isolation import executor_user_uid
 from factory.runtime.loop import (
     _cleanup_placeholders,
     _collect_writable_paths,
     _prepare_writable_paths,
     _writable_entries,
 )
-from factory.runtime.isolation import executor_user_uid
 from factory.runtime.sandbox import sandbox_available, sandbox_command, sandbox_env
 from factory.runtime.staging import (
     WritableEntry,
@@ -466,7 +466,7 @@ ACL = pytest.mark.skipif(
 
 def _acl(path: Path) -> str:
     completed = subprocess.run(
-        ["getfacl", "-p", "-c", "--", str(path)], capture_output=True, text=True, check=False
+        ["getfacl", "-p", "-c", "--", str(path)], capture_output=True, text=True, check=False  # noqa: S607
     )
     return completed.stdout
 
@@ -624,7 +624,7 @@ def test_factory_cli_cannot_close_a_gate_inside_the_sandbox(run):
         binary = shutil.which("factory")
     if not binary:
         pytest.skip("factory console script is not installed")
-    if str(binary).startswith(("/tmp/", "/private/tmp/")):
+    if str(binary).startswith(("/tmp/", "/private/tmp/")):  # noqa: S108
         # The sandbox mounts an empty `--tmpfs /tmp`: a venv installed there
         # (the sdist smoke job does exactly that) cannot be executed inside.
         pytest.skip("factory console script lives under /tmp, which bwrap masks")
@@ -733,11 +733,11 @@ def test_placeholder_is_removed_only_when_the_executor_did_not_write(run):
 def test_real_executors_default_to_the_sandbox():
     parser = build_parser()
     args = parser.parse_args(["run", "--run-id", "x", "--executor", "hermes"])
-    assert getattr(_build_executor(args), "sandbox") is True
+    assert _build_executor(args).sandbox is True
     args = parser.parse_args(
         ["run", "--run-id", "x", "--executor", "hermes", "--no-sandbox"]
     )
-    assert getattr(_build_executor(args), "sandbox") is False
+    assert _build_executor(args).sandbox is False
     args = parser.parse_args(["run", "--run-id", "x", "--executor", "fake"])
     assert getattr(_build_executor(args), "sandbox", False) is False
 

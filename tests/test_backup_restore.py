@@ -11,7 +11,14 @@ from pathlib import Path
 
 import pytest
 
-from factory.backup import MANIFEST, PAYLOAD, SIGNATURE, create_backup, restore_bundle, verify_bundle
+from factory.backup import (
+    MANIFEST,
+    PAYLOAD,
+    SIGNATURE,
+    create_backup,
+    restore_bundle,
+    verify_bundle,
+)
 from factory.errors import ConfigError, RunError
 from factory.journal import verify_chain
 

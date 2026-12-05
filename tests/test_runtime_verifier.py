@@ -12,6 +12,11 @@ import shutil
 from pathlib import Path
 
 import pytest
+from conftest import (
+    verification_report_text,
+    write_stage_verification,
+    write_task_verification,
+)
 
 from factory.artifacts import validate_plan, validate_verification_report, verification_verdict
 from factory.config import load_pipeline
@@ -36,11 +41,6 @@ from factory.runtime.prompt import build_prompt
 from factory.runtime.sandbox import sandbox_available
 from factory.state import load_state, save_state
 from factory.verify import verification_policy_errors, verify_run
-from conftest import (
-    verification_report_text,
-    write_stage_verification,
-    write_task_verification,
-)
 
 ROOT = Path(__file__).resolve().parent.parent
 EXAMPLE = ROOT / "examples" / "nano-todo"
@@ -580,7 +580,7 @@ def test_a_semantically_invalid_stage_runs_the_step_instead_of_resubmitting(tmp_
         def __init__(self):
             self.calls: list[str] = []
 
-        def execute(self, order, context):
+        def execute(self, order, context):  # noqa: ARG002
             self.calls.append(str(order.get("stage")))
             return ExecutionResult(exit_code=0)
 

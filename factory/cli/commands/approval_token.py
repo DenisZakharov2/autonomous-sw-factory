@@ -6,7 +6,6 @@ import argparse
 from ...engine import approval_key_bytes, make_approval_token
 from ...errors import FactoryError
 
-
 APPROVAL_SUBJECT = {
     "approve": "gate",
     "reject": "gate",

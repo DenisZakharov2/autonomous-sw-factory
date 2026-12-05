@@ -75,7 +75,7 @@ def ensure_within(path: Path, parent: Path) -> Path:
     return resolved
 
 
-def write_bytes_nofollow(path: Path, data: bytes, *, append: bool = False) -> None:
+def write_bytes_nofollow(path: Path, data: bytes, *, append: bool = False) -> None:  # noqa: C901
     """Write bytes without following any symlink in the path.
 
     Opens the run root with O_DIRECTORY|O_NOFOLLOW once, then walks each

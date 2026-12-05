@@ -10,7 +10,7 @@ from ...verify import doctor_report
 from ..common import _print_json
 
 
-def cmd_doctor(args: argparse.Namespace) -> int:
+def cmd_doctor(args: argparse.Namespace) -> int:  # noqa: C901
     report = doctor_report()
     errors = list(report["errors"])
     project = project_root()

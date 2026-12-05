@@ -62,7 +62,7 @@ def _tracked_files(root: Path) -> list[Path]:
     """Список tracked файлов через git ls-files (репозиторий локальный)."""
     try:
         out = subprocess.run(
-            ["git", "ls-files"],
+            ["git", "ls-files"],  # noqa: S607
             cwd=root,
             capture_output=True,
             text=True,

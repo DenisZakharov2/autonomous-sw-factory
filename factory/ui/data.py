@@ -16,18 +16,20 @@ import json
 import os
 import re
 import threading
+import time
 from collections import OrderedDict
+from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 from ..config import load_pipeline
 from ..engine import status_summary
 from ..errors import FactoryError, RunError
-from ..journal import read_events, verify_chain
-from ..journal import EVENT_TYPES, VERDICTS
+from ..journal import EVENT_TYPES, VERDICTS, read_events, verify_chain
 from ..metrics import compute_metrics
-from ..paths import run_dir as safe_run_dir, runs_root as default_runs_root
+from ..paths import run_dir as safe_run_dir
+from ..paths import runs_root as default_runs_root
 from ..state import load_state
 from ..trace import build_matrix
 from ..usage_report import build_usage_report
@@ -161,7 +163,7 @@ def _filters_key(filters: dict[str, str]) -> str:
 
 
 def _filters_hash(filters: dict[str, str]) -> str:
-    return hashlib.sha1(_filters_key(filters).encode()).hexdigest()[:8]
+    return hashlib.sha1(_filters_key(filters).encode()).hexdigest()[:8]  # noqa: S324
 
 
 def _matches(event: dict[str, Any], filters: dict[str, str]) -> bool:
@@ -192,7 +194,7 @@ def parse_journal_filters(run_id: str, root: str | Path | None, query: dict[str,
         try:
             limit = int(raw_limit)
         except ValueError:
-            raise FilterError("limit", raw_limit, [f"{JOURNAL_LIMIT_MIN}..{JOURNAL_LIMIT_MAX}"])
+            raise FilterError("limit", raw_limit, [f"{JOURNAL_LIMIT_MIN}..{JOURNAL_LIMIT_MAX}"])  # noqa: B904
         if not (JOURNAL_LIMIT_MIN <= limit <= JOURNAL_LIMIT_MAX):
             raise FilterError("limit", raw_limit, [f"{JOURNAL_LIMIT_MIN}..{JOURNAL_LIMIT_MAX}"])
     return filters, limit
@@ -241,7 +243,7 @@ def _filtered_journal(run_path: Path, filters: dict[str, str], limit: int) -> di
     return _cached(key, signature, produce)
 
 
-def _timeseries(run_path: Path, metrics: list[str], bucket: str) -> dict[str, Any]:
+def _timeseries(run_path: Path, metrics: list[str], bucket: str) -> dict[str, Any]:  # noqa: C901
     """Build time-series points from journal and usage ledger.
 
     Returns ``{"points": [...], "metrics": metrics, "bucket": bucket}`` where each
@@ -252,7 +254,7 @@ def _timeseries(run_path: Path, metrics: list[str], bucket: str) -> dict[str, An
     key = f"timeseries:{run_path}:{bucket}:{','.join(metrics)}"
     signature = (_stamp(journal), _stamp(usage_path))
 
-    def produce() -> dict[str, Any]:
+    def produce() -> dict[str, Any]:  # noqa: C901
         events = read_events(journal)
         if not events:
             return {"points": [], "metrics": metrics, "bucket": bucket}
@@ -623,7 +625,7 @@ def chain_report(run_id: str, root: str | Path | None = None, refresh: bool = Fa
     return report
 
 
-def compare_runs(run_id_a: str, run_id_b: str, root: str | Path | None = None) -> dict[str, Any]:
+def compare_runs(run_id_a: str, run_id_b: str, root: str | Path | None = None) -> dict[str, Any]:  # noqa: C901
     """Compare two runs and return deltas for metrics, stages, and traceability.
 
     Raises ``RunNotFound`` if either run does not exist, or ``ValueError`` if
@@ -795,7 +797,7 @@ def _revision(run_path: Path, state: dict[str, Any]) -> str:
     ]
     for name in ("state.json", "blackbox.jsonl", "runtime/usage.jsonl"):
         parts.append(f"{name}={_stamp(run_path / name)}")
-    return hashlib.sha1("|".join(parts).encode("utf-8")).hexdigest()[:20]
+    return hashlib.sha1("|".join(parts).encode("utf-8")).hexdigest()[:20]  # noqa: S324
 
 
 def compare_revision(run_id_a: str, run_id_b: str, root: str | Path | None = None) -> str | None:
@@ -804,7 +806,7 @@ def compare_revision(run_id_a: str, run_id_b: str, root: str | Path | None = Non
     rev_b = revision(run_id_b, root)
     if not rev_a or not rev_b:
         return None
-    return hashlib.sha1(f"{rev_a}|{rev_b}".encode("utf-8")).hexdigest()[:20]
+    return hashlib.sha1(f"{rev_a}|{rev_b}".encode()).hexdigest()[:20]  # noqa: S324
 
 
 def timeseries_revision(run_id: str, root: str | Path | None = None, bucket: str = "stage", metrics: list[str] | None = None) -> str | None:
@@ -826,7 +828,7 @@ def timeseries_revision(run_id: str, root: str | Path | None = None, bucket: str
         f"bucket={bucket}",
         f"metrics={metrics_key}",
     ]
-    return hashlib.sha1("|".join(parts).encode("utf-8")).hexdigest()[:20]
+    return hashlib.sha1("|".join(parts).encode("utf-8")).hexdigest()[:20]  # noqa: S324
 
 
 def timeseries_data(run_id: str, root: str | Path | None = None,
@@ -847,7 +849,7 @@ def compare_timeseries_revision(run_id_a: str, run_id_b: str, root: str | Path |
     if not rev_a or not rev_b:
         return None
     metrics_key = ",".join(metrics or TIMESERIES_METRICS)
-    return hashlib.sha1(f"{rev_a}|{rev_b}|{metrics_key}".encode("utf-8")).hexdigest()[:20]
+    return hashlib.sha1(f"{rev_a}|{rev_b}|{metrics_key}".encode()).hexdigest()[:20]  # noqa: S324
 
 
 def compare_timeseries_data(run_id_a: str, run_id_b: str, root: str | Path | None = None,
@@ -907,7 +909,7 @@ def artifact_revision(run_id: str, root: str | Path | None = None, name: str = "
     stamp = _artifact_stamp(run_path, name)
     if not stamp:
         return None
-    return hashlib.sha1(f"{name}={stamp}".encode("utf-8")).hexdigest()[:20]
+    return hashlib.sha1(f"{name}={stamp}".encode()).hexdigest()[:20]  # noqa: S324
 
 
 def compare_artifact_revision(run_id_a: str, run_id_b: str, root: str | Path | None = None, name: str = "spec") -> str | None:
@@ -918,7 +920,7 @@ def compare_artifact_revision(run_id_a: str, run_id_b: str, root: str | Path | N
     rev_b = artifact_revision(run_id_b, root, name)
     if not rev_a or not rev_b:
         return None
-    return hashlib.sha1(f"{rev_a}|{rev_b}|{name}".encode("utf-8")).hexdigest()[:20]
+    return hashlib.sha1(f"{rev_a}|{rev_b}|{name}".encode()).hexdigest()[:20]  # noqa: S324
 
 
 def compare_artifact_data(run_id_a: str, run_id_b: str, root: str | Path | None = None, name: str = "spec") -> dict[str, Any]:
@@ -1054,7 +1056,7 @@ def run_payload(run_id: str, root: str | Path | None = None,
             "event_types": sorted(EVENT_TYPES),
         }
 
-    payload = {
+    return {
         "run_id": run_id,
         "revision": revision,
         "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
@@ -1112,7 +1114,19 @@ def run_payload(run_id: str, root: str | Path | None = None,
         "trace": _trace(run_path),
         "journal": journal,
     }
-    return payload
+
+
+def _usage_totals(entry: Path) -> dict[str, Any]:
+    """Totals from the run ledger, memoised by `(mtime, size)` of the file.
+
+    `role` grouping avoids the pipeline load that `stage` grouping pays for on
+    every call; totals do not depend on the grouping.
+    """
+    return _cached(
+        f"totals:{entry}",
+        _stamp(entry / "runtime" / "usage.jsonl"),
+        lambda: build_usage_report(entry.name, group_by="role", root=entry.parent)[0]["totals"],
+    )
 
 
 def _run_row(entry: Path) -> dict[str, Any]:
@@ -1133,13 +1147,7 @@ def _run_row(entry: Path) -> dict[str, Any]:
             "event_count": None,
         }
     stage = state.get("current_stage")
-    # `totals` does not depend on the grouping; `role` skips the pipeline load
-    # that `stage` pays for on every call (76 ms vs 2 ms per run).
-    totals = _cached(
-        f"totals:{entry}",
-        _stamp(entry / "runtime" / "usage.jsonl"),
-        lambda: build_usage_report(entry.name, group_by="role", root=entry.parent)[0]["totals"],
-    )
+    totals = _usage_totals(entry)
     return {
         "run_id": entry.name,
         "project": project_title(entry),
@@ -1167,5 +1175,88 @@ def list_runs(root: str | Path | None = None) -> dict[str, Any]:
     rows.sort(key=lambda row: str(row.get("updated_at") or ""), reverse=True)
     return {
         "runs": rows,
-        "revision": hashlib.sha1("|".join(sorted(stamps)).encode("utf-8")).hexdigest()[:20] if stamps else "empty",
+        "revision": hashlib.sha1("|".join(sorted(stamps)).encode("utf-8")).hexdigest()[:20] if stamps else "empty",  # noqa: S324
     }
+
+
+# Portfolio is rebuilt on demand, but never more often than this even when a
+# browser polls.  Any state.json / usage.jsonl change invalidates it sooner.
+PORTFOLIO_TTL_S = 10.0
+
+
+def portfolio_summary(root: str | Path | None = None) -> dict[str, Any]:
+    """Cross-run view: one row per run plus cost and status totals.
+
+    Read-only, like every other dashboard helper.  A run without a valid
+    `state.json` is skipped: the portfolio reports runs, not directories.
+    """
+    base = default_runs_root(root)
+    entries: list[Path] = []
+    if base.is_dir():
+        entries = sorted(
+            entry for entry in base.iterdir()
+            if entry.is_dir() and (entry / "state.json").is_file()
+        )
+    stamps = [
+        f"{entry.name}={_stamp(entry / 'state.json')}{_stamp(entry / 'runtime' / 'usage.jsonl')}"
+        for entry in entries
+    ]
+    signature = (tuple(stamps), int(time.time() // PORTFOLIO_TTL_S))
+
+    def produce() -> dict[str, Any]:
+        titles = {stage["id"]: stage["title"] for stage in _pipeline()["stages"]}
+        rows: list[dict[str, Any]] = []
+        total_tokens = 0
+        total_usd = 0.0
+        active = 0
+        for entry in entries:
+            try:
+                state = json.loads((entry / "state.json").read_text(encoding="utf-8"))
+            except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+                continue
+            stage_id = state.get("current_stage")
+            stage_statuses = state.get("stage_status") or {}
+            gates = state.get("gate_status") or {}
+            tasks = list((state.get("tasks") or {}).values())
+            blocked = (
+                any(status in ("blocked", "escalated") for status in stage_statuses.values())
+                or any((gate.get("status") in ("rejected", "blocked", "escalated")) for gate in gates.values() if isinstance(gate, dict))
+                or any(task.get("status") in ("blocked", "escalated") for task in tasks)
+            )
+            status = "complete" if stage_id is None and not blocked else ("blocked" if blocked else "active")
+            if status == "active":
+                active += 1
+            totals = _usage_totals(entry)
+            tokens = totals.get("tokens") or 0
+            usd = totals.get("usd") or 0.0
+            total_tokens += tokens
+            total_usd += usd
+            rows.append(
+                {
+                    "id": entry.name,
+                    "mode": state.get("mode"),
+                    "current_stage": stage_id,
+                    "stage_title": titles.get(stage_id, "complete" if stage_id is None else stage_id),
+                    "event_count": state.get("event_count", 0),
+                    "open_tasks": sum(
+                        1 for task in tasks if task.get("status") != "accepted"
+                    ),
+                    "tokens": tokens,
+                    "usd": usd,
+                    "last_activity": state.get("updated_at"),
+                    "status": status,
+                }
+            )
+        return {
+            "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "runs": rows,
+            "summary": {
+                "total_runs": len(rows),
+                "active": active,
+                "total_tokens": total_tokens,
+                "total_usd": round(total_usd, 4),
+            },
+            "revision": hashlib.sha1("|".join(stamps).encode("utf-8")).hexdigest()[:20] if stamps else "empty",  # noqa: S324
+        }
+
+    return _cached("portfolio", signature, produce)

@@ -147,7 +147,7 @@ def test_executor_claims_are_not_submissions(run_env):
     class Liar:
         name = "liar"
 
-        def execute(self, order, context):
+        def execute(self, order, context):  # noqa: ARG002
             return ExecutionResult(
                 exit_code=0, artifacts=["artifacts/interview-brief.md", "../escape.md"]
             )
@@ -173,10 +173,11 @@ def test_human_gate_stops_the_loop(run_env):
 
 
 def test_stage_with_nothing_pending_does_not_call_the_executor(tmp_path, monkeypatch):
-    from factory.config import load_pipeline
-    from factory.engine import import_plan, task_accept, task_claim, task_submit, submit_work
-    from factory.state import save_state
     from conftest import write_stage_verification, write_task_verification
+
+    from factory.config import load_pipeline
+    from factory.engine import import_plan, submit_work, task_accept, task_claim, task_submit
+    from factory.state import save_state
 
     monkeypatch.setenv("FACTORY_ROOT", str(tmp_path))
     runs = tmp_path / "runs"
@@ -247,7 +248,7 @@ def test_stage_with_nothing_pending_does_not_call_the_executor(tmp_path, monkeyp
         name = "recorder"
         calls: list[str] = []
 
-        def execute(self, order, context):
+        def execute(self, order, context):  # noqa: ARG002
             self.calls.append(str(order.get("stage")))
             return ExecutionResult(exit_code=0)
 
@@ -423,13 +424,13 @@ def test_failed_verifier_gate_becomes_a_rejection(run_env, monkeypatch):
         },
         {"action": "complete", "stage": None, "stage_title": "done"},
     ]
-    monkeypatch.setattr(loop_mod, "next_action", lambda *args, **kwargs: orders.pop(0))
-    monkeypatch.setattr(loop_mod, "verify_run", lambda *args, **kwargs: [])
+    monkeypatch.setattr(loop_mod, "next_action", lambda *args, **kwargs: orders.pop(0))  # noqa: ARG005
+    monkeypatch.setattr(loop_mod, "verify_run", lambda *args, **kwargs: [])  # noqa: ARG005
     monkeypatch.setattr(
-        loop_mod, "gate_approve", lambda *args, **kwargs: (_ for _ in ()).throw(RunError("plan owner invalid"))
+        loop_mod, "gate_approve", lambda *args, **kwargs: (_ for _ in ()).throw(RunError("plan owner invalid"))  # noqa: ARG005
     )
     captured = {}
-    monkeypatch.setattr(loop_mod, "gate_reject", lambda *args, **kwargs: captured.update(kwargs))
+    monkeypatch.setattr(loop_mod, "gate_reject", lambda *args, **kwargs: captured.update(kwargs))  # noqa: ARG005
 
     result = run_loop("run-01", FakeExecutor(), max_steps=4, root=run_env)
     assert result.status == "complete"

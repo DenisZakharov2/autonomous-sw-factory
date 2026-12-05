@@ -26,7 +26,7 @@ def _model_for(role: str, fallback: str = "tier-2-balanced") -> dict[str, str]:
             model = dict(resolve_model(tier))
             model["effort"] = effort
             return model
-        except Exception:
+        except Exception:  # noqa: S110
             pass
     return resolve_model(fallback)
 

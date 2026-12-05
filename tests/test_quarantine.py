@@ -148,7 +148,7 @@ def test_cli_quarantine_logs_skill_install(tmp_path, monkeypatch):
     entry = {"name": "demo", "sha256": "b" * 64}
     monkeypatch.setattr(
         "factory.cli.commands.quarantine.quarantine_skill",
-        lambda *args, **kwargs: (AUTO_ALLOW, result, entry),
+        lambda *args, **kwargs: (AUTO_ALLOW, result, entry),  # noqa: ARG005
     )
     assert cli_module.main(["init", "--run-id", "run-01", "--runs-root", str(tmp_path)]) == 0
     code = cli_module.main([

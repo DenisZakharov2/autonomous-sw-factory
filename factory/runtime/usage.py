@@ -113,7 +113,7 @@ class UsageLedger:
             else:
                 known_usd += float(cost)
                 has_known_usd = True
-            for name, target, has_flag in (
+            for name, _target, _has_flag in (
                 ("tokens_in", "in", has_known_in),
                 ("tokens_out", "out", has_known_out),
                 ("cache_read", "cache", has_known_cache),
@@ -160,11 +160,11 @@ class UsageLedger:
                     f"minute budget exceeded: {used:.2f} min > {float(minutes_limit):.2f} min"
                 )
         token_limit = budget.get("tokens")
-        if enforce.get("tokens", True) and token_limit is not None and totals.tokens is not None:
+        if enforce.get("tokens", True) and token_limit is not None and totals.tokens is not None:  # noqa: SIM102
             if totals.tokens > int(token_limit):
                 return f"token budget exceeded: {totals.tokens} > {int(token_limit)}"
         usd_limit = budget.get("usd")
-        if enforce.get("usd", True) and usd_limit is not None and totals.usd is not None:
+        if enforce.get("usd", True) and usd_limit is not None and totals.usd is not None:  # noqa: SIM102
             if totals.usd > float(usd_limit):
                 return f"usd budget exceeded: {totals.usd:.2f} > {float(usd_limit):.2f}"
         return None

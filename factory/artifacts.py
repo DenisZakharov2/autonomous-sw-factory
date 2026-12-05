@@ -5,9 +5,10 @@ import hashlib
 import json
 import os
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any
 
 from .config import load_artifacts, load_json, project_root, validate_instance
 from .errors import ConfigError, FactoryError, RunError
@@ -154,7 +155,7 @@ def sha256_dir(path: Path) -> str:
     return digest.hexdigest()
 
 
-def collect_artifact_entries(
+def collect_artifact_entries(  # noqa: C901
     run_dir: Path,
     items: Iterable[str],
     *,
@@ -551,7 +552,7 @@ def validate_traceability(run_dir: Path) -> list[str]:
     return errors
 
 
-def _trace_link_errors(run_dir: Path, requirements: dict[str, Any]) -> list[str]:
+def _trace_link_errors(run_dir: Path, requirements: dict[str, Any]) -> list[str]:  # noqa: C901
     """Check that traceability links point at things that actually exist.
 
     Links are enforced only once the referenced sources exist: on s1_spec the
@@ -565,7 +566,7 @@ def _trace_link_errors(run_dir: Path, requirements: dict[str, Any]) -> list[str]
     if state_path.exists():
         try:
             state = json.loads(state_path.read_text(encoding="utf-8"))
-            state_tasks = set((state.get("tasks") or {}))
+            state_tasks = set(state.get("tasks") or {})
         except json.JSONDecodeError:
             state_tasks = set()
     acceptance = run_dir / "artifacts" / "acceptance.md"
@@ -717,7 +718,7 @@ def validate_acceptance(run_dir: Path) -> list[str]:
     return errors
 
 
-def validate_artifact(
+def validate_artifact(  # noqa: C901
     run_dir: Path,
     spec: dict[str, Any],
     tasks: dict[str, Any] | None = None,
@@ -774,7 +775,7 @@ def validate_artifact(
     return errors
 
 
-def validate_stage(
+def validate_stage(  # noqa: C901
     run_dir: Path,
     stage: dict[str, Any],
     registry: dict[str, Any],

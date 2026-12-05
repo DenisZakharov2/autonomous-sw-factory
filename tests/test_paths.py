@@ -6,7 +6,7 @@ from factory.errors import RunError
 from factory.paths import runs_root, validate_run_id
 
 
-@pytest.mark.parametrize("bad", ["../outside", "/tmp/absolute", "", "Upper", "with space", "a/b", ".hidden", "-leading"])
+@pytest.mark.parametrize("bad", ["../outside", "/tmp/absolute", "", "Upper", "with space", "a/b", ".hidden", "-leading"])  # noqa: S108
 def test_bad_run_ids_rejected(bad):
     with pytest.raises(RunError):
         validate_run_id(bad)

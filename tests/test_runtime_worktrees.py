@@ -79,7 +79,7 @@ class RecordingExecutor:
         self.extras: dict[str, tuple[str, ...]] = {}
         self.lock = threading.Lock()
 
-    def execute(self, order, context):
+    def execute(self, order, context):  # noqa: ARG002
         task_id = str(context.task["task_id"])
         with self.lock:
             self.starts[task_id] = time.monotonic()
@@ -287,7 +287,7 @@ def test_a_parallel_task_that_does_not_fit_the_window_is_not_executed(build_env,
     runs, run_dir, stage = build_env
     tasks = list(_tasks(run_dir).values())
     executor = RecordingExecutor(sleep=0.01)
-    monkeypatch.setattr(worktree, "_context_limit_tokens", lambda role: 1)
+    monkeypatch.setattr(worktree, "_context_limit_tokens", lambda role: 1)  # noqa: ARG005
 
     batch = run_parallel_tasks(
         "run-01", run_dir, stage, tasks, executor, root=runs, max_workers=2

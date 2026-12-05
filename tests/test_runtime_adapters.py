@@ -243,9 +243,9 @@ def test_sandbox_wraps_with_a_narrow_view(tmp_path):
     assert cmd[cmd.index("--chdir") + 1] == run
     assert cmd[-2:] == ["--", "true"]
     assert sandbox_command(["true"], tmp_path, enabled=False) == ["true"]
-    with pytest.raises(Exception):
+    with pytest.raises(Exception):  # noqa: B017
         sandbox_command(["true"], tmp_path, backend="systemd")
-    with pytest.raises(Exception):
+    with pytest.raises(Exception):  # noqa: B017
         sandbox_command(["true"], tmp_path, read_write=(str(tmp_path),))
 
 

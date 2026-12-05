@@ -86,7 +86,7 @@ def _pin(case_dir: Path, archive: Path, *, commit: str | None = None, require_gi
 
 def _git(*args: str, cwd: Path) -> str:
     completed = subprocess.run(
-        ["git", *args], cwd=cwd, capture_output=True, text=True, check=True
+        ["git", *args], cwd=cwd, capture_output=True, text=True, check=True  # noqa: S607
     )
     return completed.stdout.strip()
 

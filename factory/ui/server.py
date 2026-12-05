@@ -6,6 +6,7 @@ operator asks for it with `--host`.
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import secrets
 import time
@@ -19,7 +20,16 @@ from urllib.parse import parse_qs, urlsplit
 
 from ..errors import FactoryError
 from . import data, export
-from .data import RunNotFound, compare_runs, compare_revision, TIMESERIES_METRICS, TIMESERIES_BUCKETS, compare_artifact_revision, compare_artifact_data, ARTIFACT_NAMES
+from .data import (
+    ARTIFACT_NAMES,
+    TIMESERIES_BUCKETS,
+    TIMESERIES_METRICS,
+    RunNotFound,
+    compare_artifact_data,
+    compare_artifact_revision,
+    compare_revision,
+    compare_runs,
+)
 
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8420
@@ -100,7 +110,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
         return "*" in tags or etag in tags
 
     # -- routes -----------------------------------------------------------
-    def do_GET(self) -> None:  # noqa: N802 - BaseHTTPRequestHandler contract
+    def do_GET(self) -> None: # noqa: C901,N802
         parts = urlsplit(self.path)
         path = parts.path
         query = parse_qs(parts.query)
@@ -110,6 +120,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
             return self._serve_static(path[len("/static/"):])
         if path == "/api/runs":
             return self._runs()
+        if path == "/api/portfolio":
+            return self._portfolio()
         if path == "/api/export/runs.csv":
             return self._export_runs()
         if path == "/api/compare":
@@ -136,6 +148,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
             if len(segments) == 5 and segments[3] == "events":
                 return self._event(run_id, segments[4])
         self._json(HTTPStatus.NOT_FOUND, {"error": "not found", "path": path})
+        return None
 
     def _write_refused(self) -> None:
         self._json(
@@ -152,7 +165,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
         except (OSError, ModuleNotFoundError) as exc:  # a broken install, not a run
             self._send(
                 HTTPStatus.INTERNAL_SERVER_ERROR,
-                f"dashboard page is missing from the package: {exc}".encode("utf-8"),
+                f"dashboard page is missing from the package: {exc}".encode(),
                 content_type="text/plain; charset=utf-8",
             )
             return
@@ -193,6 +206,20 @@ class DashboardHandler(BaseHTTPRequestHandler):
         if self._not_modified(etag):
             return self._not_modified_response(etag)
         self._json(HTTPStatus.OK, payload, etag=etag)
+        return None
+
+    def _portfolio(self) -> None:
+        try:
+            payload = data.portfolio_summary(self.runs_dir)
+        except FactoryError as exc:
+            return self._json(
+                HTTPStatus.INTERNAL_SERVER_ERROR, {"error": str(exc), "runs_root": str(self.runs_dir)}
+            )
+        etag = payload["revision"]
+        if self._not_modified(etag):
+            return self._not_modified_response(etag)
+        self._json(HTTPStatus.OK, payload, etag=etag)
+        return None
 
     def _run(self, run_id: str, query: dict[str, list[str]]) -> None:
         # Validate journal filter params first; unknown values -> 400.
@@ -226,6 +253,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
         if self._not_modified(etag):
             return self._not_modified_response(etag)
         self._json(HTTPStatus.OK, payload, etag=etag)
+        return None
 
     def _event(self, run_id: str, seq_str: str) -> None:
         try:
@@ -247,8 +275,9 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 {"error": f"event seq {seq} not found", "run_id": run_id, "seq": seq},
             )
         self._json(HTTPStatus.OK, event)
+        return None
 
-    def _events_stream(self, run_id: str, query: dict[str, list[str]]) -> None:
+    def _events_stream(self, run_id: str, query: dict[str, list[str]]) -> None:  # noqa: C901
         """SSE stream of journal appends for one run (read-only, stdlib only).
 
         Resume contract: the query ``from_seq`` or the ``Last-Event-ID``
@@ -301,19 +330,17 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     last_beat = time.monotonic()
                 now = time.monotonic()
                 if now - last_beat >= SSE_HEARTBEAT_INTERVAL_S:
-                    self.wfile.write(f": ping {int(time.time())}\n\n".encode("utf-8"))
+                    self.wfile.write(f": ping {int(time.time())}\n\n".encode())
                     self.wfile.flush()
                     last_beat = now
                 time.sleep(SSE_POLL_INTERVAL_S)
         except (BrokenPipeError, ConnectionResetError):
-            return  # the client went away; nothing to log on a local console
+            return None  # the client went away; nothing to log on a local console
         except FactoryError as exc:
             # The stream is already open, so the error can only ride as an
             # SSE comment; the client's next poll reports it as JSON too.
-            try:
+            with contextlib.suppress(BrokenPipeError, ConnectionResetError):
                 self._sse_comment(f"error: {exc}")
-            except (BrokenPipeError, ConnectionResetError):
-                pass
 
     def _sse_frame(self, event: dict[str, Any]) -> None:
         seq = event.get("seq")
@@ -326,7 +353,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
 
     def _sse_comment(self, text: str) -> None:
         for line in text.splitlines() or [""]:
-            self.wfile.write(f": {line}\n".encode("utf-8"))
+            self.wfile.write(f": {line}\n".encode())
         self.wfile.write(b"\n")
         self.wfile.flush()
 
@@ -373,6 +400,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
         if etag and self._not_modified(etag):
             return self._not_modified_response(etag)
         self._json(HTTPStatus.OK, payload, etag=etag)
+        return None
 
     def _compare_timeseries(self, query: dict[str, list[str]]) -> None:
         run_a = (query.get("a") or [""])[0].strip()
@@ -389,7 +417,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
             )
         parsed = self._parse_timeseries_query(query)
         if parsed is None:
-            return
+            return None
         metrics, bucket = parsed
         try:
             data.run_path(run_a, self.runs_dir)
@@ -411,6 +439,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
         if etag and self._not_modified(etag):
             return self._not_modified_response(etag)
         self._json(HTTPStatus.OK, payload, etag=etag)
+        return None
 
     def _compare_artifact(self, query: dict[str, list[str]]) -> None:
         run_a = (query.get("a") or [""])[0].strip()
@@ -451,6 +480,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
         if etag and self._not_modified(etag):
             return self._not_modified_response(etag)
         self._json(HTTPStatus.OK, payload, etag=etag)
+        return None
 
     def _chain(self, run_id: str, query: dict[str, list[str]]) -> None:
         refresh = (query.get("refresh") or [""])[0] not in ("", "0", "false")
@@ -463,6 +493,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 HTTPStatus.INTERNAL_SERVER_ERROR, {"error": str(exc), "run_id": run_id}
             )
         self._json(HTTPStatus.OK, report)
+        return None
 
     def _parse_timeseries_query(self, query: dict[str, list[str]]) -> tuple[list[str], str] | None:
         """Validated ``(metrics, bucket)``; ``None`` after the 400 was written."""
@@ -493,7 +524,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
     def _timeseries(self, run_id: str, query: dict[str, list[str]]) -> None:
         parsed = self._parse_timeseries_query(query)
         if parsed is None:
-            return
+            return None
         metrics, bucket = parsed
 
         # Validate run exists
@@ -518,6 +549,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
         if etag and self._not_modified(etag):
             return self._not_modified_response(etag)
         self._json(HTTPStatus.OK, payload, etag=etag)
+        return None
 
     # -- exports ----------------------------------------------------------
     def _download(
@@ -539,8 +571,9 @@ class DashboardHandler(BaseHTTPRequestHandler):
         except FactoryError as exc:
             return self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": str(exc)})
         self._download(export.csv_bytes(fields, rows), export.csv_filename("runs"))
+        return None
 
-    def _export_csv(self, run_id: str, name: str, query: dict[str, list[str]]) -> None:
+    def _export_csv(self, run_id: str, name: str, query: dict[str, list[str]]) -> None:  # noqa: C901
         dataset = name[: -len(".csv")] if name.endswith(".csv") else name
         if dataset not in export.DATASETS:
             return self._json(
@@ -601,6 +634,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 HTTPStatus.INTERNAL_SERVER_ERROR, {"error": str(exc), "run_id": run_id}
             )
         self._download(export.csv_bytes(fields, rows), export.csv_filename(dataset, run_id))
+        return None
 
     def _export_xlsx(self, run_id: str) -> None:
         try:
@@ -630,6 +664,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
             export.xlsx_filename(run_id),
             content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         )
+        return None
 
     def _not_modified_response(self, etag: str) -> None:
         self.send_response(HTTPStatus.NOT_MODIFIED)

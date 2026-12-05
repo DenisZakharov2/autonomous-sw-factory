@@ -63,7 +63,7 @@ def _declared_roles(pipeline: dict[str, Any]) -> dict[str, str]:
     return declared
 
 
-def check_invariants(
+def check_invariants(  # noqa: C901
     package_root: Path | None = None,
     pipeline: dict[str, Any] | None = None,
     registry: dict[str, Any] | None = None,

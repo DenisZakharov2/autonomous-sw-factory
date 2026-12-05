@@ -13,15 +13,15 @@ from conftest import _hidden_factory_env
 
 
 def test_the_suite_hides_the_operator_roots(monkeypatch):
-    monkeypatch.setenv("FACTORY_ROOT", "/tmp/operator-root")
-    monkeypatch.setenv("FACTORY_RUNS_ROOT", "/tmp/operator-runs")
+    monkeypatch.setenv("FACTORY_ROOT", "/tmp/operator-root")  # noqa: S108
+    monkeypatch.setenv("FACTORY_RUNS_ROOT", "/tmp/operator-runs")  # noqa: S108
 
     with _hidden_factory_env():
         assert "FACTORY_ROOT" not in os.environ
         assert "FACTORY_RUNS_ROOT" not in os.environ
 
-    assert os.environ["FACTORY_ROOT"] == "/tmp/operator-root"
-    assert os.environ["FACTORY_RUNS_ROOT"] == "/tmp/operator-runs"
+    assert os.environ["FACTORY_ROOT"] == "/tmp/operator-root"  # noqa: S108
+    assert os.environ["FACTORY_RUNS_ROOT"] == "/tmp/operator-runs"  # noqa: S108
 
 
 def test_the_autouse_fixture_is_in_effect():

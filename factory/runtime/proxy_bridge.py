@@ -14,6 +14,7 @@ step timeout) cannot leave the executor talking to a dead listener.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import ctypes
 import signal
 import socket
@@ -46,10 +47,8 @@ def _pump(source: socket.socket, destination: socket.socket) -> None:
     except OSError:
         pass
     finally:
-        try:
+        with contextlib.suppress(OSError):
             destination.shutdown(socket.SHUT_WR)
-        except OSError:
-            pass
 
 
 def _serve_connection(client: socket.socket, target: str) -> None:
@@ -64,10 +63,8 @@ def _serve_connection(client: socket.socket, target: str) -> None:
     _pump(upstream, client)
     reverse.join(timeout=1)
     for item in (client, upstream):
-        try:
+        with contextlib.suppress(OSError):
             item.close()
-        except OSError:
-            pass
 
 
 def _serve(server: socket.socket, target: str) -> None:

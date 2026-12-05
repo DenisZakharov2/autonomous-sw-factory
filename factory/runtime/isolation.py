@@ -44,16 +44,17 @@ import re
 import shutil
 import subprocess
 import tempfile
+from collections.abc import Iterator
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any
 
 from .base import RuntimeFailure
 from .root_helper import (
     ENV_ROOT,
-    HelperError,
     LEGACY_POLKIT_RULE,
     POLKIT_RULE_PATH,
     POLKIT_RULE_TEMPLATE,
+    HelperError,
     prepare,
     render_helper_script,
     validate_operator,
@@ -105,7 +106,7 @@ def privileged(args: list[str], input: bytes | None = None) -> None:
             "Выполните `factory setup-executor`."
         )
     completed = subprocess.run(
-        ["pkexec", "--disable-internal-agent", str(HELPER_PATH), *args],
+        ["pkexec", "--disable-internal-agent", str(HELPER_PATH), *args],  # noqa: S607
         capture_output=True,
         input=input,
         check=False,
@@ -302,7 +303,7 @@ def install_env_file(user: str, run_id: str, env: dict[str, str], workdir: Path)
 
 def remove_env_file(run_id: str) -> None:
     target = env_file_path(run_id)
-    try:
+    try:  # noqa: SIM105
         privileged(["remove-env", str(target)])
     except ExecutorUserError:
         pass  # tmpfs очистится при перезагрузке; не маскируем исходную ошибку прогона
@@ -310,10 +311,8 @@ def remove_env_file(run_id: str) -> None:
 
 def remove_pid_file(run_id: str, seq: int | str) -> None:
     """Убрать pid-файл шага (best-effort): он иначе остаётся в tmpfs навсегда."""
-    try:
+    with contextlib.suppress(ExecutorUserError):
         privileged(["remove-pid", str(pid_file_path(run_id, seq))])
-    except ExecutorUserError:
-        pass
 
 
 def ensure_env_root(user: str) -> None:

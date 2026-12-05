@@ -4,7 +4,14 @@ from pathlib import Path
 import pytest
 
 from factory.config import load_pipeline
-from factory.engine import gate_approve, gate_reject, init_run, make_approval_token, next_action, submit_work
+from factory.engine import (
+    gate_approve,
+    gate_reject,
+    init_run,
+    make_approval_token,
+    next_action,
+    submit_work,
+)
 from factory.runtime.fake import FakeExecutor
 from factory.runtime.loop import run_loop
 from factory.state import add_task, find_stage, load_state, save_state, stage_gate

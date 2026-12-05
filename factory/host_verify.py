@@ -71,7 +71,7 @@ WINDOWS_TMP_RE = re.compile(r"[A-Za-z]:\\[^\s]*\\Temp\\[^\s:]+")
 OMISSION_RE = re.compile(r"^(?:\.{3,}|…+|\[\.\.\.\]|<\.\.\.>)$")
 OUTPUT_LIMIT = 4 * 1024 * 1024
 
-CACHE_ROOT = "/tmp/factory-verify-cache"
+CACHE_ROOT = "/tmp/factory-verify-cache"  # noqa: S108
 
 
 def config() -> dict[str, Any]:
@@ -206,7 +206,7 @@ def _execution_env() -> dict[str, str]:
             "PYTEST_ADDOPTS": (env.get("PYTEST_ADDOPTS", "") + " -p no:cacheprovider").strip(),
             "XDG_CACHE_HOME": f"{cache}/xdg",
             "GOCACHE": f"{cache}/go-build",
-            "GOTMPDIR": "/tmp",
+            "GOTMPDIR": "/tmp",  # noqa: S108
             "GOPROXY": "off",
             "CARGO_TARGET_DIR": f"{cache}/cargo-target",
             "CARGO_NET_OFFLINE": "true",
@@ -229,7 +229,7 @@ def _sandboxed(argv: list[str], run_dir: Path) -> list[str]:
     tmpfs, as a later mount.
     """
     command = sandbox_command(argv, run_dir, enabled=True, network=False)
-    tmpfs_root = Path("/tmp")
+    tmpfs_root = Path("/tmp")  # noqa: S108
     prefix = Path(sys.prefix).resolve()
     executable = Path(sys.executable).resolve()
     candidates = [prefix]
@@ -294,7 +294,7 @@ def run_command(
     return _run(argv, run_dir, float(timeout) if timeout is not None else config()["timeout_s"])
 
 
-def replay_report(
+def replay_report(  # noqa: C901
     report_path: Path,
     run_dir: Path,
     *,

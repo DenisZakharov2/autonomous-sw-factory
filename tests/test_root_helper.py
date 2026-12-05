@@ -10,9 +10,9 @@ from pathlib import Path
 import pytest
 
 from factory.runtime.root_helper import (
-    HelperError,
     OPERATOR_NAME_RE,
     POLKIT_RULE_TEMPLATE,
+    HelperError,
     prepare,
     render_helper_script,
     system_python,
@@ -36,7 +36,7 @@ def test_helper_rejects_unknown_commands_and_root():
 
 def test_helper_rejects_paths_outside_the_env_root():
     with pytest.raises(HelperError, match="outside"):
-        prepare(["install-env", "factory-executor", "/tmp/evil.env"])
+        prepare(["install-env", "factory-executor", "/tmp/evil.env"])  # noqa: S108
     with pytest.raises(HelperError, match="outside"):
         prepare(["remove-env", "/run/factory-executor/../shadow"])
 
@@ -85,7 +85,7 @@ def test_child_env_names_the_executor_not_the_operator():
         "LOGNAME": "operator",
         "SHELL": "/bin/bash",
         "HOME": "/home/operator",
-        "LD_PRELOAD": "/tmp/evil.so",
+        "LD_PRELOAD": "/tmp/evil.so",  # noqa: S108
         "FACTORY_ROOT": "/home/operator/factory",
         "ANTHROPIC_API_KEY": "secret",
     }
@@ -105,7 +105,7 @@ def test_remove_pid_is_a_known_command():
     assert command == "remove-pid"
     assert args == ["/run/factory-executor/run-01-5.pid"]
     with pytest.raises(HelperError, match="outside"):
-        prepare(["remove-pid", "/tmp/run-01-5.pid"])
+        prepare(["remove-pid", "/tmp/run-01-5.pid"])  # noqa: S108
 
 
 def test_helper_refuses_malformed_arguments():
@@ -170,21 +170,21 @@ def test_install_env_takes_the_payload_from_stdin_not_a_path():
     молча проигнорированный путь.
     """
     with pytest.raises(HelperError, match="install-env"):
-        prepare(["install-env", "factory-executor", "/run/factory-executor/a.env", "/tmp/staging"])
+        prepare(["install-env", "factory-executor", "/run/factory-executor/a.env", "/tmp/staging"])  # noqa: S108
 
 
 def test_install_env_file_sends_the_rendered_payload_on_stdin(monkeypatch):
     from factory.runtime import isolation
 
     calls: list[tuple[list[str], bytes | None]] = []
-    monkeypatch.setattr(isolation, "ensure_env_root", lambda user: None)
+    monkeypatch.setattr(isolation, "ensure_env_root", lambda user: None)  # noqa: ARG005
     monkeypatch.setattr(
         isolation,
         "privileged",
         lambda args, input=None: calls.append((list(args), input)),
     )
     target = isolation.install_env_file(
-        "factory-executor", "run-01", {"B": "two words", "A": "one"}, Path("/tmp")
+        "factory-executor", "run-01", {"B": "two words", "A": "one"}, Path("/tmp")  # noqa: S108
     )
     assert calls == [
         (["install-env", "factory-executor", str(target)], b'A=one\nB="two words"\n')

@@ -46,9 +46,9 @@ def served(tmp_path):
 
 
 def get(base, path, headers=None):
-    request = urllib.request.Request(base + path, headers=headers or {})
+    request = urllib.request.Request(base + path, headers=headers or {})  # noqa: S310
     try:
-        with urllib.request.urlopen(request, timeout=30) as response:
+        with urllib.request.urlopen(request, timeout=30) as response:  # noqa: S310
             return response.status, dict(response.headers), response.read()
     except urllib.error.HTTPError as exc:
         return exc.code, dict(exc.headers), exc.read()
@@ -60,6 +60,95 @@ def page_text() -> str:
     js = (ROOT / "factory" / "ui" / "static" / "app.js").read_text(encoding="utf-8")
     css = (ROOT / "factory" / "ui" / "static" / "styles.css").read_text(encoding="utf-8")
     return html + "\n<!-- JS -->\n" + js + "\n<!-- CSS -->\n" + css
+
+
+# -- Portfolio --------------------------------------------------------------
+PORTFOLIO_FIELDS = {
+    "id", "mode", "current_stage", "stage_title", "event_count", "open_tasks",
+    "tokens", "usd", "last_activity", "status",
+}
+
+
+def test_portfolio_endpoint_lists_every_run_and_the_summary(served):
+    base, root, _run = served
+    init_run("run-02", "nano", root=root)
+    data.clear_cache()
+
+    status, headers, body = get(base, "/api/portfolio")
+    assert status == 200
+    assert headers["Content-Type"].startswith("application/json")
+    payload = json.loads(body)
+    rows = {row["id"]: row for row in payload["runs"]}
+    assert set(rows) == {"run-01", "run-02"}
+    assert set(rows["run-01"]) >= PORTFOLIO_FIELDS
+
+    state = json.loads((root / "run-01" / "state.json").read_text(encoding="utf-8"))
+    row = rows["run-01"]
+    assert row["mode"] == "nano"
+    assert row["current_stage"] == state["current_stage"]
+    assert row["event_count"] == state["event_count"]
+    assert row["stage_title"]
+    assert row["status"] in {"active", "complete", "blocked"}
+    assert payload["summary"]["total_runs"] == 2
+    assert payload["summary"]["active"] == sum(r["status"] == "active" for r in rows.values())
+    assert payload["summary"]["total_tokens"] == sum(r["tokens"] for r in rows.values())
+    assert payload["generated_at"].endswith("Z")
+
+
+def test_portfolio_marks_escalated_runs_as_blocked(served):
+    base, root, _run = served
+    init_run("run-02", "nano", root=root)
+    state_path = root / "run-02" / "state.json"
+    state = json.loads(state_path.read_text(encoding="utf-8"))
+    first_stage = next(iter(state["stage_status"]))
+    state["stage_status"][first_stage] = "escalated"
+    state_path.write_text(json.dumps(state), encoding="utf-8")
+    data.clear_cache()
+
+    rows = {row["id"]: row for row in json.loads(get(base, "/api/portfolio")[2])["runs"]}
+    assert rows["run-01"]["status"] == "active"
+    assert rows["run-02"]["status"] == "blocked"
+
+
+def test_portfolio_marks_a_finished_run_as_complete():
+    payload = data.portfolio_summary(EXAMPLE)
+    row = next(row for row in payload["runs"] if row["id"] == "nano-todo")
+    assert row["status"] == "complete"
+    assert row["current_stage"] is None
+    assert row["stage_title"] == "complete"
+
+
+def test_portfolio_on_an_empty_runs_root(tmp_path):
+    payload = data.portfolio_summary(tmp_path / "missing")
+    assert payload["runs"] == []
+    assert payload["summary"] == {
+        "total_runs": 0, "active": 0, "total_tokens": 0, "total_usd": 0.0,
+    }
+
+
+def test_portfolio_is_cached_until_state_changes(tmp_path):
+    root = tmp_path / "runs"
+    root.mkdir()
+    run_dir, _state, _event = init_run("run-01", "nano", root=root)
+    first = data.portfolio_summary(root)
+    assert data.portfolio_summary(root)["summary"] == first["summary"]
+
+    state_path = run_dir / "state.json"
+    state = json.loads(state_path.read_text(encoding="utf-8"))
+    state["event_count"] += 1
+    state_path.write_text(json.dumps(state), encoding="utf-8")
+    second = data.portfolio_summary(root)
+    assert second["runs"][0]["event_count"] == first["runs"][0]["event_count"] + 1
+
+
+def test_portfolio_etag_returns_304_when_unchanged(served):
+    base, _root, _run = served
+    status, headers, _body = get(base, "/api/portfolio")
+    assert status == 200
+    etag = headers["ETag"]
+    status, _headers, body = get(base, "/api/portfolio", {"If-None-Match": etag})
+    assert status == 304
+    assert body == b""
 
 
 # -- A1: stages -------------------------------------------------------------
@@ -170,9 +259,9 @@ def test_get_requests_leave_the_run_byte_identical(served):
 def test_writes_are_refused_with_405(served):
     base, _root, _run = served
     for method in ("POST", "PUT", "DELETE", "PATCH"):
-        request = urllib.request.Request(base + "/api/runs", data=b"{}", method=method)
+        request = urllib.request.Request(base + "/api/runs", data=b"{}", method=method)  # noqa: S310
         with pytest.raises(urllib.error.HTTPError) as caught:
-            urllib.request.urlopen(request, timeout=10)
+            urllib.request.urlopen(request, timeout=10)  # noqa: S310
         assert caught.value.code == 405
         assert caught.value.headers["Allow"] == "GET"
 
@@ -356,8 +445,8 @@ def test_cli_ui_help_lists_the_flags():
     assert args.func.__name__ == "cmd_ui"
     assert args.ui_command == "serve"
     assert (args.runs_dir, args.host, args.port, args.open) == (None, "127.0.0.1", 8420, False)
-    parsed = build_parser().parse_args(["ui", "serve", "--port", "0", "--open", "--runs-dir", "/tmp/runs"])
-    assert (parsed.port, parsed.open, parsed.runs_dir) == (0, True, "/tmp/runs")
+    parsed = build_parser().parse_args(["ui", "serve", "--port", "0", "--open", "--runs-dir", "/tmp/runs"])  # noqa: S108
+    assert (parsed.port, parsed.open, parsed.runs_dir) == (0, True, "/tmp/runs")  # noqa: S108
 
 
 def test_cli_ui_passes_the_runs_dir_to_the_server(monkeypatch):
@@ -365,9 +454,9 @@ def test_cli_ui_passes_the_runs_dir_to_the_server(monkeypatch):
 
     seen = {}
     monkeypatch.setattr("factory.ui.server.serve", lambda **kwargs: seen.update(kwargs) or 0)
-    args = build_parser().parse_args(["ui", "--runs-dir", "/tmp/factory-runs"])
+    args = build_parser().parse_args(["ui", "--runs-dir", "/tmp/factory-runs"])  # noqa: S108
     assert cmd_ui(args) == 0
-    assert seen["runs_dir"] == "/tmp/factory-runs"
+    assert seen["runs_dir"] == "/tmp/factory-runs"  # noqa: S108
 
 
 # -- A12: CSV and .xlsx export ---------------------------------------------
@@ -592,7 +681,7 @@ def test_tasks_export_has_one_row_per_task_with_joined_lists(served):
     rows = csv_rows(get(base, "/api/runs/run-01/export/tasks.csv")[2])
     assert rows[0] == list(export.TASK_FIELDS)
     assert len(rows) == 2
-    row = dict(zip(rows[0], rows[1]))
+    row = dict(zip(rows[0], rows[1], strict=False))
     assert row["reqs"] == "REQ-001; REQ-002"
     assert row["allowed_files"] == "product/src/a.py; product/src/b.py"
     assert row["deps"] == ""  # null, not the word "none"
@@ -1263,8 +1352,8 @@ def test_events_stream_rejects_bad_from_seq(served):
 
 def test_events_stream_replays_journal_from_seq_zero(served):
     base, _root, _run = served
-    request = urllib.request.Request(base + "/api/runs/run-01/events/stream?from_seq=0")
-    with urllib.request.urlopen(request, timeout=10) as response:
+    request = urllib.request.Request(base + "/api/runs/run-01/events/stream?from_seq=0")  # noqa: S310
+    with urllib.request.urlopen(request, timeout=10) as response:  # noqa: S310
         assert response.headers["Content-Type"].startswith("text/event-stream")
         frame = read_sse_frame(response)
     assert frame["id"] == "1"
@@ -1273,8 +1362,8 @@ def test_events_stream_replays_journal_from_seq_zero(served):
 
 def test_events_stream_default_sends_only_new_appends(served):
     base, root, _run = served
-    request = urllib.request.Request(base + "/api/runs/run-01/events/stream")
-    with urllib.request.urlopen(request, timeout=10) as response:
+    request = urllib.request.Request(base + "/api/runs/run-01/events/stream")  # noqa: S310
+    with urllib.request.urlopen(request, timeout=10) as response:  # noqa: S310
         time.sleep(0.5)  # let the handler open the stream before the append
         with (root / "run-01" / "blackbox.jsonl").open("a", encoding="utf-8") as handle:
             handle.write(json.dumps({"seq": 42, "event_type": "APPENDED", "why": "live"}) + "\n")
@@ -1288,10 +1377,10 @@ def test_events_stream_resumes_with_last_event_id(served):
     base, root, _run = served
     with (root / "run-01" / "blackbox.jsonl").open("a", encoding="utf-8") as handle:
         handle.write(json.dumps({"seq": 2, "event_type": "SECOND"}) + "\n")
-    request = urllib.request.Request(
+    request = urllib.request.Request(  # noqa: S310
         base + "/api/runs/run-01/events/stream", headers={"Last-Event-ID": "1"}
     )
-    with urllib.request.urlopen(request, timeout=10) as response:
+    with urllib.request.urlopen(request, timeout=10) as response:  # noqa: S310
         frame = read_sse_frame(response)
     assert frame["id"] == "2"
     assert json.loads(frame["data"])["event_type"] == "SECOND"

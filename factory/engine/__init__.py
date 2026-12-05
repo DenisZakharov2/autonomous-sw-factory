@@ -1,7 +1,7 @@
 """The run lifecycle: init, next, submit, gates, tasks, status and escalation."""
 from __future__ import annotations
 
-from .common import VERIFIER, VERIFICATION_IDS, _model_for, verification_policy  # noqa: F401
+from .common import VERIFICATION_IDS, VERIFIER, _model_for, verification_policy  # noqa: F401
 from .core import (  # noqa: F401
     _import_plan_state,
     _prepare_plan,
@@ -50,13 +50,19 @@ from .verification import (  # noqa: F401
     _record_verification_locked,
     _relative,
     _report_is_current,
-    _task_deliverable_errors as _task_deliverable_errors,
     _verdict_is_fresh,
     _write_verification,
-    record_verification as record_verification,
     stage_declares_verification,
-    verification_is_stale as verification_is_stale,
     verification_report,
+)
+from .verification import (
+    _task_deliverable_errors as _task_deliverable_errors,
+)
+from .verification import (
+    record_verification as record_verification,
+)
+from .verification import (
+    verification_is_stale as verification_is_stale,
 )
 from .work_order import (  # noqa: F401
     _check_stage_artifact_owners,

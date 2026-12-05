@@ -182,17 +182,18 @@ def test_product_detection_does_not_follow_directory_symlinks(tmp_path):
 @pytest.mark.skipif(not sandbox_available(), reason="bubblewrap is not installed")
 def test_a_venv_under_tmp_is_rebound_after_the_tmpfs(tmp_path, monkeypatch):
     """CI installs the factory into /tmp/sdist-venv; the replay must see it."""
-    from factory.host_verify import _sandboxed
     import sys
 
-    prefix = Path("/tmp") / f"sdist-venv-{os.getpid()}"
+    from factory.host_verify import _sandboxed
+
+    prefix = Path("/tmp") / f"sdist-venv-{os.getpid()}"  # noqa: S108
     monkeypatch.setattr(sys, "prefix", str(prefix))
     monkeypatch.setattr(sys, "executable", str(prefix / "bin" / "python"))
     command = _sandboxed(["python3", "-m", "pytest"], tmp_path)
     tmpfs = next(
         index
         for index, token in enumerate(command)
-        if token == "/tmp" and command[index - 1] == "--tmpfs"
+        if token == "/tmp" and command[index - 1] == "--tmpfs"  # noqa: S105,S108
     )
     rebound = command.index(str(prefix))
     assert tmpfs < rebound

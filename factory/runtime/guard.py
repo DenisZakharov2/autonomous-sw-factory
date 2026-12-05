@@ -29,7 +29,7 @@ class Fingerprint:
     run_dir: Path
 
     @classmethod
-    def capture(cls, run_dir: Path) -> "Fingerprint":
+    def capture(cls, run_dir: Path) -> Fingerprint:
         run_dir = run_dir.resolve()
         files: dict[str, str | None] = {}
         for name in PROTECTED_FILES:
@@ -46,7 +46,7 @@ class Fingerprint:
                 entries.add(entry.name)
         return cls(files=files, entries=frozenset(entries), run_dir=run_dir)
 
-    def drift(self, later: "Fingerprint") -> list[str]:
+    def drift(self, later: Fingerprint) -> list[str]:
         problems: list[str] = []
         for name, before in self.files.items():
             after = later.files.get(name)

@@ -166,7 +166,7 @@ def render_helper_script() -> str:
     return f"#!{system_python()}\n{text}"
 
 
-def prepare(argv: list[str]) -> tuple[str, list[str]]:
+def prepare(argv: list[str]) -> tuple[str, list[str]]:  # noqa: C901
     """Проверить argv и вернуть `(команда, аргументы)`. Систему не трогает.
 
     Аргументы `run-as`: `(user, env_file, pid_file, command...)`.
@@ -337,7 +337,7 @@ def _ensure_env_root(user: str) -> None:
         raise HelperError(f"refusing a symlinked {ENV_ROOT}")
     ENV_ROOT.mkdir(parents=True, exist_ok=True)
     os.chown(ENV_ROOT, 0, gid)
-    os.chmod(ENV_ROOT, 0o750)
+    os.chmod(ENV_ROOT, 0o750)  # noqa: S103
 
 
 def _install_env(user: str, dest: str) -> None:
@@ -521,7 +521,7 @@ def _run_as(user: str, env_file: str, pid_file: str, command: list[str]) -> None
     # Drop all capabilities: empty capset
     try:
         import subprocess
-        completed = subprocess.run(["capsh", "--drop=all", "--", "true"], capture_output=True, check=False)
+        completed = subprocess.run(["capsh", "--drop=all", "--", "true"], capture_output=True, check=False)  # noqa: S607
         if completed.returncode != 0:
             # capsh not available or failed - continue without capset (non-fatal)
             pass
@@ -535,7 +535,7 @@ def _run_as(user: str, env_file: str, pid_file: str, command: list[str]) -> None
     if os.geteuid() == 0:
         raise HelperError("privilege drop failed")
     try:
-        os.execvpe(command[0], command, _child_env(parsed, user))
+        os.execvpe(command[0], command, _child_env(parsed, user))  # noqa: S606
     except OSError as exc:
         print(f"factory-root-helper: cannot exec {command[0]}: {exc}", file=sys.stderr)
         os._exit(127)

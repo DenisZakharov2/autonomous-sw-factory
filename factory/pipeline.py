@@ -4,6 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from .artifacts import policy_allows, substitute_path
 from .config import (
     PACKAGE_ROOT,
     load_artifacts,
@@ -11,7 +12,6 @@ from .config import (
     mode_roles,
     project_root,
 )
-from .artifacts import policy_allows, substitute_path
 from .errors import ConfigError
 
 ROLE_DIR = PACKAGE_ROOT / "roles"
@@ -101,7 +101,7 @@ def stage_artifacts(
     return result
 
 
-def validate_pipeline(pipeline: dict[str, Any] | None = None, registry: dict[str, Any] | None = None) -> list[str]:
+def validate_pipeline(pipeline: dict[str, Any] | None = None, registry: dict[str, Any] | None = None) -> list[str]:  # noqa: C901
     errors: list[str] = []
     pipeline = pipeline or load_pipeline()
     registry = registry or load_artifacts()

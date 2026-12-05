@@ -19,7 +19,7 @@ POSIX_ONLY = pytest.mark.skipif(
 class TestCredentialProxySettings:
     """Tests for ProxySettings dataclass and load_settings()."""
 
-    def test_proxy_settings_properties(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_proxy_settings_properties(self, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: ARG002
         from factory.credential_proxy import ProxySettings
 
         settings = ProxySettings(
@@ -33,7 +33,7 @@ class TestCredentialProxySettings:
             api_mode="chat_completions",
             transport="openai_chat",
             real_key="sk-test123",
-            token="factory-proxy-key-abc123",
+            token="factory-proxy-key-abc123",  # noqa: S106
         )
 
         assert settings.path_prefix == "/v1"
@@ -60,7 +60,7 @@ class TestRenderHermesConfig:
             api_mode="chat_completions",
             transport="openai_chat",
             real_key="sk-real",
-            token="factory-proxy-key-token123",
+            token="factory-proxy-key-token123",  # noqa: S106
         )
 
         config = render_hermes_config(settings)
@@ -90,7 +90,7 @@ class TestRenderHermesConfig:
             api_mode="anthropic_messages",
             transport="anthropic_messages",
             real_key="sk-ant-real",
-            token="factory-proxy-key-token456",
+            token="factory-proxy-key-token456",  # noqa: S106
         )
 
         config = render_hermes_config(settings)
@@ -157,7 +157,7 @@ providers:
         assert settings.token.startswith("factory-proxy-key-")
         assert settings.port == 8899
 
-    def test_credential_proxy_start_stop(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_credential_proxy_start_stop(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: ARG002
         """CredentialProxy.start() creates dir, config, socket; stop() cleans up."""
         from factory.credential_proxy import CredentialProxy, ProxySettings
 
@@ -172,7 +172,7 @@ providers:
             api_mode="chat_completions",
             transport="openai_chat",
             real_key="sk-test",
-            token="factory-proxy-key-token123",
+            token="factory-proxy-key-token123",  # noqa: S106
         )
 
         proxy = CredentialProxy(settings)
@@ -203,7 +203,7 @@ providers:
             # Wrapper command
             wrapper = proxy.wrapper(["hermes", "chat"])
             # Bridge mount path is constant
-            assert wrapper[:2] == ["python3", "/tmp/factory-proxy/bridge.py"]
+            assert wrapper[:2] == ["python3", "/tmp/factory-proxy/bridge.py"]  # noqa: S108
             assert "--unix" in wrapper
             assert "--port" in wrapper
             assert wrapper[-3:] == ["--", "hermes", "chat"]
@@ -238,11 +238,10 @@ class TestCredentialProxyNegative:
     """Negative tests: invalid config, missing keys, etc."""
 
     def test_load_settings_missing_budget_section(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-        from factory.credential_proxy import load_settings
-        from factory.runtime.base import RuntimeFailure
-
         # Patch load_budget in the credential_proxy module directly
         import factory.credential_proxy as cp_module
+        from factory.credential_proxy import load_settings
+        from factory.runtime.base import RuntimeFailure
 
         def mock_load_budget() -> dict:
             return {"verify_timeout_s": 600}

@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 
 import pytest
+from conftest import write_stage_verification, write_task_verification
 
 from factory.artifacts import validate_acceptance, validate_markdown, validate_plan
 from factory.config import load_pipeline
@@ -27,13 +28,12 @@ from factory.engine import (
 from factory.errors import QuarantineError, RunError
 from factory.metrics import compute_metrics
 from factory.quarantine import hash_skill_dir
-from factory.state import load_state, save_state
-from conftest import write_stage_verification, write_task_verification
-from factory.trace import build_matrix
-from factory.verify import verify_run
 from factory.runtime.base import ExecutionResult
 from factory.runtime.loop import run_loop
 from factory.runtime.prompt import build_prompt
+from factory.state import load_state, save_state
+from factory.trace import build_matrix
+from factory.verify import verify_run
 
 BRIEF = (
     "## 1. Цель (JTBD)\n\nХранить задачи.\n"
@@ -610,14 +610,14 @@ def test_context_exceeded_returns_error_instead_of_trimmed_prompt(nano_run, monk
     class Recorder:
         name = "recorder"
 
-        def execute(self, order, context):
+        def execute(self, order, context):  # noqa: ARG002
             executed.append(order)
             return ExecutionResult(exit_code=0)
 
     # 500 000 символов превышает даже окно tier-3-frontier
     # (0.75 × 131 072 × 4 = 393 216 символов); роль intake — tier-3-frontier.
     monkeypatch.setattr(
-        "factory.runtime.loop.build_prompt", lambda *args, **kwargs: "x" * 500_000
+        "factory.runtime.loop.build_prompt", lambda *args, **kwargs: "x" * 500_000  # noqa: ARG005
     )
 
     result = run_loop("run-01", Recorder(), max_steps=1, root=root)

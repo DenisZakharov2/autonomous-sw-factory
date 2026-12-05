@@ -11,7 +11,7 @@ from ...state import load_state
 from ..common import _build_executor, _print_json, _runs_root, add_executor_arguments
 
 
-def cmd_run(args: argparse.Namespace) -> int:
+def cmd_run(args: argparse.Namespace) -> int:  # noqa: C901
     from ...runtime.loop import run_loop
 
     root = _runs_root(args)

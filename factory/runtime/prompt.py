@@ -91,7 +91,7 @@ def _accepted_context(run_dir: Path, order: dict[str, Any], registry: dict[str, 
     return lines
 
 
-def build_prompt(
+def build_prompt(  # noqa: C901
     order: dict[str, Any],
     *,
     run_dir: Path,
@@ -100,7 +100,8 @@ def build_prompt(
     workspace: Path | None = None,
     staging: Path | None = None,
 ) -> str:
-    from ..config import load_artifacts, load_pipeline as _pipeline
+    from ..config import load_artifacts
+    from ..config import load_pipeline as _pipeline
 
     workspace = Path(workspace) if workspace is not None else run_dir
     staging = Path(staging) if staging is not None else None
@@ -362,7 +363,7 @@ def build_prompt(
                     lines.append(r["text"].strip()[:500])
                     lines.append("```")
                 lines.append("")
-    except Exception:
+    except Exception:  # noqa: S110
         pass
 
     lines.append("# Разрешённые пути")
@@ -462,5 +463,4 @@ def build_prompt(
     lines.append("1. Что сделано (2–5 строк).")
     lines.append("2. Созданные или изменённые файлы (точные пути).")
     lines.append("3. Чем проверено — только если в твоём наборе инструментов есть терминал; иначе одной строкой: «проверку выполняет рантайм».")
-    prompt = "\n".join(lines)
-    return prompt
+    return "\n".join(lines)

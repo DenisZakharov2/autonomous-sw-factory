@@ -111,7 +111,7 @@ def _sha256(path: Path) -> str:
 
 
 def _signature(key: bytes, manifest: dict[str, Any]) -> str:
-    message = f"{canonical_json(manifest)}|{manifest['payload_sha256']}".encode("utf-8")
+    message = f"{canonical_json(manifest)}|{manifest['payload_sha256']}".encode()
     return hmac.new(key, message, hashlib.sha256).hexdigest()
 
 
@@ -188,7 +188,7 @@ def create_backup(
     }
 
 
-def verify_bundle(
+def verify_bundle(  # noqa: C901
     bundle: str | Path,
     *,
     key: bytes | None = None,

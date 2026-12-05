@@ -54,7 +54,7 @@ def _stage_durations(events: list[dict[str, Any]]) -> list[float]:
                 stamps.append((stamp, str(event.get("stage"))))
     stamps.sort()
     durations: list[float] = []
-    for (previous, _), (current, stage) in zip(stamps, stamps[1:]):
+    for (previous, _), (current, stage) in zip(stamps, stamps[1:], strict=False):
         if stage == "init":
             continue
         durations.append((current - previous).total_seconds() / 60.0)

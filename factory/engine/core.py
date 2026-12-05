@@ -171,7 +171,7 @@ def _reset_rework_chain(
     _reopen_stage_tasks(state, target_id)
 
 
-def _validate_plan_graph(tasks: list[dict[str, Any]], mode_roles: list[str]) -> None:
+def _validate_plan_graph(tasks: list[dict[str, Any]], mode_roles: list[str]) -> None:  # noqa: C901
     ids = {task["task_id"] for task in tasks}
     for task in tasks:
         if task.get("owner") not in mode_roles:

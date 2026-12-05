@@ -14,13 +14,13 @@ from factory.artifacts import (
     validate_stage,
     validate_traceability,
 )
-from factory.journal import sha256_file
 from factory.config import (
     ConfigError,
     load_budget,
     load_json,
     validate_instance,
 )
+from factory.journal import sha256_file
 from factory.verify import (
     schema_parity_errors,
     validate_role_card,
@@ -294,7 +294,7 @@ def test_doctor_says_when_the_sandbox_cannot_run(monkeypatch):
     from factory import verify
     from factory.runtime import sandbox
 
-    monkeypatch.setattr(sandbox, "sandbox_available", lambda *a, **k: False)
+    monkeypatch.setattr(sandbox, "sandbox_available", lambda *a, **k: False)  # noqa: ARG005
     warnings = verify._sandbox_boundary_warnings()
     assert any("bubblewrap не установлен" in warning for warning in warnings), warnings
 
@@ -400,7 +400,7 @@ def test_the_privilege_probe_runs_nothing_but_true(monkeypatch):
         seen["argv"] = argv
         return subprocess.CompletedProcess(argv, 1, "", "")
 
-    monkeypatch.setattr(verify.shutil, "which", lambda name: "/usr/bin/systemd-run")
+    monkeypatch.setattr(verify.shutil, "which", lambda name: "/usr/bin/systemd-run")  # noqa: ARG005
     monkeypatch.setattr(verify.subprocess, "run", fake_run)
     assert verify._transient_units_allowed() is False
     assert seen["argv"][-1] == "/usr/bin/true"

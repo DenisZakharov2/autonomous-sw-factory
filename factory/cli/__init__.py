@@ -99,7 +99,7 @@ def main(argv: list[str] | None = None) -> int:
     for stream in (sys.stdout, sys.stderr):
         reconfigure = getattr(stream, "reconfigure", None)
         if reconfigure is not None:
-            try:
+            try:  # noqa: SIM105
                 reconfigure(encoding="utf-8")
             except (OSError, ValueError):  # pragma: no cover - exotic stream
                 pass

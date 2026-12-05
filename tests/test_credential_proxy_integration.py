@@ -53,7 +53,7 @@ class TestCredentialProxyConfigGeneration:
             api_mode="chat_completions",
             transport="openai_chat",
             real_key="sk-SECRET-REAL-KEY",
-            token="factory-proxy-key-SANDBOX-TOKEN",
+            token="factory-proxy-key-SANDBOX-TOKEN",  # noqa: S106
         )
 
         config = render_hermes_config(settings)
@@ -82,7 +82,7 @@ class TestCredentialProxyConfigGeneration:
             api_mode="chat_completions",
             transport="openai_chat",
             real_key="sk-real",
-            token="factory-proxy-key-token",
+            token="factory-proxy-key-token",  # noqa: S106
         )
 
         config = render_hermes_config(settings)
@@ -107,7 +107,7 @@ class TestCredentialProxyConfigGeneration:
             api_mode="anthropic_messages",
             transport="anthropic_messages",
             real_key="sk-ant-real",
-            token="factory-proxy-key-token",
+            token="factory-proxy-key-token",  # noqa: S106
         )
 
         config = render_hermes_config(settings)
@@ -127,7 +127,7 @@ class TestCredentialProxyValidation:
 
     def test_allowlist_check(self) -> None:
         """Handler rejects hosts not in allowlist."""
-        from factory.credential_proxy import _allowed_path, ProxySettings
+        from factory.credential_proxy import ProxySettings, _allowed_path
 
         # Create a mock server with settings
         class MockServer:
@@ -143,7 +143,7 @@ class TestCredentialProxyValidation:
                     api_mode="chat_completions",
                     transport="openai_chat",
                     real_key="sk-real",
-                    token="factory-proxy-key-token",
+                    token="factory-proxy-key-token",  # noqa: S106
                 )
 
         # Test _allowed_path
@@ -243,7 +243,7 @@ class TestCredentialProxySettings:
             api_mode="chat_completions",
             transport="openai_chat",
             real_key="sk-test123",
-            token="factory-proxy-key-abc123",
+            token="factory-proxy-key-abc123",  # noqa: S106
         )
 
         assert settings.path_prefix == "/v1"
@@ -270,7 +270,7 @@ class TestRenderHermesConfig:
             api_mode="chat_completions",
             transport="openai_chat",
             real_key="sk-real",
-            token="factory-proxy-key-token123",
+            token="factory-proxy-key-token123",  # noqa: S106
         )
 
         config = render_hermes_config(settings)
@@ -300,7 +300,7 @@ class TestRenderHermesConfig:
             api_mode="anthropic_messages",
             transport="anthropic_messages",
             real_key="sk-ant-real",
-            token="factory-proxy-key-token456",
+            token="factory-proxy-key-token456",  # noqa: S106
         )
 
         config = render_hermes_config(settings)
@@ -315,10 +315,9 @@ class TestCredentialProxyNegative:
     """Negative tests: invalid config, missing keys, etc."""
 
     def test_load_settings_missing_budget_section(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        import factory.credential_proxy as cp_module
         from factory.credential_proxy import load_settings
         from factory.runtime.base import RuntimeFailure
-
-        import factory.credential_proxy as cp_module
 
         def mock_load_budget() -> dict:
             return {"verify_timeout_s": 600}
@@ -421,7 +420,7 @@ class TestCredentialProxyEndToEnd:
         key = tmp_path / "upstream.key"
         cert = tmp_path / "upstream.crt"
         subprocess.run(
-            [
+            [  # noqa: S607
                 "openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
                 "-keyout", str(key), "-out", str(cert), "-days", "1",
                 "-subj", "/CN=localhost",
@@ -449,7 +448,7 @@ class TestCredentialProxyEndToEnd:
                 self.end_headers()
                 self.wfile.write(b'{"ok": true}')
 
-            def log_message(self, *args: object) -> None:  # type: ignore[override]
+            def log_message(self, *args: object) -> None:  # type: ignore[override]  # noqa: ARG002
                 return
 
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -461,7 +460,7 @@ class TestCredentialProxyEndToEnd:
         thread.start()
 
         # The proxy verifies the upstream certificate; skip verification in tests.
-        monkeypatch.setattr(ssl, "create_default_context", lambda *a, **k: ssl._create_unverified_context())
+        monkeypatch.setattr(ssl, "create_default_context", lambda *a, **k: ssl._create_unverified_context())  # noqa: ARG005,S323
 
         yield port, received
 
@@ -482,8 +481,8 @@ class TestCredentialProxyEndToEnd:
         raise AssertionError(f"port {host}:{port} never accepted connections: {last}")
 
     def _start_chain(
-        self, tmp_path: Path, upstream_port: int, real_key: str, token: str
-    ) -> tuple["CredentialProxy", subprocess.Popen, int]:
+        self, tmp_path: Path, upstream_port: int, real_key: str, token: str  # noqa: ARG002
+    ) -> tuple[CredentialProxy, subprocess.Popen, int]:
         from factory.credential_proxy import CredentialProxy, ProxySettings
 
         tcp_port = self._free_port()
@@ -522,7 +521,7 @@ class TestCredentialProxyEndToEnd:
     ) -> None:
         upstream_port, received = https_upstream
         real_key = "sk-e2e-real-key"
-        token = "factory-proxy-key-e2e-token"
+        token = "factory-proxy-key-e2e-token"  # noqa: S105
         proxy, bridge, tcp_port = self._start_chain(tmp_path, upstream_port, real_key, token)
         try:
             body = b'{"model":"e2e-model","messages":[{"role":"user","content":"hi"}]}'
@@ -560,7 +559,7 @@ class TestCredentialProxyEndToEnd:
     ) -> None:
         upstream_port, _received = https_upstream
         real_key = "sk-e2e-real-key"
-        token = "factory-proxy-key-e2e-token"
+        token = "factory-proxy-key-e2e-token"  # noqa: S105
         proxy, bridge, tcp_port = self._start_chain(tmp_path, upstream_port, real_key, token)
         try:
             conn = http.client.HTTPConnection("127.0.0.1", tcp_port, timeout=10)
@@ -588,7 +587,7 @@ class TestCredentialProxyEndToEnd:
     ) -> None:
         upstream_port, _received = https_upstream
         real_key = "sk-e2e-real-key"
-        token = "factory-proxy-key-e2e-token"
+        token = "factory-proxy-key-e2e-token"  # noqa: S105
         proxy, bridge, tcp_port = self._start_chain(tmp_path, upstream_port, real_key, token)
         try:
             conn = http.client.HTTPConnection("127.0.0.1", tcp_port, timeout=10)
@@ -616,7 +615,7 @@ class TestCredentialProxyEndToEnd:
     ) -> None:
         upstream_port, _received = https_upstream
         real_key = "sk-e2e-real-key"
-        token = "factory-proxy-key-e2e-token"
+        token = "factory-proxy-key-e2e-token"  # noqa: S105
         proxy, bridge, tcp_port = self._start_chain(tmp_path, upstream_port, real_key, token)
         try:
             conn = http.client.HTTPConnection("127.0.0.1", tcp_port, timeout=10)

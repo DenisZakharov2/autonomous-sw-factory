@@ -13,6 +13,7 @@ include ROSTER.md
 include AGENTS.md
 include SECURITY.md
 include skills-lock.json
+recursive-include skills/verified/reliability-autonomy *
 include CONTRIBUTING.md
 recursive-include docs *
 recursive-include eval *

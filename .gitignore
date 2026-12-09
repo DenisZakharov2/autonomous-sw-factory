@@ -28,6 +28,10 @@ skills/.quarantine/*
 !skills/.quarantine/.gitkeep
 skills/verified/*
 !skills/verified/.gitkeep
+# reliability-autonomy shipped in-repo after a real quarantine AUTO_ALLOW scan
+# (see skills-lock.json); its sha256 is pinned there, edits require a re-scan.
+!skills/verified/reliability-autonomy
+!skills/verified/reliability-autonomy/**
 
 # Runtime lock files
 blackbox.lock

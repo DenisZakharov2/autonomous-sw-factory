@@ -1,7 +1,7 @@
 # Handoff — план работ и развития Autonomous Software Factory
 
-**Версия репозитория:** 1.0.33
-**Статус:** актуальный план разработки (Фаза 1 завершена: задачи 1.1–1.7; Фаза 2: задачи 2.1–2.2)  
+**Версия репозитория:** 1.0.35
+**Статус:** актуальный план разработки (Фаза 1 завершена: задачи 1.1–1.7; Фаза 2: задачи 2.1–2.2, 2.6)  
 **Авторы:** пользователь + Hermes Agent (совместно, без подрядчиков)  
 **Режим:** не торопимся, но системно и постоянно
 
@@ -58,7 +58,7 @@
 | `factory/ui/static/index.html` | 2636 строк inline JS + CSS | CSP содержит `unsafe-inline` | Готово (v1.0.30) |
 | `factory/engine/gates.py` | Есть | Мульти-аппрувер + rework-цикл без обхода эскалации | **Готово (v1.0.32)** |
 | `factory/verify.py` vs `factory/engine/verification.py` | Дублирование | Неизвестен source of truth | Не начато |
-| Тесты | 615/615 зелёны | Полный локальный прогон 2026-12-04; CI — после пуша | Обновлено |
+| Тесты | 645/645 зелёны | Полный локальный прогон 2026-12-09 (v1.0.35); CI — после пуша | Обновлено |
 | JTI-токены для гейтов | Внедрены | `FACTORY_APPROVAL_KEY`required, spent JTI store | Есть |
 | Credential proxy | Есть | E2E интеграционные тесты созданы | Есть |
 
@@ -88,10 +88,11 @@
 |---|--------|----------|---------------------|
 | 2.1 | Multi-approver gates — сверка с `gates.py`, `required_approvals`, JTI, сброс после reject | Аудит раздел 15, `02_multi_approver_state_machine.md`, стратегия фаза 2 | **Готово (v1.0.31).** `approvers[]`, `required_approvals`, `approvals[]`, `rejections[]`, `PARTIAL` вердикт, режект перекрывает аппрувы, reset сохраняет attempts. Rework-цикл исправлен в v1.0.32. |
 | 2.2 | Backup/Restore — подписанные бандлы по спецификации | Аудит раздел 14, `05_backup_restore.md`, стратегия направление D | **Готово (v1.0.33).** `factory backup`/`factory restore`, `manifest.json` + `signature` + `payload.tar.gz`, HMAC по манифесту и sha256 payload, проверка `run_id` и цепочки, исключение секретов и symlinks, `--force` архивирует прежний прогон; `docs/backup-restore.md`, 11 тестов. |
-| 2.2 | Backup/Restore — подписанные бандлы по спецификации | Аудит раздел 14, `05_backup_restore.md`, стратегия направление D | `factory backup --run-id`, `factory restore`, проверка HMAC и run_id |
 | 2.3 | Portfolio dashboard — эндпоинт `/api/portfolio` | Аудит раздел 11, стратегия направление C | Показывает все прогоны, кэширование по mtime |
 | 2.4 | Knowledge base — индекс `index.jsonl`, поиск по прошлым lessons-learned | Аудит раздел 12, стратегия направление C | Поиск возвращает релевантные записи из предыдущих прогонов |
 | 2.5 | Brownfield importer — импорт из GitHub Issues в `tasks/TASK-GH-NNN/` | Аудит раздел 13, стратегия направление C | Issue → task с meta.json и deliverable.md |
+| 2.6 | Reliability & budget в work order — `factory reliability check`, блоки `budget`/`reliability`/`recovery` в `factory next`, `factory acceptance status`, скилл `reliability-autonomy` в `skills/verified/` | Независимый аудит 2026-12-09 (`SW-Factory-Code-Review-and-Reliability-Skill.md`, proposals 01–05) | **Готово (v1.0.35).** Read-only проверка цепочки/якоря/артефактов/deliverable/бюджета (16-я схема `reliability-check.schema.json`); `remaining_pct` минимумом по измеренным размерностям, `budget_low` < 15%, неизмеренное — `null`; acceptance-статус производный от `acceptance.md`. Отклонения аудитора (авто-recover в обход human reset, счётчик в `next`, прогноз стоимости, `parallel_group`, marketplace) — с обоснованием в `docs/reliability-autonomy.md`. |
+| 2.7 | Autonomy level (design) — attempt-множитель `strict/balanced/aggressive` в `reject_task`/`gate_reject` | Независимый аудит 2026-12-09, proposal 01 | Отложено: сначала сверить противоречащие числа аудитора (3 попытки vs 2 retry / nano-only), спроектировать множитель лимитов; хранить поле в `state.json` до появления поведения нельзя (мёртвая конфигурация). |
 
 ### Фаза 3 — Платформа (месяцы 5–6+)
 

@@ -137,9 +137,65 @@ def _next_action(run_id: str, *, root: str | Path | None = None) -> dict[str, An
     return _stage_work_order(run_dir, run_id, state, stage, pipeline, registry)
 
 
+def _decorate_work_order(
+    order: dict[str, Any], run_id: str, root: str | Path | None
+) -> dict[str, Any]:
+    """Attach budget/reliability context (and recovery hints when blocked).
+
+    Additive only: `action` is never rewritten — a `blocked` order stays
+    `blocked` and its unblocking still requires a human approver. The
+    `recovery` block tells the agent what it may prepare on its own
+    (regenerate artifacts, fix the deliverable, re-run verify) while the
+    human decides; attempt counters are the engine's existing ones.
+    """
+    from ..config import load_budget
+    from ..reliability import RECOMMENDED_CHECKS, budget_block
+
+    try:
+        order["budget"] = budget_block(run_id, root=root)
+    except Exception:  # a broken usage ledger must not break `factory next`
+        order["budget"] = {
+            "tokens_spent": None,
+            "tokens_cap": None,
+            "usd_spent": None,
+            "usd_cap": None,
+            "minutes_spent": None,
+            "minutes_cap": None,
+            "remaining_pct": None,
+            "alert": "budget_unknown",
+        }
+    order["reliability"] = {
+        "recommended_checks": list(RECOMMENDED_CHECKS),
+        "hint": (
+            f"Run `factory reliability check --run-id {run_id}` before submit/verify; "
+            "on NEEDS_RECOVERY follow the recovery-loop protocol (skill "
+            "reliability-autonomy) within the attempt caps in `factory budget`."
+        ),
+        "customer_criteria_ref": "artifacts/acceptance.md",
+    }
+    if order.get("action") == "blocked":
+        state = load_state(safe_run_dir(run_id, root))
+        task_id = order.get("task_id")
+        if task_id and task_id in state.get("tasks", {}):
+            attempts = int(state["tasks"][task_id].get("attempts") or 0)
+        else:
+            gate = order.get("gate") or {}
+            record = (state.get("gate_status") or {}).get(str(gate.get("id")), {})
+            attempts = int(record.get("attempts") or 0)
+        order["recovery"] = {
+            "max_attempts": int(load_budget()["default_max_attempts"]),
+            "current_attempt": attempts,
+            "allowed_actions": ["regenerate_artifact", "fix_deliverable", "rerun_verify"],
+            "human_action_required": True,
+        }
+    return order
+
+
 def next_action(run_id: str, *, root: str | Path | None = None) -> dict[str, Any]:
     """Return the next work order, validated against its own schema."""
     from factory.engine import _next_action as _next_action_fn
+
     order = _next_action_fn(run_id, root=root)
+    order = _decorate_work_order(order, run_id, root)
     validate_against_schema(order, "work-order.schema.json", f"work order ({order['action']})")
     return order

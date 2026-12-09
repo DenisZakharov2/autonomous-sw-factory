@@ -1,10 +1,10 @@
 # PROJECT_STATUS — снимок состояния проекта
 
-**Дата снимка:** 2026-12-04  
-**Версия:** 1.0.33 (в main: v1.0.33)  
-**Коммит `main`:** `248fe3c` (`fix: gate rework cycle + signed backup/restore (v1.0.33) (#10)`)  
-**Последний релиз:** [v1.0.33 — Gate rework fix + signed Backup/Restore](https://github.com/DenisZakharov2/autonomous-sw-factory/releases/tag/v1.0.33)  
-**Состояние репозитория:** `main` синхронизирован с `origin/main`; v1.0.32/v1.0.33 опубликованы через PR #10, тег и Release v1.0.33 созданы.
+**Дата снимка:** 2026-12-09  
+**Версия:** 1.0.35 (в ветке `feat/reliability-autonomy`; в main — v1.0.34)  
+**Коммит `main`:** `7d4a9ca` (`build: include TECHNICAL_README.md in sdist`)  
+**Последний релиз:** [v1.0.34](https://github.com/DenisZakharov2/autonomous-sw-factory/releases/tag/v1.0.34)  
+**Состояние репозитория:** поверх v1.0.34 — PR по независимому аудиту 2026-12-09 (reliability check, бюджет/recovery в work order, acceptance status, скилл reliability-autonomy; `docs/reliability-autonomy.md`).
 
 > Это снимок «как есть» на указанную дату. Плановый документ — `HANDOFF.md`, история изменений — `CHANGELOG.md`.
 
@@ -12,13 +12,13 @@
 
 ## 1. Краткий итог
 
-- **CLI split завершён:** монолитный `factory/cli.py` (1202 строки) разложен на пакет `factory/cli/` — `__init__.py` собирает парсер, `common.py` держит общие helper’ы, `commands/` содержит по модулю на каждый subcommand (было 28, стало 30: добавлены `backup` и `restore`).
-- **Поверхность CLI расширена:** 30 команд; прежние флаги и обработчики сохранены; `python -m factory.cli` и entry point `factory.cli:main` работают как раньше.
+- **CLI split завершён:** монолитный `factory/cli.py` (1202 строки) разложен на пакет `factory/cli/` — `__init__.py` собирает парсер, `common.py` держит общие helper’ы, `commands/` содержит по модулю на каждый subcommand (было 28, стало 32: добавлены `backup`, `restore`, `reliability`, `acceptance` (v1.0.35)).
+- **Поверхность CLI расширена:** 32 команды; прежние флаги и обработчики сохранены; `python -m factory.cli` и entry point `factory.cli:main` работают как раньше.
 - **UI CSP завершён (v1.0.30):** inline JS/CSS вынесены в `app.js`/`styles.css`, nonce в CSP, `unsafe-inline` удалён из `script-src`.
 - **Multi-approver gates завершён (v1.0.31):** `approvers[]`, `required_approvals`, частичные аппрувы, JTI, reset с сохранением attempts.
 - **Rework-цикл исправлен (v1.0.32):** повторные reject'ы при доработке снова считаются, fresh PASS открывает новый цикл аппрува, старые аппрувы не переносятся; 4 упавших теста 1.0.31 починены без ослабления инвариантов.
 - **Backup/Restore завершён (v1.0.33):** подписанные бандлы, `factory backup`/`factory restore`, 11 тестов, `docs/backup-restore.md`.
-- **Последний опубликованный релиз:** `v1.0.33` (включает v1.0.32 и v1.0.33); PR #10 мержен, тег и Release созданы.
+- **Последний опубликованный релиз:** `v1.0.34`; ветка `feat/reliability-autonomy` (v1.0.35) — по независимому аудиту 2026-12-09, см. `docs/reliability-autonomy.md`.
 - **Что сделать дальше по плану:** задача 2.3 — Portfolio dashboard `/api/portfolio`.
 
 ---
@@ -32,13 +32,13 @@
 | `factory/cli/__init__.py` | 116 | Сборка парсера из `COMMANDS`, `main()`, обработка ошибок, ре-экспорты старого API |
 | `factory/cli/__main__.py` | 9 | `python -m factory.cli` |
 | `factory/cli/common.py` | 127 | `_print_json`, `_runs_root`, `add_executor_arguments`, `_build_executor` |
-| `factory/cli/commands/` | ~1350 | 30 модулей: `doctor`, `setup-executor`, `init`, `status`, `next`, `run`, `eval`, `compare`, `usage`, `submit`, `artifact`, `task`, `gate`, `approval-token`, `stage`, `veto`, `verify`, `sign`, `backup`, `restore`, `log`, `quarantine`, `trace`, `metrics`, `artifacts`, `models`, `index`, `budget`, `ui`, `quickstart` |
+| `factory/cli/commands/` | ~1350 | 32 модуля: `doctor`, `setup-executor`, `init`, `status`, `next`, `run`, `eval`, `compare`, `usage`, `submit`, `artifact`, `task`, `gate`, `approval-token`, `stage`, `veto`, `verify`, `sign`, `backup`, `restore`, `log`, `quarantine`, `trace`, `metrics`, `artifacts`, `models`, `index`, `budget`, `ui`, `quickstart`, `reliability`, `acceptance` |
 
 Что проверено:
 
 - каждый модуль экспортирует `register(sub)` и `cmd_<name>`; список `COMMANDS` задаёт порядок `factory --help`;
 - снимок CLI-поверхности (`tests/snapshots/cli_surface.json`) фиксирует команды, флаги, позиционные аргументы и обработчики;
-- `factory --help` и `factory <cmd> --help` проходят для всех 30 команд;
+- `factory --help` и `factory <cmd> --help` проходят для всех 32 команд;
 - `python -m factory.cli --version` → `factory 1.0.26`;
 - собранный wheel содержит `factory/cli/` и не содержит старого `factory/cli.py`;
 - sdist включает `tests/snapshots/*.json` (исправление `MANIFEST.in`).
@@ -77,7 +77,7 @@
 
 | Проверка | Результат |
 |---|---|
-| Локальный pytest | **615/615 passed**, 2026-12-04 |
+| Локальный pytest | **645/645 passed**, 2026-12-09 |
 | Pytest из распакованного sdist | не перепроверялся после v1.0.33 |
 | Ruff | `ruff check factory/ tests/` — чисто |
 | Doctor | `factory doctor` → `DOCTOR OK` |
@@ -177,7 +177,7 @@ gh run list --branch main --limit 1
 
 - рабочее дерево чистое;
 - открытых PR нет;
-- 615 тестов проходят;
+- 645 тестов проходят;
 - `ruff` чист;
 - `DOCTOR OK`;
 - последний CI-run на `main` — success.

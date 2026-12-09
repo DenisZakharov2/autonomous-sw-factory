@@ -1,4 +1,24 @@
 {
   "schema_version": "1.0.0",
-  "skills": []
+  "skills": [
+    {
+      "name": "reliability-autonomy",
+      "pack": "local",
+      "commit": "local",
+      "path": "skills/verified/reliability-autonomy",
+      "sha256": "942c434f65962dd3ea3494dd14bb6b178f1dea986cc0d04b28fdf1805d0c09cb",
+      "license": "MIT",
+      "model_invocable": true,
+      "scanner": {
+        "name": "skillspector",
+        "version": "2.12.0",
+        "severity": "LOW",
+        "recommendation": "SAFE",
+        "is_complete": true,
+        "coverage_percent": 100.0,
+        "scanned_at": "2026-12-09T22:31:15Z"
+      },
+      "approved_by": "auto:skillspector"
+    }
+  ]
 }

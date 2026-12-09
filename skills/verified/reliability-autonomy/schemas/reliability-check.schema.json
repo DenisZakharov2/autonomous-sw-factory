@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/DenisZakharov2/autonomous-sw-factory/schemas/reliability-check.schema.json",
+  "title": "ReliabilityCheck",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["run_id", "stage", "checks", "overall_status", "timestamp"],
+  "properties": {
+    "run_id": {"type": "string"},
+    "stage": {"type": "string"},
+    "checks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "status", "details"],
+        "properties": {
+          "name": {"type": "string", "enum": ["hash_chain", "state_anchor", "artifacts_present", "schema_valid", "deliverable_complete", "budget_ok"]},
+          "status": {"type": "string", "enum": ["PASS", "FAIL", "WARN"]},
+          "details": {"type": "string"}
+        }
+      }
+    },
+    "overall_status": {"type": "string", "enum": ["PASS", "FAIL", "NEEDS_RECOVERY"]},
+    "timestamp": {"type": "string"},
+    "next_recommended_action": {"type": "string"}
+  }
+}

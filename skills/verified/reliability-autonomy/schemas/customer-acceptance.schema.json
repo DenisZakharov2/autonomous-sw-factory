@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CustomerAcceptance",
+  "type": "object",
+  "required": ["run_id", "criteria", "all_met"],
+  "properties": {
+    "run_id": {"type": "string"},
+    "criteria": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "description", "status", "evidence"],
+        "properties": {
+          "id": {"type": "string"},
+          "description": {"type": "string"},
+          "status": {"type": "string", "enum": ["MET", "NOT_MET", "PARTIAL"]},
+          "evidence": {"type": "string"}
+        }
+      }
+    },
+    "all_met": {"type": "boolean"},
+    "remaining_blockers": {"type": "array", "items": {"type": "string"}}
+  }
+}

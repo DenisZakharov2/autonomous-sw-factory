@@ -4,6 +4,53 @@ All notable changes are recorded here. From `1.0.0` the project follows Semantic
 
 ---
 
+## [1.0.35] — 2026-12-09
+
+Надёжность и автономность по предложениям независимого аудита: read-only проверка согласованности, бюджет в work order, производный acceptance-статус и первый репозиторный verified-скилл. Детали и обоснованные отклонения — `docs/reliability-autonomy.md`.
+
+### Новое
+
+- **`factory reliability check --run-id ID`** (`factory/reliability.py`, схема `reliability-check.schema.json` — 16-я): хеш-цепочка журнала, якорь `state.json`, наличие/схемная валидность артефактов текущей стадии, полнота `deliverable.md` (exit_code) у задач в `review`, бюджет по `runtime/usage.jsonl`. Exit 0 только при `overall_status: PASS`; нарушение цепочки/якоря — `FAIL` с эскалацией, остальное — `NEEDS_RECOVERY`. Ничего не пишет.
+- **Work order расширен аддитивно** (`work-order.schema.json`): блок `budget` (spent/caps по tokens/usd/minutes, `remaining_pct` минимумом по измеренным размерностям, `alert: budget_low` при < 15%; неизмеренное — `null`, пустой ledger — не 100%), блок `reliability` (рекомендуемые проверки + ссылка на `acceptance.md`), при `action: blocked` — блок `recovery` (попытки из существующих счётчиков, `human_action_required: true`). `action` не переписывается: авто-recover из эскалации не вводится.
+- **`factory acceptance status --run-id ID`:** критерии и блокеры производятся из `acceptance.md` (`acceptance_status()` в `factory/artifacts.py`); JSON-артефакт `customer-acceptance.json` не заводится — матрица приёмки остаётся единственным источником правды.
+- **`factory budget --run-id`:** добавлено поле `spend` (тот же бюджетный блок).
+- **Скилл `skills/verified/reliability-autonomy/`** (SKILL.md, протоколы component-consistency/recovery-loop/autonomy-gates, схемы, пример): установлен настоящим карантинным сканом SkillSpector (`--no-llm`, вердикт `SAFE/LOW`, complete, coverage 100), запись в `skills-lock.json`, `factory quarantine verify-lock` — OK. `.gitignore` получил точечное исключение только для этого скилла; правка его файлов требует повторного скана (sha256 в локе).
+- CLI: 32 команды (`reliability`, `acceptance`); снимок поверхности и тест порядка обновлены. INV-03: 15 → 16 схем.
+
+### Отклонено и почему
+
+- `action: "recover"` в `factory next` вместо эскалации и счётчик попыток в геттере — обход human reset/accept-risk и polling-штраф (см. `docs/reliability-autonomy.md`).
+- Прогноз `projected_cost_to_complete_usd` — нет валидированного оценщика; неизмеренное остаётся `null`.
+- `parallel_group` — параллельность уже есть в рантайме по графу `deps`.
+- Skills marketplace с удалённой установкой — только через карантин; реестр паков — Phase 3.1.
+
+### Тесты
+
+- **`tests/test_reliability.py`** (новый, 19 тестов): свежий прогон PASS с WARN, сломанный якорь → FAIL, deliverable без exit_code → NEEDS_RECOVERY, бюджет без ledger — `null`, spent>85% — `budget_low`, блоки в work order, blocked остаётся blocked с recovery-подсказками, acceptance-статус (производный), целостность shipped-скилла и лока.
+
+### Проверено
+
+- `ruff check factory/ tests/` чист, `mypy` чист, `factory doctor` → DOCTOR OK (16 схем).
+- Полный локальный pytest: **645 passed, 0 failed**.
+- `factory verify` на `examples/nano-todo` (s9_learn, `--require-gate`) → VERIFY OK; `factory quarantine verify-lock` → LOCK OK.
+
+---
+
+## [1.0.34] — 2026-12-05
+
+Запись восстановлена по GitHub Release v1.0.34 (в этом CHANGELOG секция отсутствовала).
+
+### Новое
+
+- **TASK-STATIC-01:** расширены ruff/mypy, добавлен `factory.types`, CI coverage step с `--cov-fail-under=80`.
+- **TASK-DECOMP-01:** `factory/verify.py` (932 строки) разбит на пакет `factory/verify/`, внешний API сохранён.
+- **TASK-OBS-01:** structured logging с correlation id (`FACTORY_LOG_FORMAT=json`) в `journal.py` и `runtime/loop.py`.
+- **TASK-GATES-01:** гейты усилены полями `external_webhook` и `approval_ttl_seconds` (валидация в `engine/gates.py`, `PIPELINE.md` обновлён).
+- **TASK-SANDBOX-01:** `select_backend()` в `runtime/sandbox.py`, матрица платформ в `docs/sandbox-matrix.md`, ссылка из `SECURITY.md`.
+- **README:** раздел About сокращён, перефразировано утверждение про автономность (код пишет LLM-модель, Фабрика контролирует процесс).
+
+---
+
 ## [1.0.33] — 2026-12-04
 
 Фаза 2: Backup/Restore — подписанные бандлы прогонов (задача 2.2).

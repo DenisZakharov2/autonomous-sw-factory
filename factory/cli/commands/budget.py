@@ -39,6 +39,22 @@ def cmd_budget(args: argparse.Namespace) -> int:
                 if task.get("attempts")
             },
         }
+        from ...reliability import budget_block
+
+        try:
+            payload["spend"] = budget_block(args.run_id, root=_runs_root(args))
+        except Exception as exc:  # spend must never break the limits report
+            payload["spend"] = {
+                "tokens_spent": None,
+                "tokens_cap": None,
+                "usd_spent": None,
+                "usd_cap": None,
+                "minutes_spent": None,
+                "minutes_cap": None,
+                "remaining_pct": None,
+                "alert": "budget_unknown",
+                "error": str(exc),
+            }
     else:
         payload["mode_budgets"] = {
             mode: cfg.get("budget") for mode, cfg in pipeline["modes"].items()

@@ -1,6 +1,9 @@
 # Keep the committed reference run byte-identical on Windows: its journal
 # hashes the files, and Git's autocrlf would turn LF into CRLF on checkout.
 * text=auto eol=lf
+# The shipped skill's sha256 is pinned in skills-lock.json; keep its bytes
+# identical on every platform (hash_skill_dir also normalizes CRLF -> LF).
+skills/verified/reliability-autonomy/** text eol=lf
 *.tar.gz binary
 *.png binary
 *.ico binary

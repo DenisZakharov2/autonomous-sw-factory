@@ -7,6 +7,7 @@ their argparse surface and their handler.
 from __future__ import annotations
 
 from . import (
+    acceptance,
     approval_token,
     artifact,
     artifacts,
@@ -24,6 +25,7 @@ from . import (
     next,
     quarantine,
     quickstart,
+    reliability,
     restore,
     run,
     setup_executor,
@@ -70,4 +72,6 @@ COMMANDS = [
     index,
     budget,
     ui,
+    reliability,
+    acceptance,
 ]

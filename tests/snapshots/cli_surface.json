@@ -553,6 +553,42 @@
         }
       ],
       "handler": "cmd_ui"
+    },
+    {
+      "name": "reliability",
+      "help": "component consistency checks (read-only)",
+      "options": [
+        "--help",
+        "-h"
+      ],
+      "positionals": [
+        {
+          "name": "reliability_command",
+          "nargs": "A...",
+          "choices": [
+            "check"
+          ]
+        }
+      ],
+      "handler": "cmd_reliability"
+    },
+    {
+      "name": "acceptance",
+      "help": "customer acceptance (derived, read-only)",
+      "options": [
+        "--help",
+        "-h"
+      ],
+      "positionals": [
+        {
+          "name": "acceptance_command",
+          "nargs": "A...",
+          "choices": [
+            "status"
+          ]
+        }
+      ],
+      "handler": "cmd_acceptance"
     }
   ]
 }

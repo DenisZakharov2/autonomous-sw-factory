@@ -141,13 +141,15 @@ def hash_skill_dir(path: Path) -> str:
             raise QuarantineError(f"symlink forbidden in skill directory: {item}")
         if item.is_file() and "__pycache__" not in item.parts:
             files.append(item)
-    files.sort()
+    files.sort(key=lambda item: item.relative_to(path).as_posix())
     if not files:
         raise QuarantineError(f"skill directory is empty: {path}")
     for file in files:
         digest.update(str(file.relative_to(path)).replace(os.sep, "/").encode("utf-8"))
         digest.update(b"\0")
-        digest.update(file.read_bytes())
+        # CRLF -> LF: a lock written on one platform must verify on another,
+        # where git autocrlf may check the same skill out with CRLF endings.
+        digest.update(file.read_bytes().replace(b"\r\n", b"\n"))
         digest.update(b"\0")
     return digest.hexdigest()
 

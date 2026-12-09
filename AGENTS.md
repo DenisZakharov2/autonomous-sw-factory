@@ -40,6 +40,8 @@ factory next --run-id <id>
 - `wait` — задача в работе;
 - `complete` — прогон закрыт.
 
+Перед `submit`/`verify` выполните `factory reliability check --run-id <id>` (read-only: цепочка, якорь state, артефакты, deliverable, бюджет). Блоки `budget`/`reliability` в work order и (при `blocked`) `recovery` — подсказки, а не разрешение: `action: blocked` снимает только человек. Протокол восстановления — скилл `skills/verified/reliability-autonomy/`.
+
 Никогда не ставьте `PASS` вручную и не пишите `[ПРОВЕРЕНО]` в артефакт. Метку ставит только верификатор через `factory gate approve` или `factory task accept`.
 
 ## 4. Права

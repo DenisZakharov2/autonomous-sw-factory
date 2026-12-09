@@ -270,6 +270,25 @@ def test_skill_dir_hash_ignores_crlf_checkout(tmp_path):
     assert hash_skill_dir(lf_dir) == hash_skill_dir(crlf_dir)
 
 
+def test_skill_dir_hash_orders_files_by_posix_path(tmp_path):
+    """Windows Path sorting is case-insensitive; the digest order must not be."""
+    import hashlib
+
+    from factory.quarantine import hash_skill_dir
+
+    skill = tmp_path / "skill"
+    (skill / "examples").mkdir(parents=True)
+    (skill / "SKILL.md").write_bytes(b"root\n")
+    (skill / "examples" / "a.json").write_bytes(b"{}\n")
+    digest = hashlib.sha256()
+    for rel, payload in (("SKILL.md", b"root\n"), ("examples/a.json", b"{}\n")):
+        digest.update(rel.encode("utf-8"))
+        digest.update(b"\0")
+        digest.update(payload)
+        digest.update(b"\0")
+    assert hash_skill_dir(skill) == digest.hexdigest()
+
+
 def test_acceptance_status_open_critical_defect_blocks(tmp_path):
     _write_acceptance(
         tmp_path,

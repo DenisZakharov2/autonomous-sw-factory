@@ -77,7 +77,7 @@
 
 | Проверка | Результат |
 |---|---|
-| Локальный pytest | **644/644 passed**, 2026-12-09 |
+| Локальный pytest | **645/645 passed**, 2026-12-09 |
 | Pytest из распакованного sdist | не перепроверялся после v1.0.33 |
 | Ruff | `ruff check factory/ tests/` — чисто |
 | Doctor | `factory doctor` → `DOCTOR OK` |
@@ -177,7 +177,7 @@ gh run list --branch main --limit 1
 
 - рабочее дерево чистое;
 - открытых PR нет;
-- 644 теста проходят;
+- 645 тестов проходят;
 - `ruff` чист;
 - `DOCTOR OK`;
 - последний CI-run на `main` — success.

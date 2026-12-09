@@ -26,12 +26,12 @@ All notable changes are recorded here. From `1.0.0` the project follows Semantic
 
 ### Тесты
 
-- **`tests/test_reliability.py`** (новый, 18 тестов): свежий прогон PASS с WARN, сломанный якорь → FAIL, deliverable без exit_code → NEEDS_RECOVERY, бюджет без ledger — `null`, spent>85% — `budget_low`, блоки в work order, blocked остаётся blocked с recovery-подсказками, acceptance-статус (производный), целостность shipped-скилла и лока.
+- **`tests/test_reliability.py`** (новый, 19 тестов): свежий прогон PASS с WARN, сломанный якорь → FAIL, deliverable без exit_code → NEEDS_RECOVERY, бюджет без ledger — `null`, spent>85% — `budget_low`, блоки в work order, blocked остаётся blocked с recovery-подсказками, acceptance-статус (производный), целостность shipped-скилла и лока.
 
 ### Проверено
 
 - `ruff check factory/ tests/` чист, `mypy` чист, `factory doctor` → DOCTOR OK (16 схем).
-- Полный локальный pytest: **644 passed, 0 failed**.
+- Полный локальный pytest: **645 passed, 0 failed**.
 - `factory verify` на `examples/nano-todo` (s9_learn, `--require-gate`) → VERIFY OK; `factory quarantine verify-lock` → LOCK OK.
 
 ---

@@ -141,7 +141,7 @@ def hash_skill_dir(path: Path) -> str:
             raise QuarantineError(f"symlink forbidden in skill directory: {item}")
         if item.is_file() and "__pycache__" not in item.parts:
             files.append(item)
-    files.sort()
+    files.sort(key=lambda item: item.relative_to(path).as_posix())
     if not files:
         raise QuarantineError(f"skill directory is empty: {path}")
     for file in files:

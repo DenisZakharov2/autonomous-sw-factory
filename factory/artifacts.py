@@ -718,6 +718,75 @@ def validate_acceptance(run_dir: Path) -> list[str]:
     return errors
 
 
+def acceptance_status(run_dir: Path, run_id: str) -> dict[str, Any]:
+    """Derived customer-acceptance progress from `acceptance.md` (read-only).
+
+    `acceptance.md` stays the single source of truth — the JSON shape mirrors
+    the customer-acceptance schema but is computed, never authored by hand,
+    so it cannot drift from the PASS matrix that `validate_acceptance`
+    enforces at `s5_acceptance`.
+    """
+    acceptance = run_dir / "artifacts" / "acceptance.md"
+    if not acceptance.exists():
+        return {
+            "run_id": run_id,
+            "criteria": [],
+            "all_met": False,
+            "remaining_blockers": ["acceptance.md is missing"],
+        }
+    spec = run_dir / "artifacts" / "spec.md"
+    reqs = extract_req_ids(spec.read_text(encoding="utf-8")) if spec.exists() else set()
+    text = acceptance.read_text(encoding="utf-8")
+    criteria: list[dict[str, str]] = []
+    blockers: list[str] = []
+    if re.search(r"\[ТРЕБУЕТ ПРОВЕРКИ\]", text):
+        blockers.append("acceptance.md contains a [ТРЕБУЕТ ПРОВЕРКИ] marker")
+    rows = _table_rows(text, "## 1. Матрица приёмки")
+    for row in rows:
+        if row and row[0].lower() == "req" and row[-1].lower() == "статус":
+            continue  # table header, not a criterion
+        status_text = row[-1] if row else ""
+        if re.search(r"\b(PENDING|BLOCKED|FAIL)\b", status_text, re.IGNORECASE):
+            mapped = "NOT_MET"
+        elif re.search(r"\bPASS\b", status_text, re.IGNORECASE):
+            mapped = "MET"
+        else:
+            mapped = "PARTIAL"
+        criteria.append(
+            {
+                "id": row[0] if row else "",
+                "description": row[1] if len(row) > 1 else "",
+                "status": mapped,
+                "evidence": row[2] if len(row) > 2 else "",
+            }
+        )
+    for req in sorted(reqs):
+        if not any(
+            _row_has_req(row, req)
+            and re.search(r"\bPASS\b", row[-1] if row else "", re.IGNORECASE)
+            and not re.search(r"\b(FAIL|PENDING|BLOCKED)\b", row[-1] if row else "", re.IGNORECASE)
+            for row in rows
+        ):
+            blockers.append(f"{req}: no PASS row in the acceptance matrix")
+    for row in _table_rows(text, "## 2. Дефекты"):
+        severity = next(
+            (cell for cell in row if cell.lower() in {"critical", "high", "medium", "low"}), ""
+        )
+        status = row[-1] if row else ""
+        if severity.lower() in {"critical", "high"} and status.lower() not in {
+            "closed",
+            "resolved",
+            "fixed",
+        }:
+            blockers.append(f"{row[0] if row else '?'}: open {severity} defect ({status})")
+    return {
+        "run_id": run_id,
+        "criteria": criteria,
+        "all_met": bool(criteria) and not blockers,
+        "remaining_blockers": blockers,
+    }
+
+
 def validate_artifact(  # noqa: C901
     run_dir: Path,
     spec: dict[str, Any],

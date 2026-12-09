@@ -1,0 +1,22 @@
+{
+  "run_id": "nano-todo",
+  "stage": "s4_build",
+  "task_id": "TASK-001",
+  "failed_checks": ["deliverable_complete", "schema_valid"],
+  "actions": [
+    {
+      "step": 1,
+      "command_or_instruction": "Regenerate deliverable.md with actual exit_code from tests",
+      "expected_outcome": "deliverable.md passes schema",
+      "role": "12-fullstack-developer"
+    },
+    {
+      "step": 2,
+      "command_or_instruction": "factory task submit --run-id nano-todo --task-id TASK-001",
+      "expected_outcome": "submit succeeds",
+      "role": "12-fullstack-developer"
+    }
+  ],
+  "max_attempts": 3,
+  "escalation_reason": null
+}

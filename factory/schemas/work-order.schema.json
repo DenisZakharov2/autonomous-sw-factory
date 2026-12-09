@@ -33,6 +33,39 @@
     "feedback": {"type": "array", "items": {"type": "string"}},
     "declared_tests": {"type": "array", "items": {"type": "string"}},
     "gate": {"type": ["object", "null"]},
+    "budget": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "tokens_spent": {"type": ["integer", "null"]},
+        "tokens_cap": {"type": ["integer", "null"]},
+        "usd_spent": {"type": ["number", "null"]},
+        "usd_cap": {"type": ["number", "null"]},
+        "minutes_spent": {"type": ["number", "null"]},
+        "minutes_cap": {"type": ["number", "null"]},
+        "remaining_pct": {"type": ["number", "null"]},
+        "alert": {"type": ["string", "null"]}
+      }
+    },
+    "reliability": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "recommended_checks": {"type": "array", "items": {"type": "string"}},
+        "hint": {"type": "string"},
+        "customer_criteria_ref": {"type": "string"}
+      }
+    },
+    "recovery": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "max_attempts": {"type": "integer"},
+        "current_attempt": {"type": "integer"},
+        "allowed_actions": {"type": "array", "items": {"type": "string"}},
+        "human_action_required": {"type": "boolean"}
+      }
+    },
     "next_command": {"type": "string"}
   }
 }

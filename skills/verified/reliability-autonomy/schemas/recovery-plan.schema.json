@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "RecoveryPlan",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["run_id", "stage", "failed_checks", "actions", "max_attempts"],
+  "properties": {
+    "run_id": {"type": "string"},
+    "stage": {"type": "string"},
+    "task_id": {"type": ["string", "null"]},
+    "failed_checks": {"type": "array", "items": {"type": "string"}},
+    "actions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["step", "command_or_instruction", "expected_outcome"],
+        "properties": {
+          "step": {"type": "integer"},
+          "command_or_instruction": {"type": "string"},
+          "expected_outcome": {"type": "string"},
+          "role": {"type": "string"}
+        }
+      }
+    },
+    "max_attempts": {"type": "integer", "minimum": 1, "maximum": 5},
+    "escalation_reason": {"type": ["string", "null"]}
+  }
+}

@@ -12,6 +12,7 @@ import sys
 from .. import __version__
 from ..errors import FactoryError
 from .commands import COMMANDS
+from .commands.acceptance import cmd_acceptance
 from .commands.approval_token import APPROVAL_SUBJECT, cmd_approval_token
 from .commands.artifact import cmd_artifact
 from .commands.artifacts import cmd_artifacts
@@ -28,6 +29,7 @@ from .commands.metrics import cmd_metrics
 from .commands.models import cmd_models
 from .commands.next import cmd_next
 from .commands.quarantine import cmd_quarantine
+from .commands.reliability import cmd_reliability
 from .commands.restore import cmd_restore
 from .commands.run import cmd_run
 from .commands.setup_executor import cmd_setup_executor
@@ -51,6 +53,7 @@ __all__ = [
     "_runs_root",
     "add_executor_arguments",
     "build_parser",
+    "cmd_acceptance",
     "cmd_approval_token",
     "cmd_artifact",
     "cmd_artifacts",
@@ -67,6 +70,7 @@ __all__ = [
     "cmd_models",
     "cmd_next",
     "cmd_quarantine",
+    "cmd_reliability",
     "cmd_restore",
     "cmd_run",
     "cmd_setup_executor",

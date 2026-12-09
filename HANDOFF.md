@@ -58,7 +58,7 @@
 | `factory/ui/static/index.html` | 2636 строк inline JS + CSS | CSP содержит `unsafe-inline` | Готово (v1.0.30) |
 | `factory/engine/gates.py` | Есть | Мульти-аппрувер + rework-цикл без обхода эскалации | **Готово (v1.0.32)** |
 | `factory/verify.py` vs `factory/engine/verification.py` | Дублирование | Неизвестен source of truth | Не начато |
-| Тесты | 643/643 зелёны | Полный локальный прогон 2026-12-09 (v1.0.35); CI — после пуша | Обновлено |
+| Тесты | 644/644 зелёны | Полный локальный прогон 2026-12-09 (v1.0.35); CI — после пуша | Обновлено |
 | JTI-токены для гейтов | Внедрены | `FACTORY_APPROVAL_KEY`required, spent JTI store | Есть |
 | Credential proxy | Есть | E2E интеграционные тесты созданы | Есть |
 

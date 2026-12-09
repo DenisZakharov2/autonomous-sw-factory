@@ -147,7 +147,9 @@ def hash_skill_dir(path: Path) -> str:
     for file in files:
         digest.update(str(file.relative_to(path)).replace(os.sep, "/").encode("utf-8"))
         digest.update(b"\0")
-        digest.update(file.read_bytes())
+        # CRLF -> LF: a lock written on one platform must verify on another,
+        # where git autocrlf may check the same skill out with CRLF endings.
+        digest.update(file.read_bytes().replace(b"\r\n", b"\n"))
         digest.update(b"\0")
     return digest.hexdigest()
 

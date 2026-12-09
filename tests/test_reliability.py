@@ -259,6 +259,17 @@ def test_cli_reliability_acceptance_and_budget_spend(nano_run, capsys):
     assert data["spend"]["tokens_cap"] == 7_800_000
 
 
+def test_skill_dir_hash_ignores_crlf_checkout(tmp_path):
+    from factory.quarantine import hash_skill_dir
+
+    lf_dir = tmp_path / "lf"
+    crlf_dir = tmp_path / "crlf"
+    for directory, payload in ((lf_dir, b"# Skill\nline\n"), (crlf_dir, b"# Skill\r\nline\r\n")):
+        directory.mkdir()
+        (directory / "SKILL.md").write_bytes(payload)
+    assert hash_skill_dir(lf_dir) == hash_skill_dir(crlf_dir)
+
+
 def test_acceptance_status_open_critical_defect_blocks(tmp_path):
     _write_acceptance(
         tmp_path,

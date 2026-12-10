@@ -107,6 +107,23 @@ def compute_metrics(run_dir: Path) -> dict[str, Any]:
     ]
     verification_coverage = (len(approved) / len(applicable)) if applicable else None
 
+    # recovery_success_rate: tasks that were rejected at least once (REWORK
+    # events) and later accepted (TASK_DONE). Task-scoped: gate rejections are
+    # stage rework, not task recovery. Uses the events already loaded above.
+    rejected_tasks = {
+        event["task_id"]
+        for event in events
+        if event.get("event_type") == "REWORK" and event.get("task_id")
+    }
+    recovered_tasks = {
+        event["task_id"]
+        for event in events
+        if event.get("event_type") == "TASK_DONE" and event.get("task_id") in rejected_tasks
+    }
+    recovery_success_rate = (
+        len(recovered_tasks) / len(rejected_tasks) if rejected_tasks else None
+    )
+
     metrics = {
         "schema_version": "1.0.0",
         "run_id": run_dir.name,
@@ -119,6 +136,7 @@ def compute_metrics(run_dir: Path) -> dict[str, Any]:
         "top_reject_reasons": top_reasons,
         "verification_coverage": verification_coverage,
         "traceability_coverage": traceability_coverage,
+        "recovery_success_rate": recovery_success_rate,
     }
     schema = load_json(Path(__file__).resolve().parent / "schemas" / "metrics.schema.json")
     validate_instance(metrics, schema, "metrics.json")

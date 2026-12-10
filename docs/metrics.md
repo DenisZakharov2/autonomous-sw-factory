@@ -1,4 +1,4 @@
-# Metrics — восемь чисел и их источник
+# Metrics — числа и их источник
 
 `factory metrics --run-id <id>` печатает JSON; `--write` кладёт его в `artifacts/metrics.json` по схеме `metrics.schema.json`.
 
@@ -13,6 +13,7 @@
 | `top_reject_reasons` | top-5 `reason_code` of FAIL | journal | нет FAIL |
 | `verification_coverage` | approved gates / applicable stages (`s_in` excluded in greenfield) | state | нет применимых стадий |
 | `traceability_coverage` | REQ with task+test+acceptance / REQ | traceability | нет traceability |
+| `recovery_success_rate` | tasks with a `REWORK` reject that later reached `TASK_DONE` / tasks with a reject | journal | нет rejected задач; в схеме поле опционально, чтобы сохранённые `metrics.json` прошлых прогонов оставались валидны (вычисление всегда пишет поле) |
 
 ## Почему `null`, а не 0
 
@@ -51,6 +52,7 @@ brownfield-прогоне 30.10.2026 `tokens` = 3 560 791, а `tokens_billable` 
   "cost_per_artifact_usd": null,
   "top_reject_reasons": [],
   "verification_coverage": 1.0,
-  "traceability_coverage": 1.0
+  "traceability_coverage": 1.0,
+  "recovery_success_rate": null
 }
 ```

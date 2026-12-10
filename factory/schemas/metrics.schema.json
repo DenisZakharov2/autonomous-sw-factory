@@ -16,6 +16,7 @@
     "cost_per_artifact_usd": {"type": ["number", "null"], "minimum": 0},
     "top_reject_reasons": {"type": "array", "items": {"type": "object", "additionalProperties": false, "required": ["reason_code", "count"], "properties": {"reason_code": {"type": "string"}, "count": {"type": "integer", "minimum": 1}}}},
     "verification_coverage": {"type": ["number", "null"], "minimum": 0, "maximum": 1},
-    "traceability_coverage": {"type": ["number", "null"], "minimum": 0, "maximum": 1}
+    "traceability_coverage": {"type": ["number", "null"], "minimum": 0, "maximum": 1},
+    "recovery_success_rate": {"type": ["number", "null"], "minimum": 0, "maximum": 1}
   }
 }

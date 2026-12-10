@@ -589,6 +589,25 @@
         }
       ],
       "handler": "cmd_acceptance"
+    },
+    {
+      "name": "knowledge",
+      "help": "lessons-learned base over previous runs",
+      "options": [
+        "--help",
+        "-h"
+      ],
+      "positionals": [
+        {
+          "name": "knowledge_command",
+          "nargs": "A...",
+          "choices": [
+            "build",
+            "search"
+          ]
+        }
+      ],
+      "handler": "cmd_knowledge"
     }
   ]
 }

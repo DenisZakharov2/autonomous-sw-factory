@@ -24,6 +24,7 @@ from .commands.eval import cmd_eval
 from .commands.gate import cmd_gate
 from .commands.index import cmd_index
 from .commands.init import cmd_init
+from .commands.knowledge import cmd_knowledge
 from .commands.log import cmd_log
 from .commands.metrics import cmd_metrics
 from .commands.models import cmd_models
@@ -65,6 +66,7 @@ __all__ = [
     "cmd_gate",
     "cmd_index",
     "cmd_init",
+    "cmd_knowledge",
     "cmd_log",
     "cmd_metrics",
     "cmd_models",

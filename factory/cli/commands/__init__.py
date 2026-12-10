@@ -19,6 +19,7 @@ from . import (
     gate,
     index,
     init,
+    knowledge,
     log,
     metrics,
     models,
@@ -74,4 +75,5 @@ COMMANDS = [
     ui,
     reliability,
     acceptance,
+    knowledge,
 ]

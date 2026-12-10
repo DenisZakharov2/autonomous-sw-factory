@@ -30,6 +30,7 @@ from ..journal import EVENT_TYPES, VERDICTS, read_events, verify_chain
 from ..metrics import compute_metrics
 from ..paths import run_dir as safe_run_dir
 from ..paths import runs_root as default_runs_root
+from ..reliability import budget_block, reliability_check
 from ..state import load_state
 from ..trace import build_matrix
 from ..usage_report import build_usage_report
@@ -971,6 +972,38 @@ def compare_artifact_data(run_id_a: str, run_id_b: str, root: str | Path | None 
     }
 
 
+def _reliability(run_path: Path) -> dict[str, Any]:
+    """Reliability probe + budget summary, memoised like the other sections.
+
+    `reliability_check` re-verifies the whole hash chain, so it must not run
+    uncached on every poll. The signature covers state, journal and usage
+    ledger stamps; a probe failure degrades to nulls plus `reliability_error`
+    (the dashboard never fails because of the probe, and no fake status is
+    invented outside the reliability-check schema enum).
+    """
+    signature = (
+        _stamp(run_path / "state.json"),
+        _stamp(run_path / "blackbox.jsonl"),
+        _stamp(run_path / "runtime" / "usage.jsonl"),
+    )
+
+    def produce() -> dict[str, Any]:
+        try:
+            return {
+                "reliability": reliability_check(run_path.name, root=run_path.parent),
+                "budget_summary": budget_block(run_path.name, root=run_path.parent),
+                "reliability_error": None,
+            }
+        except Exception as exc:
+            return {
+                "reliability": None,
+                "budget_summary": None,
+                "reliability_error": str(exc),
+            }
+
+    return _cached(f"reliability:{run_path}", signature, produce)
+
+
 def run_payload(run_id: str, root: str | Path | None = None,
                 filters: dict[str, str] | None = None,
                 limit: int = JOURNAL_LIMIT_DEFAULT) -> dict[str, Any]:
@@ -1113,6 +1146,7 @@ def run_payload(run_id: str, root: str | Path | None = None,
         "metrics": _metrics(run_path),
         "trace": _trace(run_path),
         "journal": journal,
+        **_reliability(run_path),
     }
 
 

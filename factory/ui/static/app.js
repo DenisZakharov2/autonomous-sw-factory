@@ -10,7 +10,7 @@
 const POLL_MS = 2000;                     // §6: один опрос раз в 2 с, вкладка видима
 const STORAGE_KEY = "ftcs.layout.v1";
 const CUSTOM_KEY = "ftcs.layout.custom.v1";
-const PANEL_IDS = ["p2", "p3", "p4", "p5", "p6", "p7", "p8", "p9"];
+const PANEL_IDS = ["p2", "p3", "p4", "p5", "p6", "p7", "p8", "p9", "p10"];
 const META = {
   p2: { title: "Стадии", badge: "13" },
   p3: { title: "Сейчас", badge: "" },
@@ -18,8 +18,9 @@ const META = {
   p5: { title: "Расход", badge: "usage.jsonl" },
   p6: { title: "Трассировка", badge: "REQ" },
   p7: { title: "Журнал", badge: "50" },
-  p8: { title: "Метрики", badge: "9" },
-  p9: { title: "Time-series", badge: "4" }
+  p8: { title: "Метрики", badge: "10" },
+  p9: { title: "Time-series", badge: "4" },
+  p10: { title: "Надёжность", badge: "check" }
 };
 const TS_METRIC_LABELS = {
   tokens: "Токены",
@@ -40,8 +41,8 @@ const PRESETS = {
     size: { p2: [12, 3], p3: [4, 4], p4: [8, 4], p7: [12, 4] } },
   finops: { label: "FinOps", order: ["p2", "p5"],
     size: { p2: [12, 3], p5: [12, 4] } },
-  audit: { label: "Аудит", order: ["p2", "p6", "p8", "p9", "p7"],
-    size: { p2: [12, 2], p6: [12, 4], p8: [6, 3], p9: [6, 3], p7: [12, 4] } }
+  audit: { label: "Аудит", order: ["p2", "p6", "p8", "p9", "p10", "p7"],
+    size: { p2: [12, 2], p6: [12, 4], p8: [6, 3], p9: [6, 3], p10: [12, 3], p7: [12, 4] } }
 };
 const STATUS = {
   accepted: { ico: "✓", label: "принято", cls: "ok" },
@@ -55,6 +56,8 @@ const STATUS = {
   pending: { ico: "○", label: "ожидает", cls: "idle" },
   PASS: { ico: "✓", label: "PASS", cls: "ok" },
   FAIL: { ico: "✕", label: "FAIL", cls: "err" },
+  WARN: { ico: "!", label: "WARN", cls: "warn" },
+  NEEDS_RECOVERY: { ico: "◷", label: "нужно восстановление", cls: "warn" },
   VETO: { ico: "✕", label: "VETO", cls: "err" },
   ACCEPTED_RISK: { ico: "◷", label: "риск принят", cls: "warn" },
   DRAFT: { ico: "○", label: "draft", cls: "idle" }
@@ -279,12 +282,52 @@ async function loadRuns() {
   } catch (err) {
     $("#runs-body").innerHTML = `<div class="errbox">Не удалось прочитать список прогонов: ${esc(err.message)}</div>`;
   }
+  loadPortfolio();
   scheduleRuns();
 }
 let runsEtag = null;
 let runsTimer = null;
 let runsData = null;
 let runSel = null;
+let portfolioEtag = null;
+let portfolioById = null;
+// Portfolio (all runs): totals strip + per-run status derived server-side
+// (active/complete/blocked). Failure here is non-fatal: the runs list above
+// is the source for the table, portfolio only enriches it.
+async function loadPortfolio() {
+  try {
+    const headers = {};
+    if (portfolioEtag) headers["If-None-Match"] = portfolioEtag;
+    const res = await fetch("/api/portfolio", { headers });
+    if (res.status === 304 || !res.ok) return;
+    portfolioEtag = res.headers.get("ETag");
+    const data = await res.json();
+    portfolioById = {};
+    for (const row of data.runs || []) portfolioById[row.id] = row;
+    renderPortfolioSummary(data);
+    if (runsData) renderRuns(runsData);
+  } catch (err) {
+    portfolioById = null;
+  }
+}
+function renderPortfolioSummary(data) {
+  const box = $("#portfolio-summary");
+  if (!box) return;
+  const rows = data.runs || [];
+  const summary = data.summary || {};
+  const blocked = rows.filter((r) => r.status === "blocked").length;
+  const complete = rows.filter((r) => r.status === "complete").length;
+  const chip = (label, value, cls) =>
+    `<span class="pf-chip"><span class="muted">${label}</span> <b>${value}</b></span>`;
+  box.hidden = false;
+  box.innerHTML =
+    chip("всего", summary.total_runs ?? rows.length) +
+    chip("активных", summary.active ?? 0) +
+    chip("заблокировано", blocked) +
+    chip("завершено", complete) +
+    chip("токены", num(summary.total_tokens || 0)) +
+    chip("стоимость", `$${Number(summary.total_usd || 0).toFixed(2)}`);
+}
 function scheduleRuns() {
   if (document.visibilityState !== "visible") return;
   clearTimeout(runsTimer);
@@ -323,13 +366,18 @@ function renderRuns(data) {
     const stageCell = run.stage
       ? `<span class="mono">${esc(run.stage)}</span>`
       : '<span class="muted">завершён</span>';
+    const portfolioStatus = portfolioById && portfolioById[run.run_id]
+      ? portfolioById[run.run_id].status : null;
+    const statusCell = portfolioStatus === "blocked"
+      ? '<span class="badge err"><span class="ico">✕</span><span>blocked</span></span>'
+      : (run.stage_status ? statusBadge(run.stage_status) : '<span class="badge idle"><span class="ico">○</span><span>завершён</span></span>');
     return `<tr data-run="${esc(run.run_id)}">
       <td><input type="checkbox" class="compare-checkbox" data-run="${esc(run.run_id)}"></td>
       <td class="proj" title="${esc(run.project)}">${esc(run.project)}</td>
       <td class="mono">${esc(run.run_id)}</td>
       <td>${esc(run.mode || "—")}</td>
       <td>${stageCell}</td>
-      <td>${run.stage_status ? statusBadge(run.stage_status) : '<span class="badge idle"><span class="ico">○</span><span>завершён</span></span>'}</td>
+      <td>${statusCell}</td>
       <td class="num">${run.tokens == null ? '<span class="muted">не измерено</span>' : num(run.tokens)}</td>
       <td class="nowrap muted">${esc(shortTime(run.updated_at))}</td>
     </tr>`;
@@ -568,11 +616,46 @@ function renderMetrics(data) {
     ["цена артефакта", usd(metrics.cost_per_artifact_usd)],
     ["частые отказы", reasons],
     ["покрытие проверкой", pct(metrics.verification_coverage)],
-    ["покрытие трассировкой", pct(metrics.traceability_coverage)]
+    ["покрытие трассировкой", pct(metrics.traceability_coverage)],
+    ["восстановление задач", pct(metrics.recovery_success_rate)]
   ];
   body.innerHTML = `<div class="stats">${cells.map(([label, value]) =>
     `<div class="stat"><div class="k">${label}</div>
       <div class="v${label === "частые отказы" ? " multi" : ""}">${value}</div></div>`).join("")}</div>`;
+}
+
+function renderReliability(data) {
+  const body = panelNode("p10").querySelector(".panel-body");
+  const rel = data.reliability;
+  if (!rel) {
+    body.innerHTML = `<div class="warnbox">проверка надёжности недоступна: ${esc(data.reliability_error || "нет данных")}</div>`;
+    panelNode("p10").querySelector(".head-badge").textContent = "";
+    return;
+  }
+  const checks = (rel.checks || []).map((c) =>
+    `<tr><td class="mono">${esc(c.name)}</td><td>${statusBadge(c.status)}</td><td>${esc(c.details)}</td></tr>`).join("");
+  const budget = data.budget_summary || {};
+  const remaining = budget.remaining_pct;
+  const fmtSpent = (spent, cap) =>
+    (spent == null ? "не измерено" : `${num(spent)}${cap != null ? ` / ${num(cap)}` : ""}`);
+  const budgetBar = remaining == null
+    ? '<div class="muted">расход не измерен (ledger пуст или мониторинг недоступен)</div>'
+    : `<div class="budget"><div class="row"><span>остаток бюджета</span><span class="mono">${remaining}%</span></div>
+       <div class="bar"><span class="${remaining < 15 ? "err" : remaining < 40 ? "warn" : ""}" style="width:${remaining}%"></span></div></div>`;
+  const alert = budget.alert === "budget_low"
+    ? '<span class="badge err"><span class="ico">!</span><span>budget_low</span></span>' : "";
+  body.innerHTML = `
+    <div class="rel-head">${statusBadge(rel.overall_status)} <span class="muted">${esc(rel.stage || "")}</span> ${alert}</div>
+    ${rel.next_recommended_action ? `<div class="muted">${esc(rel.next_recommended_action)}</div>` : ""}
+    <table><thead><tr><th>проверка</th><th>статус</th><th>детали</th></tr></thead>
+    <tbody>${checks}</tbody></table>
+    ${budgetBar}
+    <div class="stats">
+      <div class="stat"><div class="k">токены</div><div class="v">${fmtSpent(budget.tokens_spent, budget.tokens_cap)}</div></div>
+      <div class="stat"><div class="k">usd</div><div class="v">${budget.usd_spent == null ? "не измерено" : `$${Number(budget.usd_spent).toFixed(4)}${budget.usd_cap != null ? ` / $${Number(budget.usd_cap).toFixed(2)}` : ""}`}</div></div>
+      <div class="stat"><div class="k">минуты</div><div class="v">${fmtSpent(budget.minutes_spent, budget.minutes_cap)}</div></div>
+    </div>`;
+  panelNode("p10").querySelector(".head-badge").textContent = rel.overall_status || "";
 }
 
 function renderTimeseries(data) {
@@ -1059,6 +1142,7 @@ function applyPayload(data) {
   renderTasks(data);
   renderUsage(data);
   renderMetrics(data);
+  renderReliability(data);
   renderTrace(data);
   renderJournal(data);
   renderTimeseries(data);

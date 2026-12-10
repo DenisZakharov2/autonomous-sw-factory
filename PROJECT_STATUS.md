@@ -1,10 +1,10 @@
 # PROJECT_STATUS — снимок состояния проекта
 
-**Дата снимка:** 2026-12-09  
-**Версия:** 1.0.36 (в ветке `feat/recovery-metric`; в main — v1.0.35)  
-**Коммит `main`:** `4b05f7d` (`feat: reliability check, budget/recovery blocks, acceptance status, verified skill (v1.0.35) (#12)`)  
-**Последний релиз:** [v1.0.35](https://github.com/DenisZakharov2/autonomous-sw-factory/releases/tag/v1.0.35)  
-**Состояние репозитория:** поверх v1.0.35 (PR #12 смержен, CI main — success) — ветка `feat/recovery-metric`: метрика `recovery_success_rate` из пакета future-patches в исправленном виде (`docs/reliability-autonomy.md`, раздел про пакет).
+**Дата снимка:** 2026-12-10  
+**Версия:** 1.0.37 (в ветке `feat/portfolio`; в main — v1.0.36)  
+**Коммит `main`:** `9fc91c1` (`feat: recovery_success_rate metric (corrected future-patch) (v1.0.36) (#13)`)  
+**Последний релиз:** [v1.0.36](https://github.com/DenisZakharov2/autonomous-sw-factory/releases/tag/v1.0.36)  
+**Состояние репозитория:** поверх v1.0.36 (PR #13 смержен, CI main — success) — ветка `feat/portfolio`: фронтенд portfolio-сводки (бэкенд-эндпоинт существовал) и панель надёжности p10.
 
 > Это снимок «как есть» на указанную дату. Плановый документ — `HANDOFF.md`, история изменений — `CHANGELOG.md`.
 
@@ -19,7 +19,7 @@
 - **Rework-цикл исправлен (v1.0.32):** повторные reject'ы при доработке снова считаются, fresh PASS открывает новый цикл аппрува, старые аппрувы не переносятся; 4 упавших теста 1.0.31 починены без ослабления инвариантов.
 - **Backup/Restore завершён (v1.0.33):** подписанные бандлы, `factory backup`/`factory restore`, 11 тестов, `docs/backup-restore.md`.
 - **Последний опубликованный релиз:** `v1.0.34`; ветка `feat/reliability-autonomy` (v1.0.35) — по независимому аудиту 2026-12-09, см. `docs/reliability-autonomy.md`.
-- **Что сделать дальше по плану:** задача 2.3 — Portfolio dashboard `/api/portfolio`.
+- **Что сделать дальше по плану:** задача 2.4 — Knowledge base (`index.jsonl`, поиск по lessons-learned).
 
 ---
 
@@ -77,7 +77,7 @@
 
 | Проверка | Результат |
 |---|---|
-| Локальный pytest | **648/648 passed**, 2026-12-10 |
+| Локальный pytest | **652/652 passed**, 2026-12-10 |
 | Pytest из распакованного sdist | не перепроверялся после v1.0.33 |
 | Ruff | `ruff check factory/ tests/` — чисто |
 | Doctor | `factory doctor` → `DOCTOR OK` |
@@ -112,7 +112,7 @@
 |---|---|---|---|
 | 2.1 | Multi-approver gates — сверка `gates.py`, `required_approvals`, JTI, сброс после reject | ✅ **Готово** (1.0.31) | `approvers[]`, `required_approvals`, `approvals[]`, `rejections[]`, `PARTIAL` вердикт, режект перекрывает аппрувы, reset сохраняет attempts |
 | 2.2 | Backup/Restore — подписанные бандлы | ✅ **Готово** (1.0.33) | `factory backup`, `factory restore`; проверка HMAC, `run_id`, цепочки; 11 тестов |
-| 2.3 | Portfolio dashboard — `/api/portfolio` | ⏳ Не начато | Все прогоны; кэширование по mtime |
+| 2.3 | Portfolio dashboard — `/api/portfolio` | ✅ **Готово** (v1.0.37) | Все прогоны; кэширование по mtime (TTL 10 с); фронтенд-сводка + панель надёжности p10 |
 | 2.4 | Knowledge base — `index.jsonl`, поиск по lessons-learned | ⏳ Не начато | Поиск возвращает релевантные записи прошлых прогонов |
 | 2.5 | Brownfield importer — GitHub Issues → `tasks/TASK-GH-NNN/` | ⏳ Не начато | Issue → task с `meta.json` и `deliverable.md` |
 
@@ -141,19 +141,18 @@
 
 ## 4. Ближайший рекомендуемый шаг
 
-**Задача 2.3 — Portfolio dashboard: `/api/portfolio`.**
+**Задача 2.4 — Knowledge base: индекс `index.jsonl`, поиск по lessons-learned.**
 
-Фаза 1 (1.1–1.7) и задачи 2.1–2.2 Фазы 2 завершены (v1.0.33). Следующая задача — Portfolio.
+Задачи 2.1–2.3 и 2.6 Фазы 2 завершены (2.3 — в v1.0.37: бэкенд `GET /api/portfolio` существовал, добавлены фронтенд-сводка и панель надёжности p10). Следующая — Knowledge base.
 
 Порядок работы:
 
-1. Создать ветку `feat/portfolio`.
-2. Реализовать `GET /api/portfolio` в `factory/ui/server.py` по контракту из `IMPLEMENTATION_GUIDE.md` §11: список прогонов, стадии, event_count, open_tasks, токены/стоимость из `usage.jsonl`, статус active/complete/blocked.
-3. Кэширование по mtime `state.json` (TTL 10 с).
-4. Тест эндпоинта на нескольких прогонах и на пустом `runs/`.
-5. Обновить `docs/`, `CHANGELOG.md`, `HANDOFF.md`, `PROJECT_STATUS.md`, поднять версию до `1.0.34`.
-6. `pytest`, `ruff check factory/ tests/`, `factory doctor`.
-7. Отдельный PR → зелёный CI → squash-merge → тег и GitHub Release.
+1. Создать ветку `feat/knowledge-base`.
+2. Индекс `index.jsonl` по lessons-learned/s9_learn прошлых прогонов (`factory/retrieval.py` уже существует — сверить с ним), поиск возвращает релевантные записи; read-only, без новых CI-команд до отдельного решения.
+3. Тесты: индекс строится из нескольких прогонов, поиск по пустому корню, релевантность на фикстуре nano.
+4. Обновить `docs/`, `CHANGELOG.md`, `HANDOFF.md`, `PROJECT_STATUS.md`, поднять версию.
+5. `pytest`, `ruff check factory/ tests/`, `factory doctor`.
+6. Отдельный PR → зелёный CI → squash-merge → тег и GitHub Release.
 
 ---
 
@@ -177,7 +176,7 @@ gh run list --branch main --limit 1
 
 - рабочее дерево чистое;
 - открытых PR нет;
-- 648 тестов проходят;
+- 652 теста проходят;
 - `ruff` чист;
 - `DOCTOR OK`;
 - последний CI-run на `main` — success.

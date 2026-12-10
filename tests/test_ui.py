@@ -151,6 +151,65 @@ def test_portfolio_etag_returns_304_when_unchanged(served):
     assert body == b""
 
 
+# -- Reliability panel (portfolio follow-up) --------------------------------
+def test_run_payload_includes_reliability_and_budget_summary(served):
+    base, _root, _run = served
+    _status, _headers, body = get(base, "/api/runs/run-01")
+    payload = json.loads(body)
+    reliability = payload["reliability"]
+    assert reliability["overall_status"] in {"PASS", "FAIL", "NEEDS_RECOVERY"}
+    assert {check["name"] for check in reliability["checks"]} == {
+        "hash_chain", "state_anchor", "artifacts_present",
+        "schema_valid", "deliverable_complete", "budget_ok",
+    }
+    budget = payload["budget_summary"]
+    assert budget["tokens_cap"] == 7_800_000
+    assert payload["reliability_error"] is None
+
+
+def test_run_payload_reliability_probe_failure_degrades_to_nulls(tmp_path, monkeypatch):
+    root = tmp_path / "runs"
+    root.mkdir()
+    run_dir, _state, _event = init_run("run-01", "nano", root=root)
+    data.clear_cache()
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("probe exploded")
+
+    monkeypatch.setattr(data, "reliability_check", boom)
+    payload = data.run_payload("run-01", root=root)
+    assert payload["reliability"] is None
+    assert payload["budget_summary"] is None
+    assert "probe exploded" in payload["reliability_error"]
+    assert (run_dir / "state.json").is_file()
+
+
+def test_run_payload_reliability_sees_state_tampering(tmp_path):
+    root = tmp_path / "runs"
+    root.mkdir()
+    run_dir, _state, _event = init_run("run-01", "nano", root=root)
+    data.clear_cache()
+    first = data.run_payload("run-01", root=root)
+    assert first["reliability"]["overall_status"] != "FAIL"
+
+    state_path = run_dir / "state.json"
+    state = json.loads(state_path.read_text(encoding="utf-8"))
+    state["last_event_hash"] = "0" * 64
+    state_path.write_text(json.dumps(state), encoding="utf-8")
+    second = data.run_payload("run-01", root=root)
+    assert second["reliability"]["overall_status"] == "FAIL"
+
+
+def test_static_ships_portfolio_summary_and_reliability_panel():
+    text = page_text()
+    assert 'id="portfolio-summary"' in text
+    assert "/api/portfolio" in text
+    assert "renderPortfolioSummary" in text
+    assert "renderReliability" in text
+    assert '"p10"' in text
+    assert "NEEDS_RECOVERY" in text
+
+
 # -- A1: stages -------------------------------------------------------------
 def test_all_thirteen_stages_and_their_real_gate_ids():
     payload = data.run_payload("nano-todo", root=EXAMPLE)
@@ -412,14 +471,14 @@ def test_metrics_panel_has_all_nine_values_including_honest_nulls():
 
 def test_metrics_panel_is_catalogued_and_visible_in_the_audit_preset():
     text = page_text()
-    assert 'const PANEL_IDS = ["p2", "p3", "p4", "p5", "p6", "p7", "p8", "p9"];' in text
-    assert 'p8: { title: "Метрики", badge: "9" }' in text
+    assert 'const PANEL_IDS = ["p2", "p3", "p4", "p5", "p6", "p7", "p8", "p9", "p10"];' in text
+    assert 'p8: { title: "Метрики", badge: "10" }' in text
     assert 'p9: { title: "Time-series", badge: "4" }' in text
-    assert 'order: ["p2", "p6", "p8", "p9", "p7"]' in text
+    assert 'order: ["p2", "p6", "p8", "p9", "p10", "p7"]' in text
     assert "renderMetrics(data);" in text
     for label in ("первый проход", "переделки", "утекшие дефекты", "время цикла p50",
                   "время цикла p90", "цена артефакта", "частые отказы",
-                  "покрытие проверкой", "покрытие трассировкой"):
+                  "покрытие проверкой", "покрытие трассировкой", "восстановление задач"):
         assert label in text
 
 
@@ -1003,7 +1062,7 @@ def test_timeseries_bucket_minute(served):
 def test_timeseries_panel_in_page():
     text = page_text()
     # Panel p9 should be in PANEL_IDS and META
-    assert 'const PANEL_IDS = ["p2", "p3", "p4", "p5", "p6", "p7", "p8", "p9"];' in text
+    assert 'const PANEL_IDS = ["p2", "p3", "p4", "p5", "p6", "p7", "p8", "p9", "p10"];' in text
     assert 'p9: { title: "Time-series", badge: "4" }' in text
     # renderTimeseries function should exist
     assert "function renderTimeseries" in text

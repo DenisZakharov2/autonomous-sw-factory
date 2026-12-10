@@ -338,3 +338,10 @@ tbody tr:hover{background:#151926}
 /* ---------- drawer specific ---------- */
 .drawer-link{cursor:pointer}
 .drawer-link:hover td{background:#171b26}
+
+/* ---------- portfolio summary (runs view) ---------- */
+.portfolio-summary{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 12px}
+.pf-chip{border:1px solid var(--line);border-radius:999px;padding:3px 10px;font-size:12px;background:var(--panel)}
+
+/* ---------- reliability panel ---------- */
+.rel-head{display:flex;align-items:center;gap:8px;margin-bottom:6px}

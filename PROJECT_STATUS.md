@@ -1,10 +1,10 @@
 # PROJECT_STATUS — снимок состояния проекта
 
 **Дата снимка:** 2026-12-10  
-**Версия:** 1.0.38 (в ветке `feat/knowledge-base`; в main — v1.0.37)  
-**Коммит `main`:** `0d9792b` (`feat: portfolio summary frontend + reliability panel p10 (v1.0.37) (#14)`)  
-**Последний релиз:** [v1.0.37](https://github.com/DenisZakharov2/autonomous-sw-factory/releases/tag/v1.0.37)  
-**Состояние репозитория:** поверх v1.0.37 (PR #14 смержен, CI main — success) — ветка `feat/knowledge-base`: lessons-learned индекс и поиск (BM25 поверх `factory/retrieval.py`).
+**Версия:** 1.0.39 (в ветке `feat/brownfield-importer`; в main — v1.0.38)  
+**Коммит `main`:** `75aa638` (`feat: knowledge base over lessons-learned (index.jsonl + BM25 search) (v1.0.38) (#15)`)  
+**Последний релиз:** [v1.0.38](https://github.com/DenisZakharov2/autonomous-sw-factory/releases/tag/v1.0.38)  
+**Состояние репозитория:** поверх v1.0.38 (PR #15 влит прямым push — merge-эндпоинт GitHub отдавал 500; CI main — success) — ветка `feat/brownfield-importer`: GitHub Issues → TASK-GH-NNN через `_import_plan_state`.
 
 > Это снимок «как есть» на указанную дату. Плановый документ — `HANDOFF.md`, история изменений — `CHANGELOG.md`.
 
@@ -19,7 +19,7 @@
 - **Rework-цикл исправлен (v1.0.32):** повторные reject'ы при доработке снова считаются, fresh PASS открывает новый цикл аппрува, старые аппрувы не переносятся; 4 упавших теста 1.0.31 починены без ослабления инвариантов.
 - **Backup/Restore завершён (v1.0.33):** подписанные бандлы, `factory backup`/`factory restore`, 11 тестов, `docs/backup-restore.md`.
 - **Последний опубликованный релиз:** `v1.0.34`; ветка `feat/reliability-autonomy` (v1.0.35) — по независимому аудиту 2026-12-09, см. `docs/reliability-autonomy.md`.
-- **Что сделать дальше по плану:** задача 2.5 — Brownfield importer (GitHub Issues → tasks).
+- **Что сделать дальше по плану:** Фаза 3, задача 3.1 — Plugin system (`~/.factory/plugins/`). Фаза 2 закрыта, кроме отложенной дизайн-задачи 2.7 (autonomy level).
 
 ---
 
@@ -77,7 +77,7 @@
 
 | Проверка | Результат |
 |---|---|
-| Локальный pytest | **658/658 passed**, 2026-12-10 |
+| Локальный pytest | **666/666 passed**, 2026-12-10 |
 | Pytest из распакованного sdist | не перепроверялся после v1.0.33 |
 | Ruff | `ruff check factory/ tests/` — чисто |
 | Doctor | `factory doctor` → `DOCTOR OK` |
@@ -114,7 +114,7 @@
 | 2.2 | Backup/Restore — подписанные бандлы | ✅ **Готово** (1.0.33) | `factory backup`, `factory restore`; проверка HMAC, `run_id`, цепочки; 11 тестов |
 | 2.3 | Portfolio dashboard — `/api/portfolio` | ✅ **Готово** (v1.0.37) | Все прогоны; кэширование по mtime (TTL 10 с); фронтенд-сводка + панель надёжности p10 |
 | 2.4 | Knowledge base — `index.jsonl`, поиск по lessons-learned | ✅ **Готово** (v1.0.38) | Поиск возвращает релевантные записи прошлых прогонов (`factory knowledge`) |
-| 2.5 | Brownfield importer — GitHub Issues → `tasks/TASK-GH-NNN/` | ⏳ Не начато | Issue → task с `meta.json` и `deliverable.md` |
+| 2.5 | Brownfield importer — GitHub Issues → `tasks/TASK-GH-NNN/` | ✅ **Готово** (v1.0.39) | Issue → task с `meta.json` и `deliverable.md`, идемпотентный реимпорт |
 
 ### 3.3. Фаза 3 — платформа
 
@@ -141,16 +141,16 @@
 
 ## 4. Ближайший рекомендуемый шаг
 
-**Задача 2.5 — Brownfield importer: GitHub Issues → `tasks/TASK-GH-NNN/`.**
+**Задача 3.1 — Plugin system: загрузка из `~/.factory/plugins/`.**
 
-Задачи 2.1–2.4 и 2.6 Фазы 2 завершены (2.4 — в v1.0.38: `factory knowledge` поверх BM25 из `retrieval.py`). Следующая — Brownfield importer.
+Фазы 1–2 завершены (2.5 — в v1.0.39; осталась только отложенная дизайн-задача 2.7 — autonomy level). Следующая — Plugin system Фазы 3.
 
 Порядок работы:
 
-1. Создать ветку `feat/brownfield-importer`.
-2. Импорт issue → task (`meta.json` + `deliverable.md`) в `s4_build` существующего brownfield-прогона: источник issues — локальный JSON/`gh` экспорт или GitHub API через явный флаг; сеть — только по явной команде (закон 2).
-3. Детерминированный маппинг issue → TASK-GH-NNN (без коллизий при повторном импорте); валидация через существующие схемы state/task.
-4. Тесты: импорт на фикстуре issues, идемпотентность повторного импорта, пустой список.
+1. Создать ветку `feat/plugins`.
+2. Загрузка плагинов из `~/.factory/plugins/`: валидный плагин подхватывается, роли мержатся в pipeline; невалидный — fail-closed с понятной ошибкой (не молча игнорировать).
+3. Граница безопасности: плагин — данные (карточки/конфиг), не исполняемый код в движке без карантина; связать с существующим `factory quarantine` для скиллов.
+4. Тесты: валидный плагин мержится, битый отвергается, отсутствие каталога — прежнее поведение.
 5. Обновить `docs/`, `CHANGELOG.md`, `HANDOFF.md`, `PROJECT_STATUS.md`, поднять версию.
 6. `pytest`, `ruff check factory/ tests/`, `factory doctor`.
 7. Отдельный PR → зелёный CI → squash-merge → тег и GitHub Release.
@@ -177,7 +177,7 @@ gh run list --branch main --limit 1
 
 - рабочее дерево чистое;
 - открытых PR нет;
-- 658 тестов проходят;
+- 666 тестов проходят;
 - `ruff` чист;
 - `DOCTOR OK`;
 - последний CI-run на `main` — success.

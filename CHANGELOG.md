@@ -4,6 +4,27 @@ All notable changes are recorded here. From `1.0.0` the project follows Semantic
 
 ---
 
+## [1.0.38] — 2026-12-10
+
+Задача 2.4: Knowledge base — поиск по lessons-learned прошлых прогонов.
+
+### Новое
+
+- **`factory/knowledge.py`:** парсинг буллетов `artifacts/lessons-learned.md` (секции `## 1.` → `worked`, `## 2.` → `improve`) по прогонам runs-root, запись JSONL-индекса (`index.jsonl`, по умолчанию `~/.cache/factory/knowledge/`, как репозиторный RAG вне репозитория), BM25-поиск переиспользует ранжирование `factory/retrieval.py` (`_tokenize`/`_bm25_scores`) — один механизм на два корпуса. Нечитаемые файлы и буллеты вне секций пропускаются; порванная строка индекса поиск не ломает. Сканирование read-only относительно прогонов.
+- **CLI `factory knowledge build|search`** (33-я команда): build печатает `{runs, entries, index_path}`; search — top-k `{run_id, section, heading, text, path, score}`, `--json` для машинного чтения; индекс автособирается при отсутствии. Снимок CLI и тест порядка обновлены.
+- **`docs/knowledge-base.md`:** команды, формат записи, граница (подача в промпт ролей — отдельная задача поверх индекса; сегодня runtime подмешивает только репозиторный RAG).
+
+### Тесты
+
+- **`tests/test_knowledge.py`** (новый, 6 тестов): релевантность по двум прогонам (worked/improve), автосборка индекса, пустой/чужой root и битый lessons-файл, порванная строка индекса, CLI build/search, поиск по эталону `examples/nano-todo`.
+
+### Проверено
+
+- Полный локальный pytest: **658 passed, 0 failed**, coverage 81% (`--cov-fail-under=80`).
+- `ruff`/`mypy` чисты; `factory doctor` → DOCTOR OK (exit 0).
+
+---
+
 ## [1.0.37] — 2026-12-10
 
 Задача 2.3 (Portfolio dashboard) завершена на фронтенде; следом — панель надёжности из пакета future-patches (исправленная версия патча 02).

@@ -1,6 +1,6 @@
 # Handoff — план работ и развития Autonomous Software Factory
 
-**Версия репозитория:** 1.0.37
+**Версия репозитория:** 1.0.38
 **Статус:** актуальный план разработки (Фаза 1 завершена: задачи 1.1–1.7; Фаза 2: задачи 2.1–2.2, 2.6)  
 **Авторы:** пользователь + Hermes Agent (совместно, без подрядчиков)  
 **Режим:** не торопимся, но системно и постоянно
@@ -58,7 +58,7 @@
 | `factory/ui/static/index.html` | 2636 строк inline JS + CSS | CSP содержит `unsafe-inline` | Готово (v1.0.30) |
 | `factory/engine/gates.py` | Есть | Мульти-аппрувер + rework-цикл без обхода эскалации | **Готово (v1.0.32)** |
 | `factory/verify.py` vs `factory/engine/verification.py` | Дублирование | Неизвестен source of truth | Не начато |
-| Тесты | 652/652 зелёны | Полный локальный прогон 2026-12-10 (v1.0.37); CI — после пуша | Обновлено |
+| Тесты | 658/658 зелёны | Полный локальный прогон 2026-12-10 (v1.0.38); CI — после пуша | Обновлено |
 | JTI-токены для гейтов | Внедрены | `FACTORY_APPROVAL_KEY`required, spent JTI store | Есть |
 | Credential proxy | Есть | E2E интеграционные тесты созданы | Есть |
 
@@ -89,7 +89,7 @@
 | 2.1 | Multi-approver gates — сверка с `gates.py`, `required_approvals`, JTI, сброс после reject | Аудит раздел 15, `02_multi_approver_state_machine.md`, стратегия фаза 2 | **Готово (v1.0.31).** `approvers[]`, `required_approvals`, `approvals[]`, `rejections[]`, `PARTIAL` вердикт, режект перекрывает аппрувы, reset сохраняет attempts. Rework-цикл исправлен в v1.0.32. |
 | 2.2 | Backup/Restore — подписанные бандлы по спецификации | Аудит раздел 14, `05_backup_restore.md`, стратегия направление D | **Готово (v1.0.33).** `factory backup`/`factory restore`, `manifest.json` + `signature` + `payload.tar.gz`, HMAC по манифесту и sha256 payload, проверка `run_id` и цепочки, исключение секретов и symlinks, `--force` архивирует прежний прогон; `docs/backup-restore.md`, 11 тестов. |
 | 2.3 | Portfolio dashboard — эндпоинт `/api/portfolio` | Аудит раздел 11, стратегия направление C | **Готово (v1.0.37).** Бэкенд (`portfolio_summary`: строки прогонов со статусом active/complete/blocked, токены/USD, summary; кеш TTL 10 с + сигнатура по mtime, ETag; тесты пустого/многопрогонного root) существовал; в v1.0.37 добавлены фронтенд-сводка портфеля и blocked-бейдж в списке прогонов, а также панель p10 «Надёжность» (reliability+budget в run payload через `_cached`) из пакета future-patches. |
-| 2.4 | Knowledge base — индекс `index.jsonl`, поиск по прошлым lessons-learned | Аудит раздел 12, стратегия направление C | Поиск возвращает релевантные записи из предыдущих прогонов |
+| 2.4 | Knowledge base — индекс `index.jsonl`, поиск по прошлым lessons-learned | Аудит раздел 12, стратегия направление C | **Готово (v1.0.38).** `factory/knowledge.py`: буллеты `lessons-learned.md` всех прогонов (`worked`/`improve`) → `index.jsonl` в кэше (`~/.cache/factory/knowledge/`), BM25-поиск переиспользует `factory/retrieval.py`; CLI `factory knowledge build|search [--json]` (автосборка индекса при отсутствии); `docs/knowledge-base.md`; подача в промпт ролей — отдельная задача поверх индекса. |
 | 2.5 | Brownfield importer — импорт из GitHub Issues в `tasks/TASK-GH-NNN/` | Аудит раздел 13, стратегия направление C | Issue → task с meta.json и deliverable.md |
 | 2.6 | Reliability & budget в work order — `factory reliability check`, блоки `budget`/`reliability`/`recovery` в `factory next`, `factory acceptance status`, скилл `reliability-autonomy` в `skills/verified/` | Независимый аудит 2026-12-09 (`SW-Factory-Code-Review-and-Reliability-Skill.md`, proposals 01–05) | **Готово (v1.0.35).** Read-only проверка цепочки/якоря/артефактов/deliverable/бюджета (16-я схема `reliability-check.schema.json`); `remaining_pct` минимумом по измеренным размерностям, `budget_low` < 15%, неизмеренное — `null`; acceptance-статус производный от `acceptance.md`. Отклонения аудитора (авто-recover в обход human reset, счётчик в `next`, прогноз стоимости, `parallel_group`, marketplace) — с обоснованием в `docs/reliability-autonomy.md`. |
 | 2.7 | Autonomy level (design) — attempt-множитель `strict/balanced/aggressive` в `reject_task`/`gate_reject` | Независимый аудит 2026-12-09, proposal 01 | Отложено: сначала сверить противоречащие числа аудитора (3 попытки vs 2 retry / nano-only), спроектировать множитель лимитов; хранить поле в `state.json` до появления поведения нельзя (мёртвая конфигурация). |

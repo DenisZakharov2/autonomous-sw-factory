@@ -4,6 +4,28 @@ All notable changes are recorded here. From `1.0.0` the project follows Semantic
 
 ---
 
+## [1.0.39] — 2026-12-10
+
+Задача 2.5: Brownfield importer — GitHub Issues → задачи прогона.
+
+### Новое
+
+- **`factory/gh_import.py` + `factory task import-issues`** (`--from-file` JSON-экспорт `gh issue list --json` или `--repo owner/name` через gh CLI по явной команде; взаимоисключающе): issue №N → задача `TASK-GH-<N>` стадии `s4_build` через `_import_plan_state` (тот же путь, что импорт плана: `run_lock`, `TASK_ADD`-события, каталоги `verification/`). Только режим `brownfield`. Маппинг: owner — лейбл `role:` или `--role` (валидируется по эффективным ролям s4_build), `reqs` из заголовка/тела, `allowed_files` — лейблы `path:` + `--allowed-file`.
+- **Артефакты импорта на задачу:** `tasks/TASK-GH-NNN/meta.json` (снимок issue, перезаписывается при реимпорте) и `deliverable.md`-скелет (создаётся один раз, реимпорт начатую работу не затирает; `exit_code: —` без цифры — пропуск не фабрикует результат).
+- **Идемпотентность:** повторный импорт → `updated` без дублей; битые записи (нет номера/заголовка), дубли внутри входа и чужие роли — `skipped` с причинами, батч не прерывается; exit 1 при пропусках.
+- **`docs/brownfield-importer.md`:** команды, маппинг, идемпотентность.
+
+### Тесты
+
+- **`tests/test_gh_import.py`** (новый, 8 тестов): создание задач/meta/скелета, реимпорт без затирания deliverable, пропуски с причинами, отказ в не-brownfield, маппинг номеров, формы JSON-файла, fake-runner для gh (успех/падение/нет CLI), CLI из файла и обязательность источника.
+
+### Проверено
+
+- Полный локальный pytest: **666 passed, 0 failed**, coverage 81% (`--cov-fail-under=80`).
+- `ruff`/`mypy` чисты; `factory doctor` → DOCTOR OK (exit 0).
+
+---
+
 ## [1.0.38] — 2026-12-10
 
 Задача 2.4: Knowledge base — поиск по lessons-learned прошлых прогонов.

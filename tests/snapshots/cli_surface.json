@@ -224,11 +224,14 @@
       "name": "task",
       "help": "task commands",
       "options": [
+        "--allowed-file",
         "--approval-token",
         "--approver",
         "--artifact",
+        "--from-file",
         "--help",
         "--reason",
+        "--repo",
         "--role",
         "--run-id",
         "--runs-root",
@@ -246,7 +249,8 @@
             "submit",
             "accept",
             "reject",
-            "reset"
+            "reset",
+            "import-issues"
           ]
         }
       ],

@@ -1,0 +1,240 @@
+"""Brownfield importer: GitHub issues -> s4_build tasks (task 2.5).
+
+An issue becomes exactly one task, `TASK-GH-<issue number>` — the mapping is
+deterministic, so re-importing is idempotent: existing pending tasks get
+their owner/reqs/allowed-files refreshed (the same rule `_import_plan_state`
+applies to plan imports), task directories keep a fresh `meta.json` snapshot
+of the issue, and a producer-started `deliverable.md` is never overwritten.
+
+Import is brownfield-only and goes through the engine (`_import_plan_state`
+under `run_lock`, `TASK_ADD` journal events) — never by editing state or the
+journal by hand. Sources: a local JSON export (`gh issue list --json ...`)
+or the `gh` CLI itself, fetched only when explicitly requested.
+"""
+from __future__ import annotations
+
+import json
+import subprocess
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+from .artifacts import extract_req_ids
+from .config import load_pipeline
+from .engine.core import _import_plan_state
+from .errors import RunError
+from .journal import run_lock
+from .paths import run_dir as safe_run_dir
+from .paths import safe_write_text
+from .pipeline import effective_roles
+from .state import find_stage, load_state, save_state
+
+DEFAULT_OWNER = "12-fullstack-developer"
+
+
+def task_id_for_issue(number: Any) -> str:
+    if isinstance(number, bool) or not isinstance(number, (int, str)):
+        raise ValueError(f"issue number must be a positive integer, got {number!r}")
+    try:
+        value = int(str(number).strip())
+    except ValueError:
+        raise ValueError(f"issue number must be a positive integer, got {number!r}") from None
+    if value < 1:
+        raise ValueError(f"issue number must be a positive integer, got {number!r}")
+    return f"TASK-GH-{value}"
+
+
+def _label_names(raw: Any) -> list[str]:
+    names: list[str] = []
+    if not isinstance(raw, list):
+        return names
+    for item in raw:
+        if isinstance(item, str) and item.strip():
+            names.append(item.strip())
+        elif isinstance(item, dict) and str(item.get("name") or "").strip():
+            names.append(str(item["name"]).strip())
+    return names
+
+
+def _label_values(labels: list[str], prefix: str) -> list[str]:
+    return [label[len(prefix) :].strip() for label in labels if label.startswith(prefix)]
+
+
+def normalize_issue(
+    raw: Any, default_owner: str, extra_allowed_files: list[str] | None = None
+) -> dict[str, Any]:
+    """One raw gh-issue dict -> engine task dict + meta snapshot.
+
+    Raises ValueError with a human-readable reason for malformed entries;
+    the caller turns those into per-issue skips instead of aborting the batch.
+    """
+    if not isinstance(raw, dict):
+        raise ValueError(f"issue entry must be an object, got {type(raw).__name__}")
+    task_id = task_id_for_issue(raw.get("number"))
+    title = str(raw.get("title") or "").strip()
+    if not title:
+        raise ValueError(f"issue {raw.get('number')!r} has no title")
+    body = str(raw.get("body") or "")
+    labels = _label_names(raw.get("labels"))
+    owners = _label_values(labels, "role:")
+    owner = owners[0] if owners else default_owner
+    allowed = _label_values(labels, "path:")
+    for extra in extra_allowed_files or []:
+        if extra not in allowed:
+            allowed.append(extra)
+    task = {
+        "task_id": task_id,
+        "stage": "s4_build",
+        "owner": owner,
+        "reqs": sorted(extract_req_ids(f"{title}\n{body}")),
+        "deps": [],
+        "allowed_files": allowed,
+        "status": "pending",
+        "attempts": 0,
+        "artifacts": [],
+        "lease": None,
+    }
+    meta = {
+        "task_id": task_id,
+        "issue_number": int(str(raw["number"]).strip()),
+        "title": title,
+        "body": body,
+        "url": str(raw.get("url") or raw.get("html_url") or ""),
+        "state": str(raw.get("state") or ""),
+        "labels": labels,
+    }
+    return {"task": task, "meta": meta}
+
+
+def _deliverable_skeleton(task: dict[str, Any], meta: dict[str, Any]) -> str:
+    reqs = ", ".join(task["reqs"]) if task["reqs"] else "—"
+    source = meta["url"] or f"issue #{meta['issue_number']}"
+    return (
+        f"# {task['task_id']} — {meta['title']}\n\n"
+        f"Источник: {source}\n\n"
+        "## Что сделано\n\n- не выполнено\n\n"
+        f"## REQ\n\n{reqs}\n\n"
+        "## Проверка\n\n- команда: \n- exit_code: —\n\n"
+        "## Diff\n\n- ещё нет\n"
+    )
+
+
+def import_issues(
+    run_id: str,
+    issues: Any,
+    *,
+    root: str | Path | None = None,
+    default_owner: str = DEFAULT_OWNER,
+    extra_allowed_files: list[str] | None = None,
+) -> dict[str, Any]:
+    """Import normalized issues as pending s4_build tasks; idempotent."""
+    if not isinstance(issues, list):
+        raise RunError("issues must be a list (gh --json array or {\"issues\": [...]})")
+    run_dir = safe_run_dir(run_id, root)
+    with run_lock(run_dir):
+        state = load_state(run_dir)
+        if state["mode"] != "brownfield":
+            raise RunError(
+                f"issue import requires a brownfield run, got mode {state['mode']!r}"
+            )
+        pipeline = load_pipeline()
+        mode_roles = effective_roles(pipeline, "brownfield", find_stage(pipeline, "s4_build"))
+
+        parsed: list[dict[str, Any]] = []
+        metas: dict[str, dict[str, Any]] = {}
+        skipped: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        for raw in issues:
+            number = raw.get("number") if isinstance(raw, dict) else None
+            try:
+                normalized = normalize_issue(raw, default_owner, extra_allowed_files)
+            except ValueError as exc:
+                skipped.append({"number": number, "reason": str(exc)})
+                continue
+            task = normalized["task"]
+            if task["task_id"] in seen:
+                skipped.append({"number": number, "reason": "duplicate issue in input"})
+                continue
+            seen.add(task["task_id"])
+            if task["owner"] not in mode_roles:
+                skipped.append(
+                    {
+                        "number": number,
+                        "reason": f"owner {task['owner']!r} is not a brownfield s4_build role",
+                    }
+                )
+                continue
+            parsed.append(task)
+            metas[task["task_id"]] = normalized["meta"]
+
+        pre_existing = {tid for tid in metas if tid in state["tasks"]}
+        created = _import_plan_state(run_dir, state, parsed) if parsed else []
+        created_ids = {str(task["task_id"]) for task in created}
+
+        for task_id, meta in metas.items():
+            task_dir = run_dir / "tasks" / task_id
+            task_dir.mkdir(parents=True, exist_ok=True)
+            safe_write_text(
+                task_dir / "meta.json",
+                json.dumps(meta, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+            )
+            deliverable = task_dir / "deliverable.md"
+            if not deliverable.exists():
+                # Skeleton only: filling it in is the producer's work, and a
+                # re-import must never clobber a started deliverable.
+                task = next(item for item in parsed if item["task_id"] == task_id)
+                safe_write_text(deliverable, _deliverable_skeleton(task, meta))
+
+        save_state(run_dir, state)
+        return {
+            "created": sorted(created_ids),
+            "updated": sorted(pre_existing),
+            "skipped": skipped,
+            "tasks": sorted(metas),
+        }
+
+
+def load_issues_file(path: str | Path) -> list[Any]:
+    """Read a gh --json export: a bare list or an object with an `issues` list."""
+    source = Path(path)
+    try:
+        data = json.loads(source.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        raise RunError(f"issues file not found: {source}") from None
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise RunError(f"cannot read issues file {source}: {exc}") from None
+    if isinstance(data, list):
+        return data
+    if isinstance(data, dict) and isinstance(data.get("issues"), list):
+        return data["issues"]
+    raise RunError(f"{source}: expected a JSON list of issues or an object with an 'issues' list")
+
+
+def fetch_gh_issues(
+    repo: str,
+    *,
+    limit: int = 200,
+    runner: Callable[..., subprocess.CompletedProcess] | None = None,
+) -> list[Any]:
+    """Fetch open issues via the gh CLI (explicit opt-in; network on request)."""
+    command = [
+        "gh", "issue", "list", "--repo", repo, "--state", "open",
+        "--limit", str(limit), "--json", "number,title,body,labels,url,state",
+    ]
+    run = runner or subprocess.run
+    try:
+        completed = run(command, capture_output=True, text=True, check=False)
+    except FileNotFoundError:
+        raise RunError("gh CLI not found: install gh or import from a JSON file with --from-file") from None
+    except OSError as exc:
+        raise RunError(f"gh issue list failed to start: {exc}") from None
+    if completed.returncode != 0:
+        detail = (completed.stderr or completed.stdout or "").strip()[-500:]
+        raise RunError(f"gh issue list failed for {repo!r}: {detail}")
+    try:
+        data = json.loads(completed.stdout or "[]")
+    except json.JSONDecodeError as exc:
+        raise RunError(f"gh returned invalid JSON for {repo!r}: {exc}") from None
+    if not isinstance(data, list):
+        raise RunError(f"gh returned a non-list payload for {repo!r}")
+    return data

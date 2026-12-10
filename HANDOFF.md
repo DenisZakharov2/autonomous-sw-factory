@@ -1,6 +1,6 @@
 # Handoff — план работ и развития Autonomous Software Factory
 
-**Версия репозитория:** 1.0.39
+**Версия репозитория:** 1.0.40
 **Статус:** актуальный план разработки (Фаза 1 завершена: задачи 1.1–1.7; Фаза 2: задачи 2.1–2.2, 2.6)  
 **Авторы:** пользователь + Hermes Agent (совместно, без подрядчиков)  
 **Режим:** не торопимся, но системно и постоянно
@@ -58,7 +58,7 @@
 | `factory/ui/static/index.html` | 2636 строк inline JS + CSS | CSP содержит `unsafe-inline` | Готово (v1.0.30) |
 | `factory/engine/gates.py` | Есть | Мульти-аппрувер + rework-цикл без обхода эскалации | **Готово (v1.0.32)** |
 | `factory/verify.py` vs `factory/engine/verification.py` | Дублирование | Неизвестен source of truth | Не начато |
-| Тесты | 666/666 зелёны | Полный локальный прогон 2026-12-10 (v1.0.39); CI — после пуша | Обновлено |
+| Тесты | 675/675 зелёны | Полный локальный прогон 2026-12-10 (v1.0.40); CI — после пуша | Обновлено |
 | JTI-токены для гейтов | Внедрены | `FACTORY_APPROVAL_KEY`required, spent JTI store | Есть |
 | Credential proxy | Есть | E2E интеграционные тесты созданы | Есть |
 
@@ -100,7 +100,7 @@
 
 | # | Задача | Источник | Критерии готовности |
 |---|--------|----------|---------------------|
-| 3.1 | Plugin system — загрузка из `~/.factory/plugins/` | Аудит раздел 6, `01_plugin_loader.md`, стратегия фаза 3 | Валидный плагин подхватывается, роли мержатся в pipeline |
+| 3.1 | Plugin system — загрузка из `~/.factory/plugins/` | Аудит раздел 6, `01_plugin_loader.md`, стратегия фаза 3 | **Готово (v1.0.40).** `factory/plugins.py`: `plugin.yaml` (схема `plugin.schema.json`, 17-я) + карточки ролей мержатся в `load_pipeline` (режимы, `*`-разворот enterprise, stage_roles overrides); fail-closed на схеме/дублях/путях вне каталога; fingerprint в кеше; doctor INV-05 знает плагинные роли; `docs/plugins.md`. Плагины — данные, код не исполняется. |
 | 3.2 | Pipeline pinning — `factory.lock` с tree-sha256 | Аудит раздел 16, стратегия направление D | Расхождение → warning, `--strict-lock` → error |
 | 3.3 | Deterministic replay — `ReplayExecutor` | Аудит раздел 18, стратегия направление D | Реплей прогона с фиксированными ответами модели |
 | 3.4 | Observability — спаны на ключевые операции, structured logging, health endpoint | Аудит раздел 17, стратегия направление D | OpenTelemetry-совместимые атрибуты, `/health` отвечает |

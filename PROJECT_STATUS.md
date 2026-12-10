@@ -1,10 +1,10 @@
 # PROJECT_STATUS — снимок состояния проекта
 
 **Дата снимка:** 2026-12-10  
-**Версия:** 1.0.39 (в ветке `feat/brownfield-importer`; в main — v1.0.38)  
-**Коммит `main`:** `75aa638` (`feat: knowledge base over lessons-learned (index.jsonl + BM25 search) (v1.0.38) (#15)`)  
-**Последний релиз:** [v1.0.38](https://github.com/DenisZakharov2/autonomous-sw-factory/releases/tag/v1.0.38)  
-**Состояние репозитория:** поверх v1.0.38 (PR #15 влит прямым push — merge-эндпоинт GitHub отдавал 500; CI main — success) — ветка `feat/brownfield-importer`: GitHub Issues → TASK-GH-NNN через `_import_plan_state`.
+**Версия:** 1.0.40 (в ветке `feat/plugins`; в main — v1.0.39)  
+**Коммит `main`:** `edb3a7e` (`feat: brownfield importer GitHub Issues -> TASK-GH tasks (v1.0.39) (#16)`)  
+**Последний релиз:** [v1.0.39](https://github.com/DenisZakharov2/autonomous-sw-factory/releases/tag/v1.0.39)  
+**Состояние репозитория:** поверх v1.0.39 (PR #16 смержен, CI main — success) — ветка `feat/plugins`: роли из `~/.factory/plugins/` мержатся в pipeline в `load_pipeline`.
 
 > Это снимок «как есть» на указанную дату. Плановый документ — `HANDOFF.md`, история изменений — `CHANGELOG.md`.
 
@@ -19,7 +19,7 @@
 - **Rework-цикл исправлен (v1.0.32):** повторные reject'ы при доработке снова считаются, fresh PASS открывает новый цикл аппрува, старые аппрувы не переносятся; 4 упавших теста 1.0.31 починены без ослабления инвариантов.
 - **Backup/Restore завершён (v1.0.33):** подписанные бандлы, `factory backup`/`factory restore`, 11 тестов, `docs/backup-restore.md`.
 - **Последний опубликованный релиз:** `v1.0.34`; ветка `feat/reliability-autonomy` (v1.0.35) — по независимому аудиту 2026-12-09, см. `docs/reliability-autonomy.md`.
-- **Что сделать дальше по плану:** Фаза 3, задача 3.1 — Plugin system (`~/.factory/plugins/`). Фаза 2 закрыта, кроме отложенной дизайн-задачи 2.7 (autonomy level).
+- **Что сделать дальше по плану:** Фаза 3, задача 3.2 — Pipeline pinning (`factory.lock` с tree-sha256). Фаза 2 закрыта, кроме отложенной дизайн-задачи 2.7 (autonomy level).
 
 ---
 
@@ -77,7 +77,7 @@
 
 | Проверка | Результат |
 |---|---|
-| Локальный pytest | **666/666 passed**, 2026-12-10 |
+| Локальный pytest | **675/675 passed**, 2026-12-10 |
 | Pytest из распакованного sdist | не перепроверялся после v1.0.33 |
 | Ruff | `ruff check factory/ tests/` — чисто |
 | Doctor | `factory doctor` → `DOCTOR OK` |
@@ -122,7 +122,7 @@
 
 | # | Задача | Статус | Критерий готовности |
 |---|---|---|---|
-| 3.1 | Plugin system — загрузка из `~/.factory/plugins/` | ⏳ Не начато | Валидный плагин подхватывается; роли мержатся в pipeline |
+| 3.1 | Plugin system — загрузка из `~/.factory/plugins/` | ✅ **Готово** (v1.0.40) | Валидный плагин подхватывается; роли мержатся в pipeline; битый — fail-closed |
 | 3.2 | Pipeline pinning — `factory.lock` с tree-sha256 | ⏳ Не начато | Расхождение → warning; `--strict-lock` → error |
 | 3.3 | Deterministic replay — `ReplayExecutor` | ⏳ Не начато | Реплей с фиксированными ответами модели |
 | 3.4 | Observability — спаны, structured logging, `/health` | ⏳ Не начато | OpenTelemetry-совместимые атрибуты; `/health` отвечает |
@@ -141,16 +141,16 @@
 
 ## 4. Ближайший рекомендуемый шаг
 
-**Задача 3.1 — Plugin system: загрузка из `~/.factory/plugins/`.**
+**Задача 3.2 — Pipeline pinning: `factory.lock` с tree-sha256.**
 
-Фазы 1–2 завершены (2.5 — в v1.0.39; осталась только отложенная дизайн-задача 2.7 — autonomy level). Следующая — Plugin system Фазы 3.
+Задачи 3.1 завершена (v1.0.40: плагины мержатся в `load_pipeline`); фазы 1–2 закрыты кроме отложенной 2.7. Следующая — Pipeline pinning.
 
 Порядок работы:
 
-1. Создать ветку `feat/plugins`.
-2. Загрузка плагинов из `~/.factory/plugins/`: валидный плагин подхватывается, роли мержатся в pipeline; невалидный — fail-closed с понятной ошибкой (не молча игнорировать).
-3. Граница безопасности: плагин — данные (карточки/конфиг), не исполняемый код в движке без карантина; связать с существующим `factory quarantine` для скиллов.
-4. Тесты: валидный плагин мержится, битый отвергается, отсутствие каталога — прежнее поведение.
+1. Создать ветку `feat/pipeline-pinning`.
+2. `factory.lock` рядом с pipeline: tree-sha256 по файлам конвейера (pipeline.yaml, roles/, templates/, schemas/, artifacts.yaml, budget/models по решению); расхождение с диском → warning, `--strict-lock` → error.
+3. Сверить с doctor-инвариантами: lock — внешний артефакт оператора, doctor на чистом дереве без lock_file должен оставаться зелёным.
+4. Тесты: lock создаётся при совпадении, warning/error при расхождении, отсутствие lock — без изменений поведения.
 5. Обновить `docs/`, `CHANGELOG.md`, `HANDOFF.md`, `PROJECT_STATUS.md`, поднять версию.
 6. `pytest`, `ruff check factory/ tests/`, `factory doctor`.
 7. Отдельный PR → зелёный CI → squash-merge → тег и GitHub Release.
@@ -177,7 +177,7 @@ gh run list --branch main --limit 1
 
 - рабочее дерево чистое;
 - открытых PR нет;
-- 666 тестов проходят;
+- 675 тестов проходят;
 - `ruff` чист;
 - `DOCTOR OK`;
 - последний CI-run на `main` — success.

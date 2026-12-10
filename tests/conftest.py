@@ -18,6 +18,7 @@ def _hidden_factory_env():
     """Hide the operator's FACTORY_* roots for the duration of the block."""
     old_root = os.environ.pop("FACTORY_ROOT", None)
     old_runs = os.environ.pop("FACTORY_RUNS_ROOT", None)
+    old_plugins = os.environ.pop("FACTORY_PLUGINS_DIR", None)
     try:
         yield
     finally:
@@ -25,6 +26,8 @@ def _hidden_factory_env():
             os.environ["FACTORY_ROOT"] = old_root
         if old_runs is not None:
             os.environ["FACTORY_RUNS_ROOT"] = old_runs
+        if old_plugins is not None:
+            os.environ["FACTORY_PLUGINS_DIR"] = old_plugins
 
 
 @pytest.fixture(autouse=True)

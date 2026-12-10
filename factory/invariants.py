@@ -22,7 +22,7 @@ from .config import PACKAGE_ROOT, load_artifacts, load_pipeline
 
 EXPECTED_STAGES = 13
 EXPECTED_ROLES = 22
-EXPECTED_SCHEMAS = 16
+EXPECTED_SCHEMAS = 17
 EXPECTED_TEMPLATES = 39
 
 ERROR = "error"
@@ -114,8 +114,20 @@ def check_invariants(  # noqa: C901
             )
         )
 
+    plugin_roles: set[str] = set()
+    try:
+        from .plugins import discover_plugins
+
+        plugin_roles = {
+            role["id"] for plugin in discover_plugins() for role in plugin["roles"]
+        }
+    except Exception:
+        # A broken plugin already fails load_pipeline above; when a caller
+        # passes a pipeline explicitly, INV-05 below reports roles plainly.
+        plugin_roles = set()
+
     for role, where in sorted(_declared_roles(pipeline).items()):
-        if role not in cards:
+        if role not in cards and role not in plugin_roles:
             findings.append(
                 Finding(
                     "INV-05",

@@ -4,6 +4,28 @@ All notable changes are recorded here. From `1.0.0` the project follows Semantic
 
 ---
 
+## [1.0.40] — 2026-12-10
+
+Задача 3.1: Plugin system — роли из `~/.factory/plugins/` мержатся в pipeline.
+
+### Новое
+
+- **`factory/plugins.py`:** discovery плагинов (`$FACTORY_PLUGINS_DIR` или `~/.factory/plugins/`), валидация `plugin.yaml` новой схемой `plugin.schema.json` (17-я), проверка карточек (существование + внутри каталога плагина). Плагины — данные, код плагинов движком не исполняется.
+- **Мердж в `load_pipeline`** (в fingerprint кеша добавлен fingerprint дерева плагинов): роли → `modes[*].roles` объявленных режимов (`"*"` у enterprise разворачивается), назначения `stages:` → роли стадии и per-mode `stage_roles` overrides. Без каталога pipeline байт-в-байт встроенный. Fail-closed: схема, дубль builtin-роли, карточка вне каталога/отсутствует, чужая роль в назначениях, неизвестные стадия/режим → `ConfigError` при загрузке.
+- **Doctor:** INV-05 не ругается на плагинные роли (карточки валидирует загрузчик плагинов); встроенный реестр `factory/roles/` не меняется. `EXPECTED_SCHEMAS` 16 → 17, счётчики в docs обновлены.
+- **`docs/plugins.md`:** формат, мердж, граница (только роли/назначения; новые стадии/артефакты плагинами не объявляются). Тесты изолированы от окружения: `FACTORY_PLUGINS_DIR` добавлен в скрываемые conftest'ом переменные.
+
+### Тесты
+
+- **`tests/test_plugins.py`** (новый, 9 тестов): мердж в режимы/стадии/overrides, `effective_roles`, ограничение по режимам, отсутствие каталога = builtin pipeline, дубль роли, выход карточки за каталог, отсутствующая карточка, неизвестная стадия, нарушение схемы, doctor без INV-05 на плагинные роли.
+
+### Проверено
+
+- Полный локальный pytest: **675 passed, 0 failed**, coverage 81% (`--cov-fail-under=80`).
+- `ruff`/`mypy` чисты; `factory doctor` → DOCTOR OK (exit 0).
+
+---
+
 ## [1.0.39] — 2026-12-10
 
 Задача 2.5: Brownfield importer — GitHub Issues → задачи прогона.

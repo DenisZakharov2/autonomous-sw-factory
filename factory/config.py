@@ -137,8 +137,8 @@ def validate_against_schema(instance: Any, schema_name: str, label: str) -> None
 
 
 # The validated pipeline and the validated artifact registry, keyed by the
-# file's identity and the mode.
-_PIPELINE_CACHE: OrderedDict[tuple[str, int, int], dict[str, Any]] = OrderedDict()
+# file's identity, the plugins fingerprint and the mode.
+_PIPELINE_CACHE: OrderedDict[Any, dict[str, Any]] = OrderedDict()
 _ARTIFACTS_CACHE: OrderedDict[tuple[tuple[str, int, int], str | None], dict[str, Any]] = (
     OrderedDict()
 )
@@ -173,8 +173,10 @@ def _normalize_gate(gate: dict[str, Any]) -> dict[str, Any]:
 
 
 def load_pipeline() -> dict[str, Any]:
+    from .plugins import apply_plugins, plugins_fingerprint
+
     path = PACKAGE_ROOT / "pipeline.yaml"
-    key = _file_key(path)
+    key = (_file_key(path), plugins_fingerprint())
     cached = _PIPELINE_CACHE.get(key)
     if cached is not None:
         return copy.deepcopy(cached)
@@ -184,6 +186,7 @@ def load_pipeline() -> dict[str, Any]:
     for stage in data.get("stages", []):
         if "gate" in stage:
             stage["gate"] = _normalize_gate(stage["gate"])
+    apply_plugins(data)
     _PIPELINE_CACHE[key] = copy.deepcopy(data)
     while len(_PIPELINE_CACHE) > _CONFIG_CACHE_LIMIT:
         _PIPELINE_CACHE.popitem(last=False)

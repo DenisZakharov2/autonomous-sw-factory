@@ -41,3 +41,23 @@ factory next --run-id nano-todo --runs-root examples     # блоки budget/rel
 factory quarantine verify-lock --lock "$PWD/skills-lock.json" --skills-root "$PWD"
 pytest -q   # tests/test_reliability.py
 ```
+
+## Дополнение: пакет future-patches (v1.0.36)
+
+Следующий пакет аудитора содержал три патча поверх v1.0.35; все проверены
+`git apply --check` и по фактическому коду:
+
+- `--pretty` для reliability check — **отклонён**: `_print_json` уже печатает
+  `indent=2`, флаг был бы пустым дублем.
+- UI-панель (только бэкенд) — **отложена в задачу 2.3**: патч повреждён
+  (неприменим `git apply`), импорт нарушал сортировку ruff, а вызов
+  `reliability_check` без кеша пересчитывал хеш-цепочку на каждый запрос
+  (в `factory/ui/data.py` дорогие секции кешируются); сентинел `ERROR`
+  не входит в enum схемы. Делать вместе с фронтенд-панелью и кешем `_cached`.
+- Метрика `recovery_success_rate` — **реализована исправленно**: исходный
+  патч отбирал несуществующие `event_type` `TASK_REJECTED`/`TASK_ACCEPTED`
+  (реальные: `REWORK` и `TASK_DONE`), патч схемы был повреждён. В v1.0.36
+  метрика считается из уже загруженных событий в `compute_metrics`
+  (задачи с REWORK, дошедшие до TASK_DONE; `null`, если reject'ов не было),
+  схема `metrics.schema.json` дополнена полем `recovery_success_rate`;
+  тесты — `tests/test_metrics_recovery.py` на живом reject→accept флоу.

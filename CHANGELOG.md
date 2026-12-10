@@ -4,6 +4,31 @@ All notable changes are recorded here. From `1.0.0` the project follows Semantic
 
 ---
 
+## [1.0.36] — 2026-12-09
+
+Метрика восстановления задач из пакета `future-patches` независимого аудита — в исправленном виде (исходный патч отбирал несуществующие типы событий; разбор пакета — в конце `docs/reliability-autonomy.md`).
+
+### Новое
+
+- **`recovery_success_rate` в `factory metrics`** (`factory/metrics.py`, схема `metrics.schema.json`): доля задач с хотя бы одним reject (`REWORK`-события), дошедших позже до accepted (`TASK_DONE`). Считается из уже загруженных событий журнала; `null`, если rejected задач не было. Только задачи: гейт-реджекты — стадийный rework, не восстановление задачи. Поле в схеме опционально: обязательность сломала бы `verify` на прошлых прогонах с сохранённым `metrics.json` без него (вычисление всегда пишет поле).
+
+### Отклонено из того же пакета
+
+- `--pretty` для `factory reliability check` — `_print_json` уже печатает с `indent=2`.
+- UI-панель reliability/budget (бэкенд-патч) — в задачу 2.3: патч неприменим, без кеша `_cached` и без фронтенда; делать целиком там.
+
+### Тесты
+
+- **`tests/test_metrics_recovery.py`** (новый, 3 теста): нет reject'ов → `null`; одна восстановлена из двух rejected → `0.5`; единственная recovered → `1.0`. Флоу — настоящий reject→accept движка с верификационным отчётом.
+
+### Проверено
+
+- Полный локальный pytest: **648 passed, 0 failed**, coverage 81% (`--cov-fail-under=80`).
+- `ruff check factory/ tests/` и `mypy` чисты; `factory doctor` → DOCTOR OK.
+- Эталонный прогон `examples/nano-todo` проходит `verify` без перегенерации его `metrics.json` (поле опционально в схеме).
+
+---
+
 ## [1.0.35] — 2026-12-09
 
 Надёжность и автономность по предложениям независимого аудита: read-only проверка согласованности, бюджет в work order, производный acceptance-статус и первый репозиторный verified-скилл. Детали и обоснованные отклонения — `docs/reliability-autonomy.md`.

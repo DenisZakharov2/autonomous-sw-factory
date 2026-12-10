@@ -1,10 +1,10 @@
 # PROJECT_STATUS — снимок состояния проекта
 
 **Дата снимка:** 2026-12-09  
-**Версия:** 1.0.35 (в ветке `feat/reliability-autonomy`; в main — v1.0.34)  
-**Коммит `main`:** `7d4a9ca` (`build: include TECHNICAL_README.md in sdist`)  
-**Последний релиз:** [v1.0.34](https://github.com/DenisZakharov2/autonomous-sw-factory/releases/tag/v1.0.34)  
-**Состояние репозитория:** поверх v1.0.34 — PR по независимому аудиту 2026-12-09 (reliability check, бюджет/recovery в work order, acceptance status, скилл reliability-autonomy; `docs/reliability-autonomy.md`).
+**Версия:** 1.0.36 (в ветке `feat/recovery-metric`; в main — v1.0.35)  
+**Коммит `main`:** `4b05f7d` (`feat: reliability check, budget/recovery blocks, acceptance status, verified skill (v1.0.35) (#12)`)  
+**Последний релиз:** [v1.0.35](https://github.com/DenisZakharov2/autonomous-sw-factory/releases/tag/v1.0.35)  
+**Состояние репозитория:** поверх v1.0.35 (PR #12 смержен, CI main — success) — ветка `feat/recovery-metric`: метрика `recovery_success_rate` из пакета future-patches в исправленном виде (`docs/reliability-autonomy.md`, раздел про пакет).
 
 > Это снимок «как есть» на указанную дату. Плановый документ — `HANDOFF.md`, история изменений — `CHANGELOG.md`.
 
@@ -77,7 +77,7 @@
 
 | Проверка | Результат |
 |---|---|
-| Локальный pytest | **645/645 passed**, 2026-12-09 |
+| Локальный pytest | **648/648 passed**, 2026-12-10 |
 | Pytest из распакованного sdist | не перепроверялся после v1.0.33 |
 | Ruff | `ruff check factory/ tests/` — чисто |
 | Doctor | `factory doctor` → `DOCTOR OK` |
@@ -177,7 +177,7 @@ gh run list --branch main --limit 1
 
 - рабочее дерево чистое;
 - открытых PR нет;
-- 645 тестов проходят;
+- 648 тестов проходят;
 - `ruff` чист;
 - `DOCTOR OK`;
 - последний CI-run на `main` — success.

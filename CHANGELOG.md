@@ -4,6 +4,28 @@ All notable changes are recorded here. From `1.0.0` the project follows Semantic
 
 ---
 
+## [1.0.42] — 2026-12-11
+
+Задача 3.2: Pipeline pinning — `factory.lock` с tree-sha256 по файлам определения конвейера.
+
+### Новое
+
+- **`factory/pinning.py`:** per-file sha256 (CRLF → LF нормализация, как в хеше каталога скилла; симлинки в запиненном дереве запрещены) по `pipeline.yaml`, `artifacts.yaml`, `budget.yaml`, `models.yaml` и деревьям `roles/`, `templates/`, `schemas/`; tree-sha256 поверх отсортированных `path\0hash` записей. Python-код не пинится (его трекают версия пакета/VCS).
+- **CLI `factory lock generate|check [--lock PATH]`** (34-я команда): generate пишет лок (по умолчанию `factory/factory.lock`) и печатает `{status, lock_path, tree_sha256, files}`; check возвращает `{status: ok|absent|mismatch|invalid, problems, …}` с построчными `changed:`/`added:`/`removed:` и exit 1 при mismatch/invalid. Схема лока — `factory-lock.schema.json` (18-я), `EXPECTED_SCHEMAS` 17 → 18.
+- **Doctor INV-09:** лока нет — находки нет (чистое дерево без `factory.lock` зелёно, как раньше); расхождение с диском — warning; битый/несхемный лок — error. `factory doctor --strict-lock` повышает расхождение до ошибки без полного `--strict`.
+- **`docs/pinning.md`:** что пинится, команды, таблица поведения doctor, граница (лок — артефакт оператора, движок не перегенерирует его сам).
+
+### Тесты
+
+- **`tests/test_pinning.py`** (новый, 10 тестов): покрытие ровно запиненного дерева и детерминированность; write→check ok; отсутствие лока не проблема; changed/added/removed + INV-09 warning; CRLF-чекаут сходится; битый лок — INV-09 error; симлинк запрещён; `doctor --strict-lock` промоутит INV-09; CLI generate/check roundtrip на настоящем дереве и absent-check.
+
+### Проверено
+
+- Полный локальный pytest: **698 passed, 0 failed**.
+- `ruff check factory/ tests/` и `mypy` (строгий скоуп конфига) чисты; `factory doctor` и `factory doctor --strict-lock` на чистом дереве без лока → DOCTOR OK (exit 0).
+
+---
+
 ## [1.0.41] — 2026-12-11
 
 Задача 2.7 и оставшиеся отложенные пункты независимого аудита 2026-12-09: autonomy level (множитель attempt-лимитов), паттерн `approved_by` в локе скиллов, `--pretty` у reliability check. Разбор всех вердиктов — `docs/reliability-autonomy.md` (дополнение v1.0.41).

@@ -20,6 +20,7 @@ from . import (
     index,
     init,
     knowledge,
+    lock,
     log,
     metrics,
     models,
@@ -76,4 +77,5 @@ COMMANDS = [
     reliability,
     acceptance,
     knowledge,
+    lock,
 ]

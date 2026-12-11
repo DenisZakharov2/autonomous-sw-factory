@@ -7,6 +7,7 @@
         "--help",
         "--json",
         "--strict",
+        "--strict-lock",
         "-h"
       ],
       "positionals": [],
@@ -613,6 +614,25 @@
         }
       ],
       "handler": "cmd_knowledge"
+    },
+    {
+      "name": "lock",
+      "help": "pipeline pinning (factory.lock tree hash)",
+      "options": [
+        "--help",
+        "-h"
+      ],
+      "positionals": [
+        {
+          "name": "lock_command",
+          "nargs": "A...",
+          "choices": [
+            "generate",
+            "check"
+          ]
+        }
+      ],
+      "handler": "cmd_lock"
     }
   ]
 }

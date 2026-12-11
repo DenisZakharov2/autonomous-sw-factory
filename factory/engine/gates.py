@@ -22,6 +22,7 @@ from ..paths import validate_task_id
 from ..pipeline import effective_roles
 from ..policies import evaluate_policies
 from ..state import (
+    effective_max_attempts,
     find_stage,
     gate_record,
     load_state,
@@ -466,9 +467,14 @@ def gate_reject(  # noqa: RET503
         gate["attempts"] += 1
         
         budget = load_budget()
-        max_attempts = min(
-            int(stage.get("max_attempts", budget["default_max_attempts"])),
-            int(budget["max_veto_retries"]),
+        # The autonomy level widens the rework loop before escalation; it
+        # never touches approvers, required approvals or human gates.
+        max_attempts = effective_max_attempts(
+            state,
+            min(
+                int(stage.get("max_attempts", budget["default_max_attempts"])),
+                int(budget["max_veto_retries"]),
+            ),
         )
         if gate["attempts"] >= max_attempts:
             exhausted = str(budget.get("on_attempts_exhausted", "escalate"))

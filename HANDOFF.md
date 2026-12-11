@@ -1,7 +1,7 @@
 # Handoff — план работ и развития Autonomous Software Factory
 
-**Версия репозитория:** 1.0.40
-**Статус:** актуальный план разработки (Фаза 1 завершена: задачи 1.1–1.7; Фаза 2: задачи 2.1–2.2, 2.6)  
+**Версия репозитория:** 1.0.41
+**Статус:** актуальный план разработки (Фаза 1 завершена: задачи 1.1–1.7; Фаза 2: задачи 2.1–2.7)  
 **Авторы:** пользователь + Hermes Agent (совместно, без подрядчиков)  
 **Режим:** не торопимся, но системно и постоянно
 
@@ -58,7 +58,7 @@
 | `factory/ui/static/index.html` | 2636 строк inline JS + CSS | CSP содержит `unsafe-inline` | Готово (v1.0.30) |
 | `factory/engine/gates.py` | Есть | Мульти-аппрувер + rework-цикл без обхода эскалации | **Готово (v1.0.32)** |
 | `factory/verify.py` vs `factory/engine/verification.py` | Дублирование | Неизвестен source of truth | Не начато |
-| Тесты | 675/675 зелёны | Полный локальный прогон 2026-12-10 (v1.0.40); CI — после пуша | Обновлено |
+| Тесты | 688/688 зелёны | Полный локальный прогон 2026-12-11 (v1.0.41); CI — после пуша | Обновлено |
 | JTI-токены для гейтов | Внедрены | `FACTORY_APPROVAL_KEY`required, spent JTI store | Есть |
 | Credential proxy | Есть | E2E интеграционные тесты созданы | Есть |
 
@@ -92,7 +92,7 @@
 | 2.4 | Knowledge base — индекс `index.jsonl`, поиск по прошлым lessons-learned | Аудит раздел 12, стратегия направление C | **Готово (v1.0.38).** `factory/knowledge.py`: буллеты `lessons-learned.md` всех прогонов (`worked`/`improve`) → `index.jsonl` в кэше (`~/.cache/factory/knowledge/`), BM25-поиск переиспользует `factory/retrieval.py`; CLI `factory knowledge build|search [--json]` (автосборка индекса при отсутствии); `docs/knowledge-base.md`; подача в промпт ролей — отдельная задача поверх индекса. |
 | 2.5 | Brownfield importer — импорт из GitHub Issues в `tasks/TASK-GH-NNN/` | Аудит раздел 13, стратегия направление C | **Готово (v1.0.39).** `factory/gh_import.py` + `factory task import-issues` (`--from-file`|`--repo` взаимоисключающе): issue → `TASK-GH-NNN` через `_import_plan_state`, `meta.json` + deliverable-скелет, идемпотентный реимпорт, пропуски с причинами; только brownfield; `docs/brownfield-importer.md`. |
 | 2.6 | Reliability & budget в work order — `factory reliability check`, блоки `budget`/`reliability`/`recovery` в `factory next`, `factory acceptance status`, скилл `reliability-autonomy` в `skills/verified/` | Независимый аудит 2026-12-09 (`SW-Factory-Code-Review-and-Reliability-Skill.md`, proposals 01–05) | **Готово (v1.0.35).** Read-only проверка цепочки/якоря/артефактов/deliverable/бюджета (16-я схема `reliability-check.schema.json`); `remaining_pct` минимумом по измеренным размерностям, `budget_low` < 15%, неизмеренное — `null`; acceptance-статус производный от `acceptance.md`. Отклонения аудитора (авто-recover в обход human reset, счётчик в `next`, прогноз стоимости, `parallel_group`, marketplace) — с обоснованием в `docs/reliability-autonomy.md`. |
-| 2.7 | Autonomy level (design) — attempt-множитель `strict/balanced/aggressive` в `reject_task`/`gate_reject` | Независимый аудит 2026-12-09, proposal 01 | Отложено: сначала сверить противоречащие числа аудитора (3 попытки vs 2 retry / nano-only), спроектировать множитель лимитов; хранить поле в `state.json` до появления поведения нельзя (мёртвая конфигурация). |
+| 2.7 | Autonomy level (design) — attempt-множитель `strict/balanced/aggressive` в `reject_task`/`gate_reject` | Независимый аудит 2026-12-09, proposal 01 | **Готово (v1.0.41).** Противоречивые числа аудитора сведены в множитель от заданной базы: `strict` ×1 (по умолчанию, прежнее поведение), `balanced` ×2, `aggressive` ×3 только в `nano`. Уровень замораживается в `state.json` при `factory init --autonomy-level` (поле опционально в схеме — старые прогоны читаются как `strict`) и применяется в обоих энфорсерах attempt-лимитов (`reject_task`, `gate_reject` поверх min(stage, veto-cap)); гейты, аппруверы и `blocked` не меняются — авто-recover из эскалации по-прежнему отклонён. `factory budget --run-id` показывает уровень и множитель, blocked work order цитирует эффективное значение в `recovery.max_attempts`. |
 
 ### Фаза 3 — Платформа (месяцы 5–6+)
 

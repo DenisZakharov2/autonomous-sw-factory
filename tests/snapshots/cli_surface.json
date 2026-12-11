@@ -45,6 +45,7 @@
       "name": "init",
       "help": "create a new isolated run",
       "options": [
+        "--autonomy-level",
         "--force",
         "--help",
         "--idea",

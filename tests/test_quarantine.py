@@ -164,3 +164,51 @@ def test_cli_quarantine_logs_skill_install(tmp_path, monkeypatch):
     assert installs[0]["verdict"]["status"] == "DRAFT"
     assert installs[0]["stage"] == "s15_quarantine"
     assert entry["sha256"][:12] in installs[0]["action"]
+
+
+def test_approved_by_must_name_a_human_or_the_scanner():
+    from factory.errors import QuarantineError
+    from factory.quarantine import validate_approved_by
+
+    assert validate_approved_by("human:auditor") == "human:auditor"
+    assert validate_approved_by("human:maintainer-1") == "human:maintainer-1"
+    assert validate_approved_by("auto:skillspector") == "auto:skillspector"
+    for bad in ("maintainer", "human:", "auto:other", "HUMAN:x", "", "robot:bender"):
+        with pytest.raises(QuarantineError, match="approved_by"):
+            validate_approved_by(bad)
+
+
+def test_bad_approved_by_fails_before_the_scan_runs(tmp_path):
+    from factory.errors import QuarantineError
+
+    skill = make_skill(tmp_path)
+    calls: list = []
+
+    def runner(command, **kwargs):  # noqa: ARG001
+        calls.append(command)
+        raise AssertionError("scanner must not run for an invalid approver")
+
+    with pytest.raises(QuarantineError, match="approved_by"):
+        quarantine_skill(
+            skill, name="demo", pack="local", commit="local", license="MIT",
+            lock_path=tmp_path / "skills-lock.json", approved_by="maintainer",
+            runner=runner,
+        )
+    assert calls == []
+
+
+def test_lock_schema_rejects_a_nonconforming_approved_by(tmp_path):
+    from factory.errors import ConfigError
+
+    skill = make_skill(tmp_path)
+    lock = tmp_path / "skills-lock.json"
+    quarantine_skill(
+        skill, name="demo", pack="local", commit="local", license="MIT",
+        lock_path=lock, runner=fake_runner(report()),
+    )
+    data = json.loads(lock.read_text(encoding="utf-8"))
+    data["skills"][0]["approved_by"] = "maintainer"
+    lock.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    with pytest.raises(ConfigError):
+        load_lock(lock)
+    assert verify_lock(lock, tmp_path)  # surfaced as a verification error, not a crash

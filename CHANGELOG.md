@@ -4,6 +4,30 @@ All notable changes are recorded here. From `1.0.0` the project follows Semantic
 
 ---
 
+## [1.0.41] — 2026-12-11
+
+Задача 2.7 и оставшиеся отложенные пункты независимого аудита 2026-12-09: autonomy level (множитель attempt-лимитов), паттерн `approved_by` в локе скиллов, `--pretty` у reliability check. Разбор всех вердиктов — `docs/reliability-autonomy.md` (дополнение v1.0.41).
+
+### Новое
+
+- **Autonomy level:** `factory init --autonomy-level strict|balanced|aggressive` (по умолчанию `strict` ×1 — прежнее поведение). `balanced` ×2, `aggressive` ×3 только в `nano`; противоречие чисел аудитора сведено в множитель от заданной базы. Уровень замораживается в `state.json` (опциональное поле схемы — старые прогоны без него читаются как `strict`), применяется в `reject_task` и `gate_reject` (поверх min(stage, veto-cap)), пишется в INIT-событие. Невалидные комбинации отклоняются до создания прогона. Гейты, аппруверы, JTI и `action: blocked` не меняются — авто-recover из эскалации по-прежнему отклонён; blocked work order цитирует эффективное значение (`recovery.max_attempts` + `recovery.autonomy_level` в схеме work order), `factory budget --run-id` показывает уровень и множитель.
+- **`approved_by`:** схема лока скиллов требует `human:<id>` или `auto:skillspector`; `validate_approved_by` в карантине отказывает до скана. Локи с иными историческими форматами аппрувера перестанут валидироваться (переписать в одну из двух форм) — это ужесточение против отчёта §2.1.2.
+- **`factory reliability check --pretty`:** принят как явный совместимый флаг (future-patch 01); вывод и так печатался с `indent=2`, байт-в-байт тот же.
+- **Скилл `reliability-autonomy`:** протокол `autonomy-gates.md` обновлён под autonomy level и пересканирован штатным карантином (`SAFE/LOW`, complete, coverage 100, `--no-llm`); `skills-lock.json` и `verify-lock` обновлены.
+
+### Тесты
+
+- **`tests/test_autonomy_level.py`** (новый, 10 тестов): strict по умолчанию и запись в INIT; balanced ×2 на задачах (6-й reject) и на гейте (6 попыток при базе 3); aggressive ×3 и nano-only с отказом до создания каталогов; неизвестный уровень; прогон без поля = strict; blocked work order с эффективным лимитом и `action: blocked`; CLI init/budget; `--pretty` = обычный вывод.
+- **`tests/test_quarantine.py`** (+3): `validate_approved_by` принимает/отклоняет формы, плохой аппрувер не запускает скан, схема лока отклоняет неконформный `approved_by`.
+
+### Проверено
+
+- Полный локальный pytest: **688 passed, 0 failed**.
+- `ruff check factory/ tests/` и `mypy` (строгий скоуп конфига) чисты; `factory doctor` → DOCTOR OK; `factory quarantine verify-lock` — OK после перескана скилла.
+- Эталон `examples/nano-todo` (state без `autonomy_level`) проходит прежние проверки без перегенерации.
+
+---
+
 ## [1.0.40] — 2026-12-10
 
 Задача 3.1: Plugin system — роли из `~/.factory/plugins/` мержатся в pipeline.

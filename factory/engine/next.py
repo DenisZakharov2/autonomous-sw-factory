@@ -148,8 +148,9 @@ def _decorate_work_order(
     (regenerate artifacts, fix the deliverable, re-run verify) while the
     human decides; attempt counters are the engine's existing ones.
     """
-    from ..config import load_budget
+    from ..config import load_budget, load_pipeline
     from ..reliability import RECOMMENDED_CHECKS, budget_block
+    from ..state import autonomy_level_of, effective_max_attempts
 
     try:
         order["budget"] = budget_block(run_id, root=root)
@@ -175,18 +176,31 @@ def _decorate_work_order(
     }
     if order.get("action") == "blocked":
         state = load_state(safe_run_dir(run_id, root))
+        budget = load_budget()
         task_id = order.get("task_id")
         if task_id and task_id in state.get("tasks", {}):
             attempts = int(state["tasks"][task_id].get("attempts") or 0)
+            base_attempts = int(budget["default_max_attempts"])
         else:
             gate = order.get("gate") or {}
             record = (state.get("gate_status") or {}).get(str(gate.get("id")), {})
             attempts = int(record.get("attempts") or 0)
+            stage = next(
+                (s for s in load_pipeline()["stages"] if s["id"] == order.get("stage")),
+                {},
+            )
+            # Same base the gate enforcer uses, then the autonomy multiplier:
+            # the hint must quote the limit that actually escalated the run.
+            base_attempts = min(
+                int(stage.get("max_attempts", budget["default_max_attempts"])),
+                int(budget["max_veto_retries"]),
+            )
         order["recovery"] = {
-            "max_attempts": int(load_budget()["default_max_attempts"]),
+            "max_attempts": effective_max_attempts(state, base_attempts),
             "current_attempt": attempts,
             "allowed_actions": ["regenerate_artifact", "fix_deliverable", "rerun_verify"],
             "human_action_required": True,
+            "autonomy_level": autonomy_level_of(state),
         }
     return order
 

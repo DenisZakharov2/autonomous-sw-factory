@@ -11,7 +11,13 @@ from ..errors import RunError
 from ..journal import record_event, run_lock
 from ..paths import run_dir as safe_run_dir
 from ..paths import runs_root, validate_run_id
-from ..state import load_state, new_state, save_state
+from ..state import (
+    AUTONOMY_MULTIPLIERS,
+    load_state,
+    new_state,
+    save_state,
+    validate_autonomy_level,
+)
 from .common import _model_for
 
 
@@ -30,11 +36,15 @@ def init_run(
     root: str | Path | None = None,
     force: bool = False,
     idea: str | None = None,
+    autonomy_level: str = "strict",
 ) -> tuple[Path, dict[str, Any], dict[str, Any]]:
     validate_run_id(run_id)
     pipeline = load_pipeline()
     if mode not in pipeline["modes"]:
         raise RunError(f"unknown mode {mode!r}; choose from {sorted(pipeline['modes'])}")
+    # Validate before any directory is created or archived: an illegal
+    # combination (aggressive outside nano) must leave no half-run behind.
+    validate_autonomy_level(mode, autonomy_level)
     base = runs_root(root)
     target = safe_run_dir(run_id, base)
     if target.exists() and any(target.iterdir()):
@@ -54,7 +64,7 @@ def init_run(
         (target / "idea.md").write_text(idea.strip() + "\n", encoding="utf-8")
     model = _model_for("00-orchestrator", "tier-3-frontier")
     with run_lock(target):
-        state = new_state(run_id, mode, pipeline)
+        state = new_state(run_id, mode, pipeline, autonomy_level=autonomy_level)
         event = record_event(
             target,
             state,
@@ -64,7 +74,10 @@ def init_run(
             event_type="INIT",
             why="Explicit human init command",
             for_what=f"Create isolated run {run_id} in mode {mode}",
-            action=f"Initialised runs/{run_id}, state.json and blackbox.jsonl",
+            action=(
+                f"Initialised runs/{run_id}, state.json and blackbox.jsonl "
+                f"(autonomy_level={autonomy_level}, attempts x{AUTONOMY_MULTIPLIERS[autonomy_level]})"
+            ),
             verdict_status="INIT_OK",
             verified_by="00-orchestrator",
             model_tier=model["tier"],

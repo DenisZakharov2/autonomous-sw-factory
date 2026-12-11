@@ -5,7 +5,7 @@ import argparse
 
 from ...config import load_budget, load_pipeline
 from ...paths import run_dir as safe_run_dir
-from ...state import load_state
+from ...state import autonomy_level_of, autonomy_multiplier, load_state
 from ..common import _print_json, _runs_root
 
 
@@ -26,6 +26,8 @@ def cmd_budget(args: argparse.Namespace) -> int:
     if args.run_id:
         state = load_state(safe_run_dir(args.run_id, _runs_root(args)))
         payload["mode"] = state["mode"]
+        payload["autonomy_level"] = autonomy_level_of(state)
+        payload["autonomy_multiplier"] = autonomy_multiplier(state)
         payload["mode_budget"] = pipeline["modes"][state["mode"]].get("budget")
         payload["attempts_used"] = {
             "gates": {

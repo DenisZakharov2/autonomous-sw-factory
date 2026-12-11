@@ -1,10 +1,10 @@
 # PROJECT_STATUS — снимок состояния проекта
 
-**Дата снимка:** 2026-12-10  
-**Версия:** 1.0.40 (в ветке `feat/plugins`; в main — v1.0.39)  
-**Коммит `main`:** `edb3a7e` (`feat: brownfield importer GitHub Issues -> TASK-GH tasks (v1.0.39) (#16)`)  
-**Последний релиз:** [v1.0.39](https://github.com/DenisZakharov2/autonomous-sw-factory/releases/tag/v1.0.39)  
-**Состояние репозитория:** поверх v1.0.39 (PR #16 смержен, CI main — success) — ветка `feat/plugins`: роли из `~/.factory/plugins/` мержатся в pipeline в `load_pipeline`.
+**Дата снимка:** 2026-12-11  
+**Версия:** 1.0.41 (в ветке `feat/autonomy-level`; в main — v1.0.40)  
+**Коммит `main`:** `e8f228e` (`feat: plugin system - roles from ~/.factory/plugins merge into pipeline (v1.0.40) (#17)`)  
+**Последний релиз:** [v1.0.40](https://github.com/DenisZakharov2/autonomous-sw-factory/releases/tag/v1.0.40)  
+**Состояние репозитория:** поверх v1.0.40 (PR #17 смержен, CI main — success) — ветка `feat/autonomy-level`: autonomy level закрывает отложенную задачу 2.7 независимого аудита.
 
 > Это снимок «как есть» на указанную дату. Плановый документ — `HANDOFF.md`, история изменений — `CHANGELOG.md`.
 
@@ -18,8 +18,8 @@
 - **Multi-approver gates завершён (v1.0.31):** `approvers[]`, `required_approvals`, частичные аппрувы, JTI, reset с сохранением attempts.
 - **Rework-цикл исправлен (v1.0.32):** повторные reject'ы при доработке снова считаются, fresh PASS открывает новый цикл аппрува, старые аппрувы не переносятся; 4 упавших теста 1.0.31 починены без ослабления инвариантов.
 - **Backup/Restore завершён (v1.0.33):** подписанные бандлы, `factory backup`/`factory restore`, 11 тестов, `docs/backup-restore.md`.
-- **Последний опубликованный релиз:** `v1.0.34`; ветка `feat/reliability-autonomy` (v1.0.35) — по независимому аудиту 2026-12-09, см. `docs/reliability-autonomy.md`.
-- **Что сделать дальше по плану:** Фаза 3, задача 3.2 — Pipeline pinning (`factory.lock` с tree-sha256). Фаза 2 закрыта, кроме отложенной дизайн-задачи 2.7 (autonomy level).
+- **Последний опубликованный релиз:** `v1.0.40`; ветка `feat/autonomy-level` (v1.0.41) закрывает отложенные пункты независимого аудита 2026-12-09 — autonomy level (задача 2.7), паттерн `approved_by` в локе скиллов и `--pretty` у reliability check, см. `docs/reliability-autonomy.md`.
+- **Что сделать дальше по плану:** Фаза 3, задача 3.2 — Pipeline pinning (`factory.lock` с tree-sha256). Фазы 1–2 закрыты полностью.
 
 ---
 
@@ -77,7 +77,7 @@
 
 | Проверка | Результат |
 |---|---|
-| Локальный pytest | **675/675 passed**, 2026-12-10 |
+| Локальный pytest | **688/688 passed**, 2026-12-11 |
 | Pytest из распакованного sdist | не перепроверялся после v1.0.33 |
 | Ruff | `ruff check factory/ tests/` — чисто |
 | Doctor | `factory doctor` → `DOCTOR OK` |
@@ -143,7 +143,7 @@
 
 **Задача 3.2 — Pipeline pinning: `factory.lock` с tree-sha256.**
 
-Задачи 3.1 завершена (v1.0.40: плагины мержатся в `load_pipeline`); фазы 1–2 закрыты кроме отложенной 2.7. Следующая — Pipeline pinning.
+Задачи 3.1 завершена (v1.0.40: плагины мержатся в `load_pipeline`), задача 2.7 закрыта в v1.0.41 (autonomy level); фазы 1–2 закрыты полностью. Следующая — Pipeline pinning.
 
 Порядок работы:
 
@@ -177,7 +177,7 @@ gh run list --branch main --limit 1
 
 - рабочее дерево чистое;
 - открытых PR нет;
-- 675 тестов проходят;
+- 688 тестов проходят;
 - `ruff` чист;
 - `DOCTOR OK`;
 - последний CI-run на `main` — success.

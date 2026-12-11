@@ -103,7 +103,10 @@ def test_crlf_checkout_still_matches(tmp_path):
     root = _tiny_package(tmp_path)
     write_lock(root / "factory.lock", build_lock(root))
     target = root / "roles" / "00-x.md"
-    target.write_bytes(target.read_bytes().replace(b"\n", b"\r\n"))
+    # Normalise first: on Windows write_text already emits CRLF, so a naive
+    # \n -> \r\n replace would produce \r\r\n and hash differently.
+    lf = target.read_bytes().replace(b"\r\n", b"\n")
+    target.write_bytes(lf.replace(b"\n", b"\r\n"))
     assert check_lock(root)["status"] == "ok"
 
 

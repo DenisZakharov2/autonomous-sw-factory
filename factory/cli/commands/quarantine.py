@@ -85,7 +85,11 @@ def register(sub: argparse._SubParsersAction) -> None:
     parser.add_argument("--skills-root")
     parser.add_argument("--run-id", help="write a SKILL_INSTALL event to this run")
     parser.add_argument("--runs-root")
-    parser.add_argument("--approved-by", default="auto:skillspector")
+    parser.add_argument(
+        "--approved-by",
+        default="auto:skillspector",
+        help="lock approver: 'human:<id>' or 'auto:skillspector' (enforced by the lock schema)",
+    )
     parser.add_argument("--scanner", default="skillspector")
     parser.add_argument("--min-coverage", type=float, default=95.0)
     parser.add_argument("--no-llm", action="store_true")

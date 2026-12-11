@@ -35,7 +35,7 @@
               "scanned_at": {"type": "string", "minLength": 1}
             }
           },
-          "approved_by": {"type": "string", "minLength": 1}
+          "approved_by": {"type": "string", "pattern": "^(human:[a-zA-Z0-9_-]+|auto:skillspector)$"}
         }
       }
     }

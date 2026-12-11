@@ -44,6 +44,14 @@
         "role"
       ]
     },
+    "autonomy_level": {
+      "type": "string",
+      "enum": [
+        "strict",
+        "balanced",
+        "aggressive"
+      ]
+    },
     "current_stage": {
       "type": [
         "string",

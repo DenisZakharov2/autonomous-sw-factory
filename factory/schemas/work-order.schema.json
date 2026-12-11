@@ -63,7 +63,8 @@
         "max_attempts": {"type": "integer"},
         "current_attempt": {"type": "integer"},
         "allowed_actions": {"type": "array", "items": {"type": "string"}},
-        "human_action_required": {"type": "boolean"}
+        "human_action_required": {"type": "boolean"},
+        "autonomy_level": {"type": "string", "enum": ["strict", "balanced", "aggressive"]}
       }
     },
     "next_command": {"type": "string"}

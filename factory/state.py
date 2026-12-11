@@ -15,8 +15,58 @@ STAGE_STATUSES = {"pending", "in_progress", "review", "accepted", "blocked", "es
 GATE_STATUSES = {"pending", "approved", "rejected", "needs_human"}
 TASK_STATUSES = {"pending", "in_progress", "blocked", "review", "accepted", "escalated"}
 
+# Autonomy level (independent-audit proposal 01, HANDOFF task 2.7) as an
+# attempt-limit multiplier — the sound core of the proposal, without its
+# auto-recover-from-`blocked` part: `strict` is the historical behaviour,
+# `balanced`/`aggressive` only let the verifier's rework loop run longer
+# before escalating to a human. Gates, approvers and the `blocked` action
+# are unchanged. `aggressive` is nano-only (audit report §4); the numbers
+# are reconciled here: proposal 01 said "3 attempts", §4 said "balanced =
+# up to 2 retries" — as a multiplier on the configured base limit that is
+# balanced x2, aggressive x3. The level is frozen in state.json at init;
+# runs created before it existed have no field and read as `strict`.
+AUTONOMY_LEVELS = ("strict", "balanced", "aggressive")
+AUTONOMY_MULTIPLIERS = {"strict": 1, "balanced": 2, "aggressive": 3}
 
-def new_state(run_id: str, mode: str, pipeline: dict[str, Any]) -> dict[str, Any]:
+
+def validate_autonomy_level(mode: str, level: str) -> str:
+    if level not in AUTONOMY_MULTIPLIERS:
+        raise RunError(
+            f"unknown autonomy level {level!r}; choose from {sorted(AUTONOMY_MULTIPLIERS)}"
+        )
+    if level == "aggressive" and mode != "nano":
+        raise RunError("autonomy level 'aggressive' is only allowed in nano mode")
+    return level
+
+
+def autonomy_level_of(state: dict[str, Any]) -> str:
+    level = state.get("autonomy_level") or "strict"
+    if level not in AUTONOMY_MULTIPLIERS:
+        raise RunError(f"unknown autonomy level {level!r} in state.json")
+    return str(level)
+
+
+def autonomy_multiplier(state: dict[str, Any]) -> int:
+    return AUTONOMY_MULTIPLIERS[autonomy_level_of(state)]
+
+
+def effective_max_attempts(state: dict[str, Any], base: int) -> int:
+    """Attempt limit for a run: configured base times the autonomy multiplier.
+
+    A base of 0 stays 0 (an explicitly configured no-retry limit is not
+    widened by the level).
+    """
+    return int(base) * autonomy_multiplier(state)
+
+
+def new_state(
+    run_id: str,
+    mode: str,
+    pipeline: dict[str, Any],
+    *,
+    autonomy_level: str = "strict",
+) -> dict[str, Any]:
+    validate_autonomy_level(mode, autonomy_level)
     stages = pipeline["stages"]
     stage_status = {stage["id"]: "pending" for stage in stages}
     gate_status = {
@@ -63,6 +113,7 @@ def new_state(run_id: str, mode: str, pipeline: dict[str, Any]) -> dict[str, Any
         # and every TASK_DONE.  Historical runs have no such field, and their
         # journals keep validating exactly as they were written.
         "verification_policy": "role",
+        "autonomy_level": autonomy_level,
         "current_stage": start,
         "stage_status": stage_status,
         "gate_status": gate_status,
@@ -275,7 +326,7 @@ def reject_task(
     task = get_task(state, task_id)
     if max_attempts is None:
         max_attempts = int(load_budget()["default_max_attempts"])
-    limit = int(max_attempts)
+    limit = effective_max_attempts(state, int(max_attempts))
     task["attempts"] += 1
     task["status"] = "escalated" if task["attempts"] >= limit else "pending"
     task["lease"] = None
@@ -301,8 +352,10 @@ def gate_record(state: dict[str, Any], stage: dict[str, Any], *, status: str, de
     return gate
 
 
-def initialise_pipeline_state(run_dir: Path, run_id: str, mode: str) -> dict[str, Any]:
+def initialise_pipeline_state(
+    run_dir: Path, run_id: str, mode: str, *, autonomy_level: str = "strict"
+) -> dict[str, Any]:
     pipeline = load_pipeline()
-    state = new_state(run_id, mode, pipeline)
+    state = new_state(run_id, mode, pipeline, autonomy_level=autonomy_level)
     save_state(run_dir, state)
     return state

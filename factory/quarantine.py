@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import tempfile
 from collections.abc import Callable
@@ -28,6 +29,23 @@ ESCALATE_HUMAN = "ESCALATE_HUMAN"
 BLOCK_INCOMPLETE = "BLOCK_INCOMPLETE"
 BLOCK_RETRY = "BLOCK_RETRY"
 REJECT_AND_PURGE = "REJECT_AND_PURGE"
+
+# `approved_by` in the lock must name who allowed the skill in: a human
+# approver (`human:<id>`) or the scanner's own auto-allow
+# (`auto:skillspector`). Mirrored by the pattern in
+# `schemas/skills-lock.schema.json`; enforced here too so a bad value fails
+# before a scan is spent, with a message that says what to fix. Locks with
+# any other historical format no longer validate — rewrite the approver to
+# one of the two forms above.
+APPROVED_BY_RE = re.compile(r"^(human:[a-zA-Z0-9_-]+|auto:skillspector)$")
+
+
+def validate_approved_by(approved_by: str) -> str:
+    if not APPROVED_BY_RE.match(approved_by or ""):
+        raise QuarantineError(
+            f"approved_by must be 'human:<id>' or 'auto:skillspector', got {approved_by!r}"
+        )
+    return approved_by
 
 
 @dataclass
@@ -166,6 +184,7 @@ def make_lock_entry(
     result: ScanResult,
     approved_by: str,
 ) -> dict[str, Any]:
+    validate_approved_by(approved_by)
     return {
         "name": name,
         "pack": pack,
@@ -291,6 +310,7 @@ def quarantine_skill(
     no_llm: bool = False,
     runner: Callable[..., subprocess.CompletedProcess] | None = None,
 ) -> tuple[str, ScanResult, dict[str, Any] | None]:
+    validate_approved_by(approved_by)
     exit_code, result, _ = scan_skill(
         skill_dir, scanner=scanner, min_coverage=min_coverage, no_llm=no_llm, runner=runner
     )

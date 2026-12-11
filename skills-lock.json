@@ -6,7 +6,7 @@
       "pack": "local",
       "commit": "local",
       "path": "skills/verified/reliability-autonomy",
-      "sha256": "942c434f65962dd3ea3494dd14bb6b178f1dea986cc0d04b28fdf1805d0c09cb",
+      "sha256": "b845f081594a3050f5e350419a4bbff861a3ba77e4449006b6cdab45a10bef4c",
       "license": "MIT",
       "model_invocable": true,
       "scanner": {
@@ -16,7 +16,7 @@
         "recommendation": "SAFE",
         "is_complete": true,
         "coverage_percent": 100.0,
-        "scanned_at": "2026-12-09T22:31:15Z"
+        "scanned_at": "2026-12-11T05:46:52Z"
       },
       "approved_by": "auto:skillspector"
     }

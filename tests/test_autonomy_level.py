@@ -176,5 +176,12 @@ def test_reliability_pretty_flag_matches_plain_output(nano_run, capsys):
     plain_out = capsys.readouterr().out
     assert cmd_reliability(pretty) == 0
     pretty_out = capsys.readouterr().out
-    assert pretty_out == plain_out  # indent=2 either way; the flag is explicitness
-    assert json.loads(pretty_out)["overall_status"] == "PASS"
+    # indent=2 either way; the flag is explicitness. Compare parsed payloads:
+    # each call stamps its own timestamp, and line endings differ per OS.
+    plain_payload = json.loads(plain_out)
+    pretty_payload = json.loads(pretty_out)
+    plain_payload.pop("timestamp", None)
+    pretty_payload.pop("timestamp", None)
+    assert pretty_payload == plain_payload
+    assert pretty_payload["overall_status"] == "PASS"
+    assert '\n  "run_id"' in pretty_out

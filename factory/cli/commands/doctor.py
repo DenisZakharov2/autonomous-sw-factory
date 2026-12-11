@@ -36,6 +36,18 @@ def cmd_doctor(args: argparse.Namespace) -> int:  # noqa: C901
     report["errors"] = errors
     warnings = list(report.get("warnings") or [])
     strict = bool(getattr(args, "strict", False))
+    if bool(getattr(args, "strict_lock", False)):
+        # Pipeline pinning (INV-09): a drifted factory.lock is normally a
+        # warning; --strict-lock promotes it to a failure on its own,
+        # without --strict's wider inventory sweep.
+        for finding in report.get("invariants") or []:
+            if finding.get("id") == "INV-09" and finding.get("severity") == "warning":
+                message = f"INV-09: {finding.get('message')}"
+                if message in warnings:
+                    warnings.remove(message)
+                if message not in errors:
+                    errors.append(message)
+        report["errors"] = errors
     failed = bool(errors) or (strict and bool(warnings))
     if args.json:
         _print_json({**report, "strict": strict, "ok": not failed})
@@ -122,5 +134,10 @@ def register(sub: argparse._SubParsersAction) -> None:
         "--strict",
         action="store_true",
         help="treat warnings (inventory drift, docs mismatch) as failures",
+    )
+    parser.add_argument(
+        "--strict-lock",
+        action="store_true",
+        help="treat a drifted factory.lock (INV-09) as a failure",
     )
     parser.set_defaults(func=cmd_doctor)

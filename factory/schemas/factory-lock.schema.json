@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/DenisZakharov2/autonomous-sw-factory/schemas/factory-lock.schema.json",
+  "title": "FactoryLock",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "factory_version", "created_at", "tree_sha256", "files"],
+  "properties": {
+    "schema_version": {"type": "string", "const": "1.0.0"},
+    "factory_version": {"type": "string", "minLength": 1},
+    "created_at": {"type": "string", "minLength": 1},
+    "tree_sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "files": {
+      "type": "object",
+      "additionalProperties": {"type": "string", "pattern": "^[a-f0-9]{64}$"}
+    }
+  }
+}

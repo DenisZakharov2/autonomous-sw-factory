@@ -1,4 +1,4 @@
-"""Doctor invariants INV-01..08 and the docs ↔ code consistency checks.
+"""Doctor invariants INV-01..09 and the docs ↔ code consistency checks.
 
 The deep validators (`validate_pipeline`, `validate_roles`, `validate_templates`)
 answer "is this file well-formed?".  The invariants answer a different
@@ -22,7 +22,7 @@ from .config import PACKAGE_ROOT, load_artifacts, load_pipeline
 
 EXPECTED_STAGES = 13
 EXPECTED_ROLES = 22
-EXPECTED_SCHEMAS = 17
+EXPECTED_SCHEMAS = 18
 EXPECTED_TEMPLATES = 39
 
 ERROR = "error"
@@ -68,7 +68,7 @@ def check_invariants(  # noqa: C901
     pipeline: dict[str, Any] | None = None,
     registry: dict[str, Any] | None = None,
 ) -> list[Finding]:
-    """INV-01..08: the package shape the documentation promises."""
+    """INV-01..09: the package shape the documentation promises."""
     root = Path(package_root) if package_root is not None else PACKAGE_ROOT
     pipeline = pipeline if pipeline is not None else load_pipeline()
     registry = registry if registry is not None else load_artifacts()
@@ -170,6 +170,36 @@ def check_invariants(  # noqa: C901
                     "it can never be scheduled",
                 )
             )
+
+    # INV-09 (pipeline pinning, task 3.2): `factory.lock` is an operator
+    # artifact — absent means "not pinned", never a finding; present but
+    # drifted is a warning (`factory doctor --strict-lock` promotes it),
+    # present but unreadable/invalid is an error.
+    from .pinning import check_lock
+
+    lock_status = check_lock(root)
+    if lock_status["status"] == "invalid":
+        findings.append(
+            Finding(
+                "INV-09",
+                ERROR,
+                f"{lock_status['problems'][0]}; regenerate with `factory lock generate`",
+            )
+        )
+    elif lock_status["status"] == "mismatch":
+        problems = lock_status["problems"]
+        shown = "; ".join(problems[:5])
+        if len(problems) > 5:
+            shown += f"; ... (+{len(problems) - 5} more)"
+        findings.append(
+            Finding(
+                "INV-09",
+                WARNING,
+                f"factory.lock does not match the pipeline files on disk "
+                f"({len(problems)} problem(s): {shown}); regenerate with "
+                "`factory lock generate` if the change is intentional",
+            )
+        )
 
     return findings
 

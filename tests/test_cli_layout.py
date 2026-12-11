@@ -129,6 +129,7 @@ def test_the_command_order_is_the_documented_help_order():
         "reliability",
         "acceptance",
         "knowledge",
+        "lock",
     ]
 
 

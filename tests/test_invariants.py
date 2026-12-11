@@ -1,4 +1,4 @@
-"""Doctor invariants INV-01..08 and the docs ↔ code checks.
+"""Doctor invariants INV-01..09 and the docs ↔ code checks.
 
 Each invariant is exercised on a synthetic package so the test says which
 contract broke, and one test deletes a role card from a copy of the real
@@ -202,6 +202,6 @@ def test_the_invariant_ids_are_the_documented_ones():
 
     assert invariants.EXPECTED_STAGES == 13
     assert invariants.EXPECTED_ROLES == 22
-    assert invariants.EXPECTED_SCHEMAS == 17
+    assert invariants.EXPECTED_SCHEMAS == 18
     assert invariants.EXPECTED_TEMPLATES == 39
     assert yaml.safe_load((PACKAGE_ROOT / "pipeline.yaml").read_text(encoding="utf-8"))

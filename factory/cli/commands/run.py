@@ -12,7 +12,12 @@ from ..common import _build_executor, _print_json, _runs_root, add_executor_argu
 
 
 def cmd_run(args: argparse.Namespace) -> int:  # noqa: C901
+    from ...observability import SpanRecorder
     from ...runtime.loop import run_loop
+
+    span_recorder = (
+        SpanRecorder(args.spans_path) if getattr(args, "spans_path", None) else None
+    )
 
     root = _runs_root(args)
     run_dir = safe_run_dir(args.run_id, root)
@@ -58,6 +63,7 @@ def cmd_run(args: argparse.Namespace) -> int:  # noqa: C901
                 budget=budget,
                 parallel_tasks=args.parallel_tasks,
                 progress=progress,
+                span_recorder=span_recorder,
             )
     else:
         result = run_loop(
@@ -68,6 +74,7 @@ def cmd_run(args: argparse.Namespace) -> int:  # noqa: C901
             budget=budget,
             parallel_tasks=args.parallel_tasks,
             progress=progress,
+            span_recorder=span_recorder,
         )
     if args.json:
         _print_json(

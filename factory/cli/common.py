@@ -32,6 +32,11 @@ def add_executor_arguments(parser: argparse.ArgumentParser) -> None:
         dest="record_replay",
         help="also record this run into a replay cassette at this path",
     )
+    parser.add_argument(
+        "--spans-path",
+        help="append OpenTelemetry-style spans JSONL to this path "
+        "(the FACTORY_SPANS_PATH env var does the same without the flag)",
+    )
     parser.add_argument("--executor-model", help="model override handed to the executor CLI")
     parser.add_argument(
         "--executor-tools",

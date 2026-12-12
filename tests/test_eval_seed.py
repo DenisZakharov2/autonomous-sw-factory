@@ -185,7 +185,7 @@ def test_run_case_extracts_the_seed_before_the_loop(tmp_path, monkeypatch):
 
     seen = {}
 
-    def fake_drive(run_id, executor, root, *, max_steps, max_cycles, budget):
+    def fake_drive(run_id, executor, root, *, max_steps, max_cycles, budget, span_recorder=None):
         path = root / run_id
         seen["cargo"] = (path / "Cargo.toml").is_file()
         seen["lib"] = (path / "src" / "lib.rs").read_text(encoding="utf-8")

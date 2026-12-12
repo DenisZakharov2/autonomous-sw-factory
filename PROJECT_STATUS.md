@@ -1,6 +1,6 @@
 # PROJECT_STATUS — снимок состояния проекта
 
-**Дата снимка:** 2026-12-11  
+**Дата снимка:** 2026-12-12  
 **Версия:** 1.0.43 (в ветке `feat/replay-executor`; в main — v1.0.42)  
 **Коммит `main`:** `4d7e902` (`feat: pipeline pinning - factory.lock tree-sha256 + doctor INV-09/--strict-lock (v1.0.42) (#19)`)  
 **Последний релиз:** [v1.0.42](https://github.com/DenisZakharov2/autonomous-sw-factory/releases/tag/v1.0.42)  
@@ -77,7 +77,7 @@
 
 | Проверка | Результат |
 |---|---|
-| Локальный pytest | **706/706 passed**, 2026-12-11 |
+| Локальный pytest | **710/710 passed**, 2026-12-12 |
 | Pytest из распакованного sdist | не перепроверялся после v1.0.33 |
 | Ruff | `ruff check factory/ tests/` — чисто |
 | Doctor | `factory doctor` → `DOCTOR OK` |
@@ -178,7 +178,7 @@ gh run list --branch main --limit 1
 
 - рабочее дерево чистое;
 - открытых PR нет;
-- 706 тестов проходят;
+- 710 тестов проходят;
 - `ruff` чист;
 - `DOCTOR OK`;
 - последний CI-run на `main` — success.

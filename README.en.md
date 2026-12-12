@@ -81,7 +81,7 @@ Start with `nano` — it's the simplest way to see how it all works on a live ex
 - **Skill quarantine** — SkillSpector with fail-closed and hash lock before installing third-party skills
 - **SBOM at `s6_security`** — CycloneDX JSON from `cyclonedx-py` or `syft`, structure checked by the verifier (see [docs/sbom.md](docs/sbom.md))
 - **Run dashboard** — `factory ui`: local read-only console, 9 panels, free grid, CSV/`.xlsx` export, run comparison
-- **39 templates and 17 JSON schemas** — templates never pre-fill PASS
+- **39 templates and 19 JSON schemas** — templates never pre-fill PASS
 - **Reference run** — `examples/nano-todo/`: 49 events, 2 tasks, 3 requirements with tests, every stage accepted, product runs
 
 Numbers: 4 modes (all 4 exercised on real runs), 6 reference cases, 615 tests, CI on Ubuntu, macOS, Windows (Python 3.10–3.13).

@@ -1,7 +1,7 @@
 # Handoff — план работ и развития Autonomous Software Factory
 
-**Версия репозитория:** 1.0.44
-**Статус:** актуальный план разработки (Фаза 1 завершена: задачи 1.1–1.7; Фаза 2: задачи 2.1–2.7; Фаза 3: задачи 3.1–3.4)  
+**Версия репозитория:** 1.0.45
+**Статус:** актуальный план разработки (Фаза 1 завершена: задачи 1.1–1.7; Фаза 2: задачи 2.1–2.7; Фаза 3: задачи 3.1–3.5; все три фазы закрыты)  
 **Авторы:** пользователь + Hermes Agent (совместно, без подрядчиков)  
 **Режим:** не торопимся, но системно и постоянно
 
@@ -58,7 +58,7 @@
 | `factory/ui/static/index.html` | 2636 строк inline JS + CSS | CSP содержит `unsafe-inline` | Готово (v1.0.30) |
 | `factory/engine/gates.py` | Есть | Мульти-аппрувер + rework-цикл без обхода эскалации | **Готово (v1.0.32)** |
 | `factory/verify.py` vs `factory/engine/verification.py` | Дублирование | Неизвестен source of truth | Не начато |
-| Тесты | 722/722 зелёны | Полный локальный прогон 2026-12-12 (v1.0.44); CI — после пуша | Обновлено |
+| Тесты | 729/729 зелёны | Полный локальный прогон 2026-12-12 (v1.0.45); CI — после пуша | Обновлено |
 | JTI-токены для гейтов | Внедрены | `FACTORY_APPROVAL_KEY`required, spent JTI store | Есть |
 | Credential proxy | Есть | E2E интеграционные тесты созданы | Есть |
 
@@ -104,7 +104,7 @@
 | 3.2 | Pipeline pinning — `factory.lock` с tree-sha256 | Аудит раздел 16, стратегия направление D | **Готово (v1.0.42).** `factory/pinning.py`: per-file sha256 (CRLF→LF, симлинки запрещены) по `pipeline.yaml`, `artifacts.yaml`, `budget.yaml`, `models.yaml`, `roles/`, `templates/`, `schemas/` + tree-sha256; схема `factory-lock.schema.json` (18-я). CLI `factory lock generate|check [--lock PATH]`; doctor INV-09: нет лока — чисто, расхождение — warning, битый лок — error, `factory doctor --strict-lock` повышает расхождение до ошибки. Лок не коммитится в этот репозиторий (артефакт оператора); `docs/pinning.md`. |
 | 3.3 | Deterministic replay — `ReplayExecutor` | Аудит раздел 18, стратегия направление D | **Готово (v1.0.43).** `factory/runtime/replay.py`: кассета шагов (идентичность work order + результат + дельта файлов staging/run областей по содержимому, схема 19-я); `RecordingExecutor` пишет кассету после каждого шага, `ReplayExecutor` проигрывает её fail-closed (mismatch/битый хеш/защищённый путь/исчерпание — `RuntimeFailure`). CLI: `--executor replay --replay-from`, `--record-replay` для любого живого исполнителя. Граница: тот же run-id, последовательные прогоны; `docs/replay.md`. |
 | 3.4 | Observability — спаны на ключевые операции, structured logging, health endpoint | Аудит раздел 17, стратегия направление D | **Готово (v1.0.44).** `factory/observability.py`: OTEL-совместимые спаны (`factory.run_loop` на всех выходах цикла + `factory.executor.execute` на вызов, parent-связь, плоские атрибуты, JSONL через `write_bytes_nofollow`, симлинк отклоняется); включён opt-in — `FACTORY_SPANS_PATH`/`--spans-path`, без него прогон не меняется; спаны — не события журнала. `JsonFormatter` несёт все `extra`-поля (`FACTORY_LOG_FORMAT=json`); UI `GET /health` без данных прогонов. Граница: worktree-вызовы `--parallel-tasks` не покрыты; `docs/observability.md`. |
-| 3.5 | Hosted runtime option — docker-compose | Стратегия направление A | Запуск без bwrap/Linux, локальный engine остаётся source of truth |
+| 3.5 | Hosted runtime option — docker-compose | Стратегия направление A | **Готово (v1.0.45).** `Dockerfile` (образ из пакета, non-root `factory`, healthcheck `/health`) + `docker-compose.yml`: UI публикуется только на `127.0.0.1` хоста, тома runs/spans/cassettes, CLI-контур за профилем `cli`, секреты только env-пробросом. Граница: контейнер заменяет развёртывание, не bwrap-граница исполнителя — живые исполнители и credential proxy остаются на хосте; `docs/hosted-runtime.md`, 7 тестов. Запуск без bwrap/Linux; локальный engine остаётся source of truth |
 
 ---
 

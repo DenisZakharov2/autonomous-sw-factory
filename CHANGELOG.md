@@ -12,7 +12,7 @@ All notable changes are recorded here. From `1.0.0` the project follows Semantic
 
 - **`Dockerfile`:** образ из пакета (`python:3.12-slim`, `pip install ".[xlsx]"`), явный список копируемых файлов вместо `COPY . .`, непривилегированный пользователь `factory` (uid 10001), `HEALTHCHECK` на `GET /health` (v1.0.44), `ENTRYPOINT ["factory"]`, по умолчанию — UI на `/data/runs`.
 - **`docker-compose.yml`:** сервис `factory-ui` публикует порт только на `127.0.0.1` хоста (`${FACTORY_UI_PORT:-8420}`), тома прогонов/спанов смонтированы read-only, rootfs read-only + tmpfs `/tmp`, `cap_drop: ALL`, `no-new-privileges`. CLI-контур — сервис `factory` за профилем `cli`: те же тома на запись плюс кассеты replay; `FACTORY_SPANS_PATH` по умолчанию пишет в том спанов, `FACTORY_APPROVAL_KEY` пробрасывается из окружения хоста с пустым дефолтом (fail-closed без ключа, как на хосте) и UI-сервису не выдаётся вовсе.
-- **`.dockerignore` / `.env.example`:** `.env`, `.git`, `runs/` и кэши исключены из контекста сборки; шаблон окружения без значений секретов. `Dockerfile`, `docker-compose.yml` и `.env.example` включены в sdist (`MANIFEST.in`).
+- **`.dockerignore` / `.env.example`:** `.env`, `.git`, `runs/` и кэши исключены из контекста сборки; шаблон окружения без значений секретов. `Dockerfile`, `docker-compose.yml`, `.env.example` и `.dockerignore` включены в sdist (`MANIFEST.in`).
 - **`docs/hosted-runtime.md`:** быстрый старт, тома, секреты и граница безопасности: контейнер заменяет развёртывание, а не доверенную границу исполнителя — живые `hermes`/`opencode` с bwrap и credential proxy остаются на хосте, запуск агента в контейнере с `--no-sandbox` документацией не поддерживается; допустимы `fake`/`replay` и read-only команды движка.
 
 ### Тесты

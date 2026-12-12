@@ -18,6 +18,7 @@ include CONTRIBUTING.md
 include Dockerfile
 include docker-compose.yml
 include .env.example
+include .dockerignore
 recursive-include docs *
 recursive-include eval *
 recursive-include examples *

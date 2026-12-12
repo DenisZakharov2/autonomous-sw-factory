@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/DenisZakharov2/autonomous-sw-factory/schemas/replay-cassette.schema.json",
+  "title": "ReplayCassette",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "recorded_by", "created_at", "steps"],
+  "properties": {
+    "schema_version": {"type": "string", "const": "1.0.0"},
+    "recorded_by": {"type": "string", "minLength": 1},
+    "created_at": {"type": "string", "minLength": 1},
+    "steps": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["run_id", "action", "stage", "task_id", "next_role", "exit_code", "stdout", "stderr", "summary", "usage", "files", "deleted"],
+        "properties": {
+          "run_id": {"type": ["string", "null"]},
+          "action": {"type": ["string", "null"]},
+          "stage": {"type": ["string", "null"]},
+          "task_id": {"type": ["string", "null"]},
+          "next_role": {"type": ["string", "null"]},
+          "exit_code": {"type": "integer"},
+          "stdout": {"type": "string"},
+          "stderr": {"type": "string"},
+          "summary": {"type": "string"},
+          "usage": {"type": "object"},
+          "files": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["path", "area", "sha256", "content_b64"],
+              "properties": {
+                "path": {"type": "string", "minLength": 1},
+                "area": {"type": "string", "enum": ["staging", "run"]},
+                "sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+                "content_b64": {"type": "string"}
+              }
+            }
+          },
+          "deleted": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["path", "area"],
+              "properties": {
+                "path": {"type": "string", "minLength": 1},
+                "area": {"type": "string", "enum": ["staging", "run"]}
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

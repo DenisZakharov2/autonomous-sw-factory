@@ -20,7 +20,18 @@ def _runs_root(args: argparse.Namespace) -> Path | None:
 
 def add_executor_arguments(parser: argparse.ArgumentParser) -> None:
     """Executor options shared by `factory run` and `factory eval`."""
-    parser.add_argument("--executor", default="fake", choices=["fake", "opencode", "hermes"])
+    parser.add_argument(
+        "--executor", default="fake", choices=["fake", "opencode", "hermes", "replay"]
+    )
+    parser.add_argument(
+        "--replay-from",
+        help="replay cassette for --executor replay (recorded with --record-replay)",
+    )
+    parser.add_argument(
+        "--record-replay",
+        dest="record_replay",
+        help="also record this run into a replay cassette at this path",
+    )
     parser.add_argument("--executor-model", help="model override handed to the executor CLI")
     parser.add_argument(
         "--executor-tools",
@@ -73,11 +84,30 @@ def add_executor_arguments(parser: argparse.ArgumentParser) -> None:
     )
 
 
+def _maybe_record(args: argparse.Namespace, executor):
+    """Wrap `executor` in a cassette recorder when --record-replay is set."""
+    record_path = getattr(args, "record_replay", None)
+    if not record_path:
+        return executor
+    from ..runtime.replay import RecordingExecutor
+
+    return RecordingExecutor(executor, record_path)
+
+
 def _build_executor(args: argparse.Namespace):
+    if args.executor == "replay":
+        from ..runtime.replay import ReplayExecutor
+
+        if getattr(args, "record_replay", None):
+            raise FactoryError("--record-replay cannot record a replay; replay is already fixed")
+        source = getattr(args, "replay_from", None)
+        if not source:
+            raise FactoryError("--executor replay requires --replay-from <cassette>")
+        return ReplayExecutor(source)
     if args.executor == "fake":
         from ..runtime.fake import FakeExecutor
 
-        return FakeExecutor(scenario=args.fake_scenario)
+        return _maybe_record(args, FakeExecutor(scenario=args.fake_scenario))
     # A real CLI is untrusted code: the sandbox is the trust boundary and is on
     # unless the operator explicitly turns it off.
     sandbox = True if args.sandbox is None else bool(args.sandbox)
@@ -103,18 +133,21 @@ def _build_executor(args: argparse.Namespace):
     if args.executor == "opencode":
         from ..runtime.opencode import OpenCodeExecutor
 
-        return OpenCodeExecutor(
-            model=args.executor_model,
-            mode=args.opencode_mode,
-            timeout=args.timeout,
-            sandbox=sandbox,
-            read_write=tuple(args.sandbox_rw or ()),
-            executor_user=executor_user,
+        return _maybe_record(
+            args,
+            OpenCodeExecutor(
+                model=args.executor_model,
+                mode=args.opencode_mode,
+                timeout=args.timeout,
+                sandbox=sandbox,
+                read_write=tuple(args.sandbox_rw or ()),
+                executor_user=executor_user,
+            ),
         )
     from ..runtime.hermes import HermesExecutor
 
     toolset = None if (args.executor_tools or "").strip().lower() in {"", "all"} else args.executor_tools
-    return HermesExecutor(
+    return _maybe_record(args, HermesExecutor(
         model=args.executor_model,
         reasoning=args.reasoning,
         timeout=args.timeout,
@@ -124,4 +157,4 @@ def _build_executor(args: argparse.Namespace):
         toolset=toolset,
         skills=args.executor_skills,
         executor_user=executor_user,
-    )
+    ))

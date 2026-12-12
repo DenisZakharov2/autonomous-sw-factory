@@ -12,7 +12,7 @@ factory --version
 factory doctor
 ```
 
-Ожидаемо: `factory 1.0.44`, `DOCTOR OK`, 22 роли, 13 стадий, 39 шаблонов, 19 схем.
+Ожидаемо: `factory 1.0.45`, `DOCTOR OK`, 22 роли, 13 стадий, 39 шаблонов, 19 схем.
 
 ## 2. Новый прогон
 
@@ -122,4 +122,5 @@ re-record снова ловится как `tampered`. `factory verify` печа
 - `docs/adapters/hermes.md` — как исполнять work orders в Hermes.
 - `docs/threat-model.md` — модель угроз.
 - `docs/metrics.md` — восемь метрик.
+- `docs/hosted-runtime.md` — тот же UI и команды движка в Docker (опция, локальная установка остаётся основной).
 - `PIPELINE.md` — все стадии и гейты.

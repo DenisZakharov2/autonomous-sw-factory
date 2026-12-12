@@ -15,6 +15,9 @@ include SECURITY.md
 include skills-lock.json
 recursive-include skills/verified/reliability-autonomy *
 include CONTRIBUTING.md
+include Dockerfile
+include docker-compose.yml
+include .env.example
 recursive-include docs *
 recursive-include eval *
 recursive-include examples *

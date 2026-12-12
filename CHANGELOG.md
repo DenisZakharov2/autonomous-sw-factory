@@ -4,6 +4,28 @@ All notable changes are recorded here. From `1.0.0` the project follows Semantic
 
 ---
 
+## [1.0.45] — 2026-12-12
+
+Задача 3.5: Hosted runtime — docker-compose контур (образ движка + read-only UI) как опция развёртывания поверх локальной установки. Фаза 3 плана (HANDOFF) закрыта.
+
+### Новое
+
+- **`Dockerfile`:** образ из пакета (`python:3.12-slim`, `pip install ".[xlsx]"`), явный список копируемых файлов вместо `COPY . .`, непривилегированный пользователь `factory` (uid 10001), `HEALTHCHECK` на `GET /health` (v1.0.44), `ENTRYPOINT ["factory"]`, по умолчанию — UI на `/data/runs`.
+- **`docker-compose.yml`:** сервис `factory-ui` публикует порт только на `127.0.0.1` хоста (`${FACTORY_UI_PORT:-8420}`), тома прогонов/спанов смонтированы read-only, rootfs read-only + tmpfs `/tmp`, `cap_drop: ALL`, `no-new-privileges`. CLI-контур — сервис `factory` за профилем `cli`: те же тома на запись плюс кассеты replay; `FACTORY_SPANS_PATH` по умолчанию пишет в том спанов, `FACTORY_APPROVAL_KEY` пробрасывается из окружения хоста с пустым дефолтом (fail-closed без ключа, как на хосте) и UI-сервису не выдаётся вовсе.
+- **`.dockerignore` / `.env.example`:** `.env`, `.git`, `runs/` и кэши исключены из контекста сборки; шаблон окружения без значений секретов. `Dockerfile`, `docker-compose.yml` и `.env.example` включены в sdist (`MANIFEST.in`).
+- **`docs/hosted-runtime.md`:** быстрый старт, тома, секреты и граница безопасности: контейнер заменяет развёртывание, а не доверенную границу исполнителя — живые `hermes`/`opencode` с bwrap и credential proxy остаются на хосте, запуск агента в контейнере с `--no-sandbox` документацией не поддерживается; допустимы `fake`/`replay` и read-only команды движка.
+
+### Тесты
+
+- **`tests/test_hosted_runtime.py`** (новый, 7 тестов): non-root `USER` и healthcheck в Dockerfile; отсутствие широких `COPY` и секретных `ENV`; loopback-only публикация, read-only rootfs, `cap_drop: ALL` у UI и отсутствие у него ключа аппрува; CLI-сервис за профилем, проброс ключа пустым дефолтом; `.dockerignore` и пустой секрет в `.env.example`; `docker compose config -q` при доступном демоне. Живой `/health` из контейнера проверяется приёмочным прогоном (`docker compose up` + curl), не юнит-тестом.
+
+### Проверено
+
+- Полный локальный pytest: **729 passed, 0 failed**; `ruff check factory/ tests/` и mypy (скоуп конфига) чисты; `factory doctor` → DOCTOR OK.
+- Docker: `docker compose config -q` валиден; образ собран (201 MB), `GET /health` из контейнера → `{"status":"ok","version":"1.0.45"}`; в CLI-контуре проверены `doctor` (DOCTOR OK, честные WARNING про отсутствующий в образе bwrap), `init` и `status` на томе прогонов. sdist содержит `Dockerfile`, `docker-compose.yml`, `.env.example`, `docs/hosted-runtime.md` и новый тест.
+
+---
+
 ## [1.0.44] — 2026-12-12
 
 Задача 3.4: Observability — спаны ключевых операций с OpenTelemetry-совместимыми атрибутами, structured logging, health endpoint UI.

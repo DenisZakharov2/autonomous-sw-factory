@@ -1,0 +1,57 @@
+# Hosted contour (task 3.5): read-only UI by default, CLI contour behind a
+# profile. Local host installation remains the source of truth; this file is
+# deployment option only, not a SaaS. See docs/hosted-runtime.md.
+#
+# Publish rule: the UI port is bound to 127.0.0.1 on the host. Do not change
+# it to a bare ":8420" / 0.0.0.0 — the dashboard has no authentication and is
+# built for one local operator.
+
+services:
+  factory-ui:
+    build: .
+    image: autonomous-sw-factory:local
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${FACTORY_UI_PORT:-8420}:8420"
+    environment:
+      FACTORY_RUNS_ROOT: /data/runs
+    volumes:
+      - factory-runs:/data/runs:ro
+      - factory-spans:/data/spans:ro
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+  # CLI contour: engine commands operate on the same runs volume.
+  #   docker compose --profile cli run --rm factory doctor
+  #   docker compose --profile cli run --rm factory status --run-id <id> --runs-root /data/runs
+  # FACTORY_APPROVAL_KEY is passed through from the host environment only
+  # (never written in this file or baked into the image); unset = human
+  # gates stay fail-closed, exactly as on the host.
+  factory:
+    build: .
+    image: autonomous-sw-factory:local
+    profiles:
+      - cli
+    command: ["doctor"]
+    environment:
+      FACTORY_RUNS_ROOT: /data/runs
+      FACTORY_SPANS_PATH: /data/spans/spans.jsonl
+      FACTORY_APPROVAL_KEY: "${FACTORY_APPROVAL_KEY:-}"
+    volumes:
+      - factory-runs:/data/runs
+      - factory-spans:/data/spans
+      - factory-cassettes:/data/cassettes
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  factory-runs:
+  factory-spans:
+  factory-cassettes:

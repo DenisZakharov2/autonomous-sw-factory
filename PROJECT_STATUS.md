@@ -1,10 +1,10 @@
 # PROJECT_STATUS — снимок состояния проекта
 
 **Дата снимка:** 2026-12-12  
-**Версия:** 1.0.44 (в ветке `feat/observability`; в main — v1.0.43)  
-**Коммит `main`:** `1189809` (`feat: deterministic replay - ReplayExecutor + recording cassette (v1.0.43) (#20)`)  
-**Последний релиз:** [v1.0.43](https://github.com/DenisZakharov2/autonomous-sw-factory/releases/tag/v1.0.43)  
-**Состояние репозитория:** поверх v1.0.43 (PR #20 смержен, CI main — success) — ветка `feat/observability`: observability (задача 3.4).
+**Версия:** 1.0.45 (в ветке `feat/hosted-runtime`; в main — v1.0.44)  
+**Коммит `main`:** `a755175` (`feat: observability - spans, structured logging extras, UI /health (v1.0.44) (#21)`)  
+**Последний релиз:** [v1.0.44](https://github.com/DenisZakharov2/autonomous-sw-factory/releases/tag/v1.0.44)  
+**Состояние репозитория:** поверх v1.0.44 (PR #21 смержен, релиз опубликован) — ветка `feat/hosted-runtime`: hosted runtime docker-compose (задача 3.5).
 
 > Это снимок «как есть» на указанную дату. Плановый документ — `HANDOFF.md`, история изменений — `CHANGELOG.md`.
 
@@ -18,8 +18,8 @@
 - **Multi-approver gates завершён (v1.0.31):** `approvers[]`, `required_approvals`, частичные аппрувы, JTI, reset с сохранением attempts.
 - **Rework-цикл исправлен (v1.0.32):** повторные reject'ы при доработке снова считаются, fresh PASS открывает новый цикл аппрува, старые аппрувы не переносятся; 4 упавших теста 1.0.31 починены без ослабления инвариантов.
 - **Backup/Restore завершён (v1.0.33):** подписанные бандлы, `factory backup`/`factory restore`, 11 тестов, `docs/backup-restore.md`.
-- **Последний опубликованный релиз:** `v1.0.40`; ветка `feat/autonomy-level` (v1.0.41) закрывает отложенные пункты независимого аудита 2026-12-09 — autonomy level (задача 2.7), паттерн `approved_by` в локе скиллов и `--pretty` у reliability check, см. `docs/reliability-autonomy.md`.
-- **Что сделать дальше по плану:** Фаза 3, задача 3.5 — Hosted runtime (docker-compose). Фазы 1–2 и задачи 3.1–3.4 закрыты.
+- **Последний опубликованный релиз:** `v1.0.44` (observability, задача 3.4; PR #21). Отложенные пункты независимого аудита 2026-12-09 закрыты в v1.0.35–v1.0.41, см. `docs/reliability-autonomy.md`.
+- **Что сделано в этой ветке:** задача 3.5 — Hosted runtime (docker-compose, v1.0.45). Фазы 1–3 плана закрыты полностью; дальнейшие работы — кандидаты из технического долга (§3.4), а не задачи плана.
 
 ---
 
@@ -47,6 +47,8 @@
 
 | Версия | Что вошло |
 |---|---|
+| **1.0.45** | Hosted runtime: `Dockerfile` + `docker-compose.yml` (UI loopback-only, CLI за профилем `cli`), `docs/hosted-runtime.md`, 7 тестов |
+| **1.0.44** | Observability: спаны opt-in, structured logging extras, UI `GET /health` |
 | **1.0.33** | Backup/Restore: подписанные бандлы, CLI `backup`/`restore`, 11 тестов, документация |
 | **1.0.32** | Исправление rework-цикла гейтов: повторные reject'ы, новый цикл аппрува после fresh PASS, очистка старых аппрувов при reset/rework |
 | **1.0.31** | Multi-approver gates: `approvers[]`, `required_approvals`, `approvals[]`, `rejections[]`, `PARTIAL` вердикт, JTI, reset с сохранением attempts |
@@ -126,7 +128,7 @@
 | 3.2 | Pipeline pinning — `factory.lock` с tree-sha256 | ✅ **Готово** (v1.0.42) | `factory lock generate|check`; doctor INV-09 (нет лока — чисто, дрейф — warning, `--strict-lock` — error, битый лок — error); CRLF-нормализация хешей |
 | 3.3 | Deterministic replay — `ReplayExecutor` | ✅ **Готово** (v1.0.43) | Кассета шагов + `RecordingExecutor`/`ReplayExecutor` fail-closed; `--executor replay`, `--record-replay` |
 | 3.4 | Observability — спаны, structured logging, `/health` | ✅ **Готово** (v1.0.44) | OTEL-совместимые спаны opt-in (`FACTORY_SPANS_PATH`/`--spans-path`); JSON-логгер со всеми `extra`-полями; `/health` без данных прогонов |
-| 3.5 | Hosted runtime — docker-compose | ⏳ Не начато | Запуск без bwrap/Linux; локальный engine остаётся source of truth |
+| 3.5 | Hosted runtime — docker-compose | ✅ **Готово** (v1.0.45) | Образ из пакета, UI публикуется только на 127.0.0.1, CLI-контур за профилем `cli`; bwrap-граница исполнителя остаётся на хосте (`docs/hosted-runtime.md`) |
 
 ### 3.4. Известный технический долг
 
@@ -141,19 +143,9 @@
 
 ## 4. Ближайший рекомендуемый шаг
 
-**Задача 3.5 — Hosted runtime: docker-compose.**
+**Все фазы плана (1–3, задачи 3.1–3.5) закрыты.** Задачи 3.1 (v1.0.40, плагины), 2.7 (v1.0.41, autonomy level), 3.2 (v1.0.42, pipeline pinning), 3.3 (v1.0.43, deterministic replay), 3.4 (v1.0.44, observability) и 3.5 (v1.0.45, hosted runtime docker-compose) завершены; локальный engine остаётся source of truth, hosted — только опция развёртывания (не SaaS).
 
-Задачи 3.1 (v1.0.40, плагины), 2.7 (v1.0.41, autonomy level), 3.2 (v1.0.42, pipeline pinning), 3.3 (v1.0.43, deterministic replay) и 3.4 (v1.0.44, observability) завершены; фазы 1–2 закрыты полностью. Осталась 3.5 — запуск без bwrap/Linux; локальный engine остаётся source of truth, hosted — только опция развёртывания (не SaaS).
-
-Порядок работы:
-
-1. Создать ветку `feat/hosted-runtime`.
-2. `docker-compose.yml` + Dockerfile для UI/CLI-контура: образ собирается из пакета, тома — runs-root и спаны/кассеты оператора; секреты только через env, не в образ.
-3. Документировать границу: песочница bwrap внутри контейнера заменяется изоляцией контейнера; credential proxy и human-гейты не ослабляются.
-4. Тесты/проверка: `docker compose config` валиден; `/health` отвечает из контейнера; локальный путь без docker не меняется.
-5. Обновить `docs/`, `CHANGELOG.md`, `HANDOFF.md`, `PROJECT_STATUS.md`, поднять версию.
-6. `pytest`, `ruff check factory/ tests/`, `factory doctor`.
-7. Отдельный PR → зелёный CI → squash-merge → тег и GitHub Release.
+Следующих задач в `HANDOFF.md` нет. Кандидаты вне плана — технический долг из §3.4: зафиксировать source of truth между `factory/verify.py` и `factory/engine/verification.py`, решить, какой из `TECHNICAL.md` / `TECHNICAL_README.md` канонический. Это отдельные задачи дизайна, начинать их стоит с probe, а не с правок.
 
 ---
 

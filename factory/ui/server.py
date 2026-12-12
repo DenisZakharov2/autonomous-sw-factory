@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
+from .. import __version__
 from ..errors import FactoryError
 from . import data, export
 from .data import (
@@ -116,6 +117,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
         query = parse_qs(parts.query)
         if path in ("/", "/index.html"):
             return self._page()
+        if path == "/health":
+            return self._health()
         if path.startswith("/static/"):
             return self._serve_static(path[len("/static/"):])
         if path == "/api/runs":
@@ -159,6 +162,10 @@ class DashboardHandler(BaseHTTPRequestHandler):
     do_POST = do_PUT = do_DELETE = do_PATCH = _write_refused
 
     # -- handlers ---------------------------------------------------------
+    def _health(self) -> None:
+        """Liveness probe: process up, package importable — no run data touched."""
+        self._json(HTTPStatus.OK, {"status": "ok", "version": __version__})
+
     def _page(self) -> None:
         try:
             body = page_bytes()

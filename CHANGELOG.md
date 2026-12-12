@@ -4,6 +4,29 @@ All notable changes are recorded here. From `1.0.0` the project follows Semantic
 
 ---
 
+## [1.0.44] — 2026-12-12
+
+Задача 3.4: Observability — спаны ключевых операций с OpenTelemetry-совместимыми атрибутами, structured logging, health endpoint UI.
+
+### Новое
+
+- **`factory/observability.py`:** `Span`/`SpanRecorder`/`record_span` без зависимости от otel-пакета. Атрибуты плоские скалярные (`factory.stage`, `run.id`, …), `trace_id`/`span_id` — hex; `None`-значения отбрасываются. Завершённые спаны пишутся JSONL-append'ом через `write_bytes_nofollow` (путь-симлинк отклоняется). Наблюдаемость opt-in: `FACTORY_SPANS_PATH` или `--spans-path` у `factory run`/`factory eval`; без них прогон ничего не записывает и не меняется.
+- **Интеграция в `factory/runtime/loop.py`:** спан `factory.run_loop` закрывается в `finish()` на всех выходах цикла; спан `factory.executor.execute` — на каждый вызов исполнителя (дочерний, общий `trace_id`), при исключении — со статусом `error`. Спаны — хост-телеметрия рядом с прогоном, не события журнала. Вызовы исполнителей в `--parallel-tasks` (worktree) спанами не покрыты — граница задокументирована.
+- **Structured logging:** `JsonFormatter` в `factory/logging.py` теперь несёт все поля из `extra=` вызова, а не фиксированный список (`mode`, `step`, `status`… больше не теряются); формат включается прежним `FACTORY_LOG_FORMAT=json`.
+- **`GET /health` в UI:** liveness (`{"status": "ok", "version": …}`) без чтения данных прогонов; POST — общий read-only отказ 405.
+- **`docs/observability.md`:** формат спанов, включение, границы.
+
+### Тесты
+
+- **`tests/test_observability.py`** (новый, 12 тестов): спан ok/error (ошибка при исключении, исключение пробрасывается); JSONL-запись; симлинк-путь отклоняется; `from_env` только при конфигурации; loop пишет executor+loop спаны с parent-связью и атрибутами; crash исполнителя закрывает оба спана в `error`; без recorder'а loop ничего не записывает; JSON-форматтер несёт произвольные `extra`-поля и `exc`; `/health` отвечает без прогонов и отказывает на POST. Дубли `run_case`/`_drive_run` в `tests/test_eval.py` обновлены под новый kwarg `span_recorder`.
+
+### Проверено
+
+- Полный локальный pytest: **722 passed, 0 failed**.
+- `ruff check factory/ tests/` и `mypy` (строгий скоуп конфига) чисты; `factory doctor` → DOCTOR OK.
+
+---
+
 ## [1.0.43] — 2026-12-12
 
 Задача 3.3: Deterministic replay — `ReplayExecutor` проигрывает записанный прогон с фиксированными ответами исполнителя, без модели и сети.

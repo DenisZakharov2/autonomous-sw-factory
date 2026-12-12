@@ -9,6 +9,7 @@ from ..common import _build_executor, _print_json, _runs_root, add_executor_argu
 
 def cmd_eval(args: argparse.Namespace) -> int:
     from ...eval import format_eval_report, run_eval_set
+    from ...observability import SpanRecorder
 
     budget = {
         key: value
@@ -28,6 +29,9 @@ def cmd_eval(args: argparse.Namespace) -> int:
         stamp=args.stamp,
         budget=budget or None,
         only=set(args.cases_only) if args.cases_only else None,
+        span_recorder=(
+            SpanRecorder(args.spans_path) if getattr(args, "spans_path", None) else None
+        ),
     )
     if args.json:
         _print_json(report)

@@ -119,7 +119,7 @@ def test_run_case_copies_constraints_before_the_loop(tmp_path, monkeypatch):
     case_dir = _copy_case("standard-mini", tmp_path / "cases")
     seen: dict[str, object] = {}
 
-    def fake_drive(run_id, executor, root, *, max_steps, max_cycles, budget):
+    def fake_drive(run_id, executor, root, *, max_steps, max_cycles, budget, span_recorder=None):
         path = root / run_id / "constraints.md"
         seen["exists"] = path.is_file()
         seen["text"] = path.read_text(encoding="utf-8") if path.is_file() else ""
@@ -136,7 +136,9 @@ def test_eval_writes_a_valid_baseline(tmp_path, monkeypatch):
     monkeypatch.delenv("FACTORY_ROOT", raising=False)
     baseline = tmp_path / "baseline.json"
 
-    def fake_run_case(bundle, executor, runs_root, stamp, budget=None, executor_user=None):
+    def fake_run_case(
+        bundle, executor, runs_root, stamp, budget=None, executor_user=None, span_recorder=None
+    ):
         return _synthetic_result(bundle["case"]["id"])
 
     monkeypatch.setattr(eval_module, "run_case", fake_run_case)
@@ -182,7 +184,9 @@ def test_eval_turns_a_baseline_delta_into_a_regression(tmp_path, monkeypatch):
         encoding="utf-8",
     )
 
-    def fake_run_case(bundle, executor, runs_root, stamp, budget=None, executor_user=None):
+    def fake_run_case(
+        bundle, executor, runs_root, stamp, budget=None, executor_user=None, span_recorder=None
+    ):
         return _synthetic_result(bundle["case"]["id"], steps=14)
 
     monkeypatch.setattr(eval_module, "run_case", fake_run_case)

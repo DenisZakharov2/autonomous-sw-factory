@@ -34,6 +34,7 @@ from ..engine import (
 from ..errors import FactoryError, RunError
 from ..journal import sha256_file
 from ..logging import get_logger
+from ..observability import SpanRecorder, record_span, start_span
 from ..paths import run_dir as safe_run_dir
 from ..state import find_stage, load_state
 from ..verify import verify_run
@@ -460,6 +461,7 @@ def run_loop(  # noqa: C901
     enforce: dict[str, Any] | None = None,
     parallel_tasks: int = 0,
     progress: Callable[[int, dict[str, Any]], None] | None = None,
+    span_recorder: SpanRecorder | None = None,
 ) -> LoopResult:
     run_dir = safe_run_dir(run_id, root)
     if not run_dir.is_dir():
@@ -484,8 +486,24 @@ def run_loop(  # noqa: C901
         "run loop started",
         extra={"run_id": run_id, "stage": state.get("current_stage"), "mode": mode},
     )
+    if span_recorder is None:
+        span_recorder = SpanRecorder.from_env()
+    loop_span = start_span(
+        span_recorder,
+        "factory.run_loop",
+        {"run.id": run_id, "factory.mode": mode, "factory.max_steps": max_steps},
+    )
 
     def finish(status: str, code: int, message: str, stage: str | None = None) -> LoopResult:
+        loop_span.finish(
+            "ok" if code == 0 else "error",
+            {
+                "factory.status": status,
+                "factory.code": code,
+                "factory.steps": steps,
+                "factory.stage": stage or "",
+            },
+        )
         totals = ledger.totals().as_dict()
         log.info(
             "run loop finished",
@@ -811,7 +829,26 @@ def run_loop(  # noqa: C901
         safe_write_text(context.path_in_runtime("prompt.md"), prompt)
         started = time.monotonic()
         try:
-            result = executor.execute(order, context)
+            with record_span(
+                span_recorder,
+                "factory.executor.execute",
+                {
+                    "run.id": run_id,
+                    "factory.stage": stage_id,
+                    "factory.task_id": order.get("task_id"),
+                    "factory.role": order.get("next_role"),
+                    "factory.action": action,
+                    "factory.step": step,
+                    "factory.executor": getattr(executor, "name", type(executor).__name__),
+                },
+                trace_id=loop_span.trace_id,
+                parent_span_id=loop_span.span_id,
+            ) as step_span:
+                result = executor.execute(order, context)
+                step_span.set_attribute("factory.exit_code", result.exit_code)
+                step_span.set_attribute(
+                    "factory.tokens_total", (result.usage or {}).get("tokens_total")
+                )
         except Exception as exc:  # noqa: BLE001 - an adapter crash is a stop, not a traceback
             with contextlib.suppress(FactoryError):
                 cleanup_staging(prepared, run_dir=run_dir)

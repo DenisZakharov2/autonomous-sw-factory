@@ -114,6 +114,7 @@
         "--runs-root",
         "--sandbox",
         "--sandbox-rw",
+        "--spans-path",
         "--timeout",
         "--yolo",
         "-h"
@@ -148,6 +149,7 @@
         "--runs-root",
         "--sandbox",
         "--sandbox-rw",
+        "--spans-path",
         "--stamp",
         "--timeout",
         "--update-baseline",

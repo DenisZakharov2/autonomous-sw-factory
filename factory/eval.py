@@ -32,6 +32,7 @@ from .engine import approval_key_bytes, gate_approve, init_run, make_approval_to
 from .errors import ConfigError, FactoryError
 from .journal import read_events
 from .metrics import compute_metrics
+from .observability import SpanRecorder
 from .paths import run_dir as safe_run_dir
 from .paths import runs_root as default_runs_root
 from .paths import validate_run_id
@@ -366,6 +367,7 @@ def _drive_run(
     max_steps: int,
     max_cycles: int,
     budget: dict[str, Any],
+    span_recorder: SpanRecorder | None = None,
 ) -> dict[str, Any]:
     """Run the loop, crossing human gates as `human:eval`.
 
@@ -379,7 +381,10 @@ def _drive_run(
         remaining = max_steps - loop_steps
         if remaining <= 0:
             break
-        last = run_loop(run_id, executor, max_steps=remaining, root=root, budget=budget)
+        last = run_loop(
+            run_id, executor, max_steps=remaining, root=root, budget=budget,
+            span_recorder=span_recorder,
+        )
         loop_steps += last.steps
         if last.code != 2:
             break
@@ -700,6 +705,7 @@ def run_case(
     stamp: str,
     budget_override: dict[str, Any] | None = None,
     executor_user: str | None = None,
+    span_recorder: SpanRecorder | None = None,
 ) -> dict[str, Any]:
     case = bundle["case"]
     expected = bundle["expected"]
@@ -730,6 +736,7 @@ def run_case(
                 max_steps=max_steps,
                 max_cycles=max_cycles,
                 budget=budget,
+                span_recorder=span_recorder,
             )
             state = load_state(run_dir)
             events = read_events(run_dir / "blackbox.jsonl")
@@ -877,6 +884,7 @@ def run_eval_set(
     budget: dict[str, Any] | None = None,
     progress: Any = None,
     only: set[str] | None = None,
+    span_recorder: SpanRecorder | None = None,
 ) -> dict[str, Any]:
     bundles = load_cases(cases_dir, only)
     stamp = stamp or datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
@@ -894,6 +902,7 @@ def run_eval_set(
                     stamp,
                     budget,
                     executor_user=getattr(executor, "executor_user", None),
+                    span_recorder=span_recorder,
                 )
             )
         except FactoryError as exc:

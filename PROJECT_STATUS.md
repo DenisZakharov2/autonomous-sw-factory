@@ -133,7 +133,7 @@
 ### 3.4. Известный технический долг
 
 - `factory/engine/gates.py` (662 строки) — мульти-аппрувер реализован (v1.0.31).
-- `factory/verify.py` и `factory/engine/verification.py` дублируют логику; source of truth не зафиксирован — нужна отдельная задача.
+- `factory/verify/` (пакет, read-only аудит) и `factory/engine/verification.py` (запись VERIFY, live freshness-guards) целиком не дублируют друг друга — probe 2026-12-12: общих имён функций нет, импортов друг в друга нет, поведенческих расхождений не найдено. Дублируются только предикаты (выбор новейшего вердикта по субъекту, привязка по хэшам, вывод approvers гейта); консолидация отложена до следующей функциональной правки этой зоны, предполагаемый владелец общего предиката — `journal.in_verdict_scope`.
 - `factory/ui/static/index.html` — inline JS/CSS вынесены в v1.0.30.
 - `TECHNICAL.md` и `TECHNICAL_README.md` — дубликаты с разными датами; стоит решить, какой из них канонический.
 - macOS arm64-пул GitHub Actions периодически не выдаёт runner и отменяет job через 15 минут. Текущий workaround — `macos-15-intel`; при изменении политики CI стоит пересмотреть.
@@ -145,7 +145,7 @@
 
 **Все фазы плана (1–3, задачи 3.1–3.5) закрыты.** Задачи 3.1 (v1.0.40, плагины), 2.7 (v1.0.41, autonomy level), 3.2 (v1.0.42, pipeline pinning), 3.3 (v1.0.43, deterministic replay), 3.4 (v1.0.44, observability) и 3.5 (v1.0.45, hosted runtime docker-compose) завершены; локальный engine остаётся source of truth, hosted — только опция развёртывания (не SaaS).
 
-Следующих задач в `HANDOFF.md` нет. Кандидаты вне плана — технический долг из §3.4: зафиксировать source of truth между `factory/verify.py` и `factory/engine/verification.py`, решить, какой из `TECHNICAL.md` / `TECHNICAL_README.md` канонический. Это отдельные задачи дизайна, начинать их стоит с probe, а не с правок.
+Следующих задач в `HANDOFF.md` нет. Кандидаты вне плана — технический долг из §3.4: решить, какой из `TECHNICAL.md` / `TECHNICAL_README.md` канонический. Запись про verify-дубль переформулирована по итогам probe (2026-12-12): консолидация предикатов отложена до следующей функциональной правки verification-зоны (см. §3.4).
 
 ---
 

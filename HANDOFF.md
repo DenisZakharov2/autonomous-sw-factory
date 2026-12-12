@@ -57,7 +57,7 @@
 | `scripts/sync_nano_fixture.py` | Новый файл (v1.0.29) | Синхронизация `examples/nano-todo` ↔ `factory/runtime/fixtures/nano`, `--check`/`--fix` | Готово |
 | `factory/ui/static/index.html` | 2636 строк inline JS + CSS | CSP содержит `unsafe-inline` | Готово (v1.0.30) |
 | `factory/engine/gates.py` | Есть | Мульти-аппрувер + rework-цикл без обхода эскалации | **Готово (v1.0.32)** |
-| `factory/verify.py` vs `factory/engine/verification.py` | Дублирование | Неизвестен source of truth | Не начато |
+| `factory/verify/` (пакет) vs `factory/engine/verification.py` | Предикатное дублирование (probe 2026-12-12) | Целиком не дублируют: пакет — read-only аудит, verification.py — запись VERIFY и live freshness-guards; общих имён функций нет, импортов друг в друга нет, поведенческих расхождений probe не нашёл. Дублируются предикаты: выбор новейшего VERIFY по (stage, task) — 4 реализации при общем `journal.in_verdict_scope`; привязка по хэшам артефактов — 5 вариаций; вывод approvers гейта — 2 копии (`gates.py`, `verify/core.py`) | Отложено осознанно: консолидировать при следующей функциональной правке verification-зоны; предполагаемый владелец общего предиката — `journal.py` |
 | Тесты | 729/729 зелёны | Полный локальный прогон 2026-12-12 (v1.0.45); CI — после пуша | Обновлено |
 | JTI-токены для гейтов | Внедрены | `FACTORY_APPROVAL_KEY`required, spent JTI store | Есть |
 | Credential proxy | Есть | E2E интеграционные тесты созданы | Есть |

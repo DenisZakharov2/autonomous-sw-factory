@@ -48,8 +48,8 @@ graph LR
 
     A --> B --> C --> D --> E --> F --> G --> H --> I --> J --> K --> L --> M
 
-    classDef human fill:#fff3e0,stroke:#e65100,stroke-width:2px,color:#7a3b00;
-    classDef factory fill:#e1f5fe,stroke:#01579b,stroke-width:2px,color:#000000;
+    classDef human fill:#fff3e0,stroke:#e65100,stroke-width:2px,color:#7a3b00,height:64px;
+    classDef factory fill:#e1f5fe,stroke:#01579b,stroke-width:2px,color:#000000,height:64px;
     linkStyle default stroke:#546e7a,stroke-width:2px;
 
     class A,I human;
@@ -77,8 +77,8 @@ graph LR
 
     A --> B --> C --> D --> E --> F
 
-    classDef human fill:#fff3e0,stroke:#e65100,stroke-width:2px,color:#7a3b00;
-    classDef factory fill:#e1f5fe,stroke:#01579b,stroke-width:2px,color:#000000;
+    classDef human fill:#fff3e0,stroke:#e65100,stroke-width:2px,color:#7a3b00,height:64px;
+    classDef factory fill:#e1f5fe,stroke:#01579b,stroke-width:2px,color:#000000,height:64px;
     linkStyle default stroke:#546e7a,stroke-width:2px;
 
     class C human;

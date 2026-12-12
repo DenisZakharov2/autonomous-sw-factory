@@ -4,6 +4,29 @@ All notable changes are recorded here. From `1.0.0` the project follows Semantic
 
 ---
 
+## [1.0.43] — 2026-12-12
+
+Задача 3.3: Deterministic replay — `ReplayExecutor` проигрывает записанный прогон с фиксированными ответами исполнителя, без модели и сети.
+
+### Новое
+
+- **`factory/runtime/replay.py`:** кассета шагов — идентичность work order (run, action, stage, task, role), результат шага (exit code, stdout/stderr, summary, usage) и дельта файлов по содержимому (base64 + sha256) в двух областях: staging-дерево (откуда loop промоутит файлы настоящих исполнителей) и рабочее дерево прогона (куда fake пишет напрямую), за вычетом контрольных файлов движка. Схема кассеты — `replay-cassette.schema.json` (19-я), `EXPECTED_SCHEMAS` 18 → 19.
+- **`RecordingExecutor`** оборачивает любой живой исполнитель и переписывает кассету после каждого шага (упавший прогон сохраняет завершённые шаги; параллельные шаги сериализуются локом в порядке завершения).
+- **`ReplayExecutor`** fail-closed: несовпадение идентичности work order, битый sha256 содержимого, защищённый путь (`state.json` и т.п. — из `guard.PROTECTED_FILES`), путь вне прогона/симлинк наружу, отсутствующая/исчерпанная кассета → `RuntimeFailure`. Все проверки движка на пути (артефакты, верификатор, гейты, бюджет, drift) работают как в живом прогоне.
+- **CLI:** `--executor replay --replay-from <cassette>` и `--record-replay <cassette>` для любого живого исполнителя в `factory run`/`factory eval` (общие executor-аргументы); replay нельзя одновременно записывать.
+- **`docs/replay.md`:** формат, команды, границы (тот же run-id, последовательные прогоны; replay доказывает детерминированность движка, не модели).
+
+### Тесты
+
+- **`tests/test_replay.py`** (новый, 12 тестов): полный nano-прогон — запись fake-исполнителем в кассету → replay в свежем прогоне с тем же run-id: деревья артефактов байт-в-байт совпадают (кроме производных от журнала), кассета исчерпана, `verify --require-gate` зелён; кассета переписывается после каждого шага; запись по областям staging/run; запись и replay удалённых файлов; битый sha256 и несхемная кассета отклоняются при загрузке; отсутствующая кассета; mismatch идентичности (run_id); исчерпание; кассета с `state.json` отклоняется; traversal-путь не пишет наружу; CLI-builder (требует `--replay-from`, запрещает record-replay на replay).
+
+### Проверено
+
+- Полный локальный pytest: **710 passed, 0 failed**.
+- `ruff check factory/ tests/` и `mypy` (строгий скоуп конфига) чисты; `factory doctor` → DOCTOR OK; эталон `examples/nano-todo` проходит `verify --stage s9_learn --require-gate`.
+
+---
+
 ## [1.0.42] — 2026-12-11
 
 Задача 3.2: Pipeline pinning — `factory.lock` с tree-sha256 по файлам определения конвейера.

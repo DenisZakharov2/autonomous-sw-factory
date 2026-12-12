@@ -1,10 +1,10 @@
 # PROJECT_STATUS — снимок состояния проекта
 
-**Дата снимка:** 2026-12-11  
-**Версия:** 1.0.42 (в ветке `feat/pipeline-pinning`; в main — v1.0.41)  
-**Коммит `main`:** `c8a538f` (`feat: autonomy level as attempt multiplier + approved_by pattern + reliability --pretty (v1.0.41) (#18)`)  
-**Последний релиз:** [v1.0.41](https://github.com/DenisZakharov2/autonomous-sw-factory/releases/tag/v1.0.41)  
-**Состояние репозитория:** поверх v1.0.41 (PR #18 смержен, CI main — success) — ветка `feat/pipeline-pinning`: pipeline pinning (`factory.lock`, задача 3.2).
+**Дата снимка:** 2026-12-12  
+**Версия:** 1.0.43 (в ветке `feat/replay-executor`; в main — v1.0.42)  
+**Коммит `main`:** `4d7e902` (`feat: pipeline pinning - factory.lock tree-sha256 + doctor INV-09/--strict-lock (v1.0.42) (#19)`)  
+**Последний релиз:** [v1.0.42](https://github.com/DenisZakharov2/autonomous-sw-factory/releases/tag/v1.0.42)  
+**Состояние репозитория:** поверх v1.0.42 (PR #19 смержен, CI main — success) — ветка `feat/replay-executor`: детерминированный replay прогонов (задача 3.3).
 
 > Это снимок «как есть» на указанную дату. Плановый документ — `HANDOFF.md`, история изменений — `CHANGELOG.md`.
 
@@ -19,7 +19,7 @@
 - **Rework-цикл исправлен (v1.0.32):** повторные reject'ы при доработке снова считаются, fresh PASS открывает новый цикл аппрува, старые аппрувы не переносятся; 4 упавших теста 1.0.31 починены без ослабления инвариантов.
 - **Backup/Restore завершён (v1.0.33):** подписанные бандлы, `factory backup`/`factory restore`, 11 тестов, `docs/backup-restore.md`.
 - **Последний опубликованный релиз:** `v1.0.40`; ветка `feat/autonomy-level` (v1.0.41) закрывает отложенные пункты независимого аудита 2026-12-09 — autonomy level (задача 2.7), паттерн `approved_by` в локе скиллов и `--pretty` у reliability check, см. `docs/reliability-autonomy.md`.
-- **Что сделать дальше по плану:** Фаза 3, задача 3.3 — Deterministic replay (`ReplayExecutor`). Фазы 1–2 и задачи 3.1–3.2 закрыты.
+- **Что сделать дальше по плану:** Фаза 3, задача 3.4 — Observability (спаны, structured logging, `/health`). Фазы 1–2 и задачи 3.1–3.3 закрыты.
 
 ---
 
@@ -77,7 +77,7 @@
 
 | Проверка | Результат |
 |---|---|
-| Локальный pytest | **698/698 passed**, 2026-12-11 |
+| Локальный pytest | **710/710 passed**, 2026-12-12 |
 | Pytest из распакованного sdist | не перепроверялся после v1.0.33 |
 | Ruff | `ruff check factory/ tests/` — чисто |
 | Doctor | `factory doctor` → `DOCTOR OK` |
@@ -124,7 +124,7 @@
 |---|---|---|---|
 | 3.1 | Plugin system — загрузка из `~/.factory/plugins/` | ✅ **Готово** (v1.0.40) | Валидный плагин подхватывается; роли мержатся в pipeline; битый — fail-closed |
 | 3.2 | Pipeline pinning — `factory.lock` с tree-sha256 | ✅ **Готово** (v1.0.42) | `factory lock generate|check`; doctor INV-09 (нет лока — чисто, дрейф — warning, `--strict-lock` — error, битый лок — error); CRLF-нормализация хешей |
-| 3.3 | Deterministic replay — `ReplayExecutor` | ⏳ Не начато | Реплей с фиксированными ответами модели |
+| 3.3 | Deterministic replay — `ReplayExecutor` | ✅ **Готово** (v1.0.43) | Кассета шагов + `RecordingExecutor`/`ReplayExecutor` fail-closed; `--executor replay`, `--record-replay` |
 | 3.4 | Observability — спаны, structured logging, `/health` | ⏳ Не начато | OpenTelemetry-совместимые атрибуты; `/health` отвечает |
 | 3.5 | Hosted runtime — docker-compose | ⏳ Не начато | Запуск без bwrap/Linux; локальный engine остаётся source of truth |
 
@@ -141,19 +141,20 @@
 
 ## 4. Ближайший рекомендуемый шаг
 
-**Задача 3.3 — Deterministic replay: `ReplayExecutor`.**
+**Задача 3.4 — Observability: спаны, structured logging, `/health`.**
 
-Задачи 3.1 (v1.0.40, плагины), 2.7 (v1.0.41, autonomy level) и 3.2 (v1.0.42, pipeline pinning) завершены; фазы 1–2 закрыты полностью. Следующая — детерминированный replay прогона с фиксированными ответами модели.
+Задачи 3.1 (v1.0.40, плагины), 2.7 (v1.0.41, autonomy level), 3.2 (v1.0.42, pipeline pinning) и 3.3 (v1.0.43, deterministic replay) завершены; фазы 1–2 закрыты полностью. Следующая — наблюдаемость: спаны на ключевые операции, structured logging, health endpoint UI.
 
 Порядок работы:
 
-1. Создать ветку `feat/replay-executor`.
-2. `ReplayExecutor` рядом с `FakeExecutor` в runtime: ответы из зафиксированных evidence/фикстур прогона, без сети и LLM; повреждённая/неполная запись реплея — fail-closed, как карантина.
-3. Сверить с существующими исполнителями (`fake` сценарии, host replay верификатора): реплей не должен ослаблять проверки верификатора.
-4. Тесты: реплей записанного прогона воспроизводит шаги детерминированно; битая запись отклоняется; живой прогон без реплея не меняется.
-5. Обновить `docs/`, `CHANGELOG.md`, `HANDOFF.md`, `PROJECT_STATUS.md`, поднять версию.
-6. `pytest`, `ruff check factory/ tests/`, `factory doctor`.
-7. Отдельный PR → зелёный CI → squash-merge → тег и GitHub Release.
+1. Создать ветку `feat/observability`.
+2. Спаны вокруг ключевых операций движка/рантайма с OpenTelemetry-совместимыми атрибутами (без обязательной зависимости от otel-пакета: спаны — данные, экспортёр — опционально).
+3. Structured logging на существующем `factory/logging.py`: JSON-строки для машинного чтения там, где сейчас свободный текст.
+4. `GET /health` в UI-сервере: liveness без данных прогонов.
+5. Тесты: спаны закрываются и при ошибках; `/health` отвечает без прогонов; живой прогон без включённой наблюдаемости не меняется.
+6. Обновить `docs/`, `CHANGELOG.md`, `HANDOFF.md`, `PROJECT_STATUS.md`, поднять версию.
+7. `pytest`, `ruff check factory/ tests/`, `factory doctor`.
+8. Отдельный PR → зелёный CI → squash-merge → тег и GitHub Release.
 
 ---
 
@@ -177,7 +178,7 @@ gh run list --branch main --limit 1
 
 - рабочее дерево чистое;
 - открытых PR нет;
-- 698 тестов проходят;
+- 710 тестов проходят;
 - `ruff` чист;
 - `DOCTOR OK`;
 - последний CI-run на `main` — success.

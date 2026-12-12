@@ -202,6 +202,6 @@ def test_the_invariant_ids_are_the_documented_ones():
 
     assert invariants.EXPECTED_STAGES == 13
     assert invariants.EXPECTED_ROLES == 22
-    assert invariants.EXPECTED_SCHEMAS == 18
+    assert invariants.EXPECTED_SCHEMAS == 19
     assert invariants.EXPECTED_TEMPLATES == 39
     assert yaml.safe_load((PACKAGE_ROOT / "pipeline.yaml").read_text(encoding="utf-8"))

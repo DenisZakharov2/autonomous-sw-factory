@@ -2,7 +2,9 @@
 
 One local operator, one page, no dependencies.  The server never accepts a
 write, never reads `FACTORY_APPROVAL_KEY` and never leaves 127.0.0.1 unless the
-operator asks for it with `--host`.
+operator asks for it with `--host`.  Static assets come from a closed
+allowlist, and a request whose `Host` header is neither loopback nor the
+bound host is refused, so a rebound DNS name cannot read the dashboard.
 """
 from __future__ import annotations
 
@@ -54,13 +56,93 @@ CSP_TEMPLATE = (
 )
 
 
+# Static assets are a closed set: the dashboard ships exactly these three
+# files, and /static/ serves nothing else.  The filename comes from the URL,
+# so anything outside the allowlist -- traversal segments, encoded dots,
+# absolute paths, plain source filenames -- is a 404, never a file read.
+STATIC_FILES = frozenset({"index.html", "app.js", "styles.css"})
+STATIC_CONTENT_TYPES = {
+    "index.html": "text/html",
+    "app.js": "application/javascript",
+    "styles.css": "text/css",
+}
+
+# Host-header guard against DNS rebinding: only loopback names (plus the
+# concrete host the server was bound to) may address the dashboard.  A
+# wildcard bind adds nothing -- the operator who exposes the port still
+# reaches it through a loopback name or an explicit --host.
+LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+WILDCARD_HOSTS = frozenset({"", "0.0.0.0", "::"})  # noqa: S104 -- compared, never bound
+
+
 def page_bytes() -> bytes:
     return (resources.files("factory.ui") / "static" / "index.html").read_bytes()
 
 
-def _static_path(filename: str) -> Path:
-    """Return the path to a static file in the package."""
-    return resources.files("factory.ui") / "static" / filename
+def _static_dir() -> Path:
+    return Path(str(resources.files("factory.ui") / "static"))
+
+
+def _static_path(filename: str) -> Path | None:
+    """Resolved path of an allowlisted static file, or None.
+
+    The allowlist is the primary guard; the resolve/containment check is
+    defense in depth so that even an allowlisted name that is a symlink
+    cannot escape the static directory.
+    """
+    if filename not in STATIC_FILES:
+        return None
+    static_dir = _static_dir().resolve()
+    resolved = (static_dir / filename).resolve()
+    if not resolved.is_relative_to(static_dir) or not resolved.is_file():
+        return None
+    return resolved
+
+
+def _normalize_hostname(hostname: str) -> str:
+    normalized = hostname.strip().lower()
+    if normalized.startswith("[") and normalized.endswith("]"):
+        normalized = normalized[1:-1]
+    return normalized.removesuffix(".")
+
+
+def _hostname_from_host_header(host_header: str) -> str | None:
+    """The hostname of a Host header value, or None when it is malformed."""
+    raw = host_header.strip()
+    if not raw:
+        return None
+    if raw.startswith("["):
+        end = raw.find("]")
+        if end == -1:
+            return None
+        rest = raw[end + 1 :]
+        if rest and not rest.startswith(":"):
+            return None
+        return _normalize_hostname(raw[1:end]) or None
+    if raw.count(":") == 1:
+        raw = raw.split(":", 1)[0]
+    # Zero colons: a plain hostname.  Two or more: an unbracketed IPv6
+    # literal, which carries no port to strip.
+    return _normalize_hostname(raw) or None
+
+
+def _allowed_host(host_header: str | None, bound_host: str | None) -> bool:
+    """Whether a Host header may address this dashboard.
+
+    A missing Host header is allowed: a rebinding attack always carries the
+    attacker's Host, while header-less local probes must keep working.
+    """
+    if host_header is None:
+        return True
+    hostname = _hostname_from_host_header(host_header)
+    if hostname is None:
+        return False
+    allowed = set(LOOPBACK_HOSTS)
+    if bound_host is not None:
+        bound = _normalize_hostname(bound_host)
+        if bound not in WILDCARD_HOSTS:
+            allowed.add(bound)
+    return hostname in allowed
 
 
 class DashboardHandler(BaseHTTPRequestHandler):
@@ -71,6 +153,17 @@ class DashboardHandler(BaseHTTPRequestHandler):
     @property
     def runs_dir(self) -> str | None:
         return getattr(self.server, "runs_dir", None)
+
+    @property
+    def bound_host(self) -> str | None:
+        bound = getattr(self.server, "bound_host", None)
+        if bound is None:
+            address = getattr(self.server, "server_address", None)
+            bound = address[0] if address else None
+        return bound
+
+    def _host_allowed(self) -> bool:
+        return _allowed_host(self.headers.get("Host"), self.bound_host)
 
     def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
         """A local dashboard polled every 2 s does not need an access log."""
@@ -112,6 +205,10 @@ class DashboardHandler(BaseHTTPRequestHandler):
 
     # -- routes -----------------------------------------------------------
     def do_GET(self) -> None: # noqa: C901,N802
+        # DNS-rebinding guard first: it covers every route below, the SSE
+        # stream included, before any run data is read.
+        if not self._host_allowed():
+            return self._json(HTTPStatus.FORBIDDEN, {"error": "host not allowed"})
         parts = urlsplit(self.path)
         path = parts.path
         query = parse_qs(parts.query)
@@ -187,18 +284,19 @@ class DashboardHandler(BaseHTTPRequestHandler):
         )
 
     def _serve_static(self, filename: str) -> None:
-        """Serve a static file from the package."""
+        """Serve one allowlisted static file; everything else is a 404."""
         try:
             path = _static_path(filename)
-            content = path.read_bytes()
+            content = path.read_bytes() if path is not None else None
         except (OSError, ModuleNotFoundError):
+            content = None
+        if content is None:
             self._json(HTTPStatus.NOT_FOUND, {"error": "static file not found"})
             return
-        content_type = "application/javascript" if filename.endswith(".js") else "text/css"
         self._send(
             HTTPStatus.OK,
             content,
-            content_type=f"{content_type}; charset=utf-8",
+            content_type=f"{STATIC_CONTENT_TYPES[filename]}; charset=utf-8",
             headers={"Cache-Control": "public, max-age=31536000, immutable"},
         )
 
@@ -683,6 +781,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
 class DashboardServer(ThreadingHTTPServer):
     daemon_threads = True
     runs_dir: str | None = None
+    bound_host: str | None = None
 
 
 def make_server(
@@ -690,6 +789,9 @@ def make_server(
 ) -> DashboardServer:
     httpd = DashboardServer((host, port), DashboardHandler)
     httpd.runs_dir = str(Path(runs_dir).expanduser().resolve()) if runs_dir else None
+    # The Host guard allows this name in addition to the loopback names;
+    # serve() reaches it through here, so one assignment covers both.
+    httpd.bound_host = host
     return httpd
 
 

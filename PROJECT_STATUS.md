@@ -1,10 +1,10 @@
 # PROJECT_STATUS — снимок состояния проекта
 
-**Дата снимка:** 2026-12-17  
-**Версия:** 1.0.46 (в ветке `fix/critical-p0-high`; в main — v1.0.45)  
-**Коммит `main`:** `a755175` (`feat: observability - spans, structured logging extras, UI /health (v1.0.44) (#21)`)  
-**Последний релиз:** [v1.0.44](https://github.com/DenisZakharov2/autonomous-sw-factory/releases/tag/v1.0.44)  
-**Состояние репозитория:** поверх v1.0.44 (PR #21 смержен, релиз опубликован) — ветка `feat/hosted-runtime`: hosted runtime docker-compose (задача 3.5).
+**Дата снимка:** 2026-12-17  \
+**Версия:** 1.0.47 (в main после мержа PR #30)  \
+**Коммит `main`:** `a755175` (`feat: observability - spans, structured logging extras, UI /health (v1.0.44) (#21)`)  \
+**Последний релиз:** [v1.0.46](https://github.com/DenisZakharov2/autonomous-sw-factory/releases/tag/v1.0.46)  \
+**Состояние репозитория:** v1.0.47 — исправления code review v1.0.45 (Critical C-1, P0 multi-approver и veto, High) плюс исправления sandbox bwrap и credential proxy allowlist. Ветка `fix/critical-p0-high` смержена и удалена.
 
 > Это снимок «как есть» на указанную дату. Плановый документ — `HANDOFF.md`, история изменений — `CHANGELOG.md`.
 
@@ -47,6 +47,7 @@
 
 | Версия | Что вошло |
 |---|---|
+| **1.0.47** | Исправления поверх v1.0.46: sandbox bwrap (ro-bind системных директорий вместо read-only корня), credential proxy allowlist `a6api666.top`, `factory-root-helper` установлен (polkit), тест маунтов обновлён |
 | **1.0.46** | Исправления code review: UI traversal+Host, multi-approver/PARTIAL, veto, JTI, root-helper, credential proxy + OpenCode, witness-граница, capability probe и fail-closed replay |
 | **1.0.45** | Hosted runtime: `Dockerfile` + `docker-compose.yml` (UI loopback-only, CLI за профилем `cli`), `docs/hosted-runtime.md`, 7 тестов |
 | **1.0.44** | Observability: спаны opt-in, structured logging extras, UI `GET /health` |

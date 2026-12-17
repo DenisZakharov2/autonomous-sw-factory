@@ -4,6 +4,12 @@ All notable changes are recorded here. From `1.0.0` the project follows Semantic
 
 ---
 
+## [1.0.47] — 2026-12-17
+
+Исправления поверх v1.0.46 после проверки в целевой среде: sandbox bwrap больше не ломается на маске сокетов (`--ro-bind / /` заменён на отдельные ro-bind системных директорий), credential proxy allowlist дополнен `a6api666.top`, тест `test_sandbox_wraps_with_a_narrow_view` обновлён под новый формат маунтов. Дополнительно установлен `factory-root-helper` в `/usr/local/libexec` (polkit) — `factory doctor` → DOCTOR OK.
+
+-- 
+
 ## [1.0.46] — 2026-12-17
 
 Исправления по глубокому code review v1.0.45: одна Critical-уязвимость, две неработающие заявленные функции и High-дыры в границе доверия. Все находки воспроизведены исполняемым кодом до исправления и закрыты регрессионными тестами.

@@ -4,6 +4,8 @@
 принимает shell-команду и не поднимает транзиентные systemd-юниты. Каждая
 подкоманда либо создаёт непривилегированный аккаунт исполнителя, либо пишет
 один env-файл в `/run/factory-executor`, либо сбрасывает uid и делает `exec`.
+Работает helper только с аккаунтом, помеченным при создании gecos-маркером
+`EXECUTOR_GECOS` и nologin-шеллом: чужие системные аккаунты не адоптируются.
 
 Процесс, который вызывает `pkexec`, — оператор. После установки polkit-правила
 это происходит без пароля, поэтому подкоманда, способная скопировать
@@ -18,11 +20,14 @@
 """
 from __future__ import annotations
 
+import contextlib
 import ctypes
+import errno
 import os
 import re
 import signal
 import sys
+import time
 from pathlib import Path, PurePosixPath
 
 ENV_ROOT = Path("/run/factory-executor")
@@ -39,6 +44,19 @@ ENV_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 DROPPED_ENV = {"LD_PRELOAD", "LD_LIBRARY_PATH", "PYTHONPATH", "BASH_ENV", "ENV", "SHELLOPTS"}
 IDENTITY_ENV = {"PATH", "USER", "LOGNAME", "SHELL"}
 SAFE_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+
+# Маркер выделенного аккаунта исполнителя. Helper работает только с
+# пользователем, которого сам создал через `ensure-user`: запись в passwd
+# обязана нести этот gecos и nologin-шелл. Системные аккаунты (postgres,
+# www-data) маркера не имеют, поэтому passwordless polkit не даёт боковой
+# эскалации на них.
+EXECUTOR_GECOS = "autonomous-sw-factory executor"
+NOLOGIN_SHELLS = {"/usr/sbin/nologin", "/sbin/nologin", "/bin/false", "/usr/bin/false"}
+
+# run-as запускает только системные бинарники: /usr и /opt принадлежат root
+# и не пишутся оператором. Бинарник из домашнего каталога оператора
+# (например ~/.local/bin/hermes) отклоняется и root-owned проверкой ниже.
+COMMAND_PREFIXES = {("/", "usr"), ("/", "opt")}
 
 # Интерпретаторы, которым можно запускать установленный helper. Ни один из
 # них не лежит в каталоге пользователя: root не должен исполнять то, что
@@ -240,7 +258,14 @@ def _open_nofollow(path: Path, flags: int, mode: int = 0o644) -> int:
     return os.open(path, flags, mode)
 
 
-def _user_ids(user: str) -> tuple[int, int]:
+def _validate_executor_user(user: str) -> tuple[int, int]:
+    """Проверить, что аккаунт — выделенный исполнитель фабрики.
+
+    Имя по regex недостаточно: при passwordless polkit любой процесс
+    оператора мог бы попросить helper выполнить команду от postgres или
+    www-data. Аккаунт принимается только с маркером `EXECUTOR_GECOS`,
+    nologin-шеллом и ненулевым uid.
+    """
     import pwd
 
     try:
@@ -249,7 +274,21 @@ def _user_ids(user: str) -> tuple[int, int]:
         raise HelperError(f"user {user!r} does not exist") from exc
     if record.pw_uid == 0:
         raise HelperError(f"refusing to use uid 0 ({user})")
+    if record.pw_shell not in NOLOGIN_SHELLS:
+        raise HelperError(
+            f"refusing user {user!r}: shell {record.pw_shell!r} is a login shell; "
+            "the executor account must have a nologin shell"
+        )
+    if record.pw_gecos != EXECUTOR_GECOS:
+        raise HelperError(
+            f"refusing user {user!r}: account is not marked as a factory executor "
+            f"(gecos {record.pw_gecos!r} != {EXECUTOR_GECOS!r})"
+        )
     return record.pw_uid, record.pw_gid
+
+
+def _user_ids(user: str) -> tuple[int, int]:
+    return _validate_executor_user(user)
 
 
 def _parse_env_file(path: Path) -> dict[str, str]:
@@ -304,12 +343,20 @@ def _ensure_user(user: str) -> None:
     import pwd
 
     try:
-        record = pwd.getpwnam(user)
+        pwd.getpwnam(user)
     except KeyError:
-        record = None
-    if record is not None:
-        if record.pw_uid == 0:
-            raise HelperError(f"refusing to adopt uid 0 as {user}")
+        pass
+    else:
+        # Существующий аккаунт принимается только с маркером исполнителя:
+        # адопция чужого системного аккаунта (postgres, www-data) дала бы
+        # фабрике его uid и все его права.
+        try:
+            _validate_executor_user(user)
+        except HelperError as exc:
+            raise HelperError(
+                f"refusing to adopt existing user {user!r}: {exc}. "
+                "Delete the account or choose another executor user name."
+            ) from exc
         return
     import subprocess
 
@@ -321,13 +368,14 @@ def _ensure_user(user: str) -> None:
             "--shell",
             "/usr/sbin/nologin",
             "--comment",
-            "autonomous-sw-factory executor",
+            EXECUTOR_GECOS,
             user,
         ],
         check=False,
     )
     if completed.returncode != 0:
         raise HelperError(f"useradd {user} failed with status {completed.returncode}")
+    _validate_executor_user(user)
 
 
 def _ensure_env_root(user: str) -> None:
@@ -416,51 +464,133 @@ def _retire_legacy() -> None:
     path.unlink()
 
 
-# Linux syscall numbers for pidfd operations
-# pidfd_open: 434 (x86_64), pidfd_send_signal: 436 (x86_64)
-# We use ctypes to call them directly since they may not be in libc on all systems
+# Linux syscall numbers for pidfd operations (x86_64 and aarch64 agree):
+# pidfd_open: 434, pidfd_send_signal: 424. (436 is close_range — the previous
+# constant made every stop fail with EINVAL.) ctypes calls them directly
+# since they may not be in libc on all systems.
 _PIDFD_OPEN_NR = 434
-_PIDFD_SEND_SIGNAL_NR = 436
+_PIDFD_SEND_SIGNAL_NR = 424
+_STOP_GRACE_SECONDS = 5.0
+_STOP_POLL_SECONDS = 0.05
+
 
 def _pidfd_open(pid: int, flags: int = 0) -> int:
-    """Open a pidfd for the given PID. Raises OSError on old kernels."""
+    """Open a pidfd for the given PID. Raises OSError with errno set."""
     libc = ctypes.CDLL(None, use_errno=True)
     fd = libc.syscall(_PIDFD_OPEN_NR, pid, flags)
     if fd < 0:
-        errno = ctypes.get_errno()
-        if errno == 38:  # ENOSYS - syscall not implemented
-            raise HelperError("pidfd_open not available: kernel too old (< 5.1)")
-        raise HelperError(f"pidfd_open failed: {os.strerror(errno)}")
+        err = ctypes.get_errno()
+        raise OSError(err, os.strerror(err))
     return fd
 
+
 def _pidfd_send_signal(pidfd: int, sig: int, info: int = 0, flags: int = 0) -> None:
-    """Send a signal via pidfd."""
+    """Send a signal via pidfd. Raises OSError with errno set (ESRCH = dead)."""
     libc = ctypes.CDLL(None, use_errno=True)
     result = libc.syscall(_PIDFD_SEND_SIGNAL_NR, pidfd, sig, info, flags)
     if result < 0:
-        errno = ctypes.get_errno()
-        raise HelperError(f"pidfd_send_signal failed: {os.strerror(errno)}")
+        err = ctypes.get_errno()
+        raise OSError(err, os.strerror(err))
 
-def _uid_from_pidfd(pidfd: int) -> int:
-    """Get the UID of the process referred to by pidfd."""
+
+def _pid_from_pidfd(pidfd: int) -> int:
+    """PID процесса, на который указывает pidfd, из /proc/self/fdinfo/<fd>."""
     try:
-        # /proc/<pidfd>/fd/ is not directly accessible, but we can read
-        # /proc/self/fd/<pidfd>/status if the pidfd was opened with our process
-        # Actually, pidfd is a file descriptor in our process that refers to the target process.
-        # We can use /proc/self/fd/<pidfd>/status
-        proc_fd_path = Path(f"/proc/self/fd/{pidfd}/status")
-        if not proc_fd_path.exists():
-            raise HelperError(f"cannot read status for pidfd {pidfd}")
-        text = proc_fd_path.read_text(encoding="utf-8")
-        for line in text.splitlines():
-            if line.startswith("Uid:"):
-                # Format: Uid:    real    effective    saved    filesystem
-                parts = line.split()
-                if len(parts) >= 2:
-                    return int(parts[1])
-        raise HelperError(f"Uid not found in status for pidfd {pidfd}")
+        text = Path(f"/proc/self/fdinfo/{pidfd}").read_text(encoding="utf-8")
     except OSError as exc:
-        raise HelperError(f"cannot read uid from pidfd: {exc}") from exc
+        raise HelperError(f"cannot read fdinfo for pidfd {pidfd}: {exc}") from exc
+    for line in text.splitlines():
+        if line.startswith("Pid:"):
+            try:
+                return int(line.split(":", 1)[1].strip())
+            except ValueError:
+                break
+    raise HelperError(f"Pid not found in fdinfo for pidfd {pidfd}")
+
+
+def _uid_of_pid(pid: int) -> int:
+    """Реальный uid процесса из /proc/<pid>/status (первое значение Uid)."""
+    try:
+        text = Path(f"/proc/{pid}/status").read_text(encoding="utf-8")
+    except OSError as exc:
+        raise HelperError(f"cannot read /proc/{pid}/status: {exc}") from exc
+    for line in text.splitlines():
+        if line.startswith("Uid:"):
+            parts = line.split()
+            if len(parts) >= 2:
+                return int(parts[1])
+    raise HelperError(f"Uid not found in /proc/{pid}/status")
+
+
+def _pidfd_dead(pidfd: int, pid: int) -> bool:
+    """Процесс завершён: ESRCH на сигнал 0 или зомби, ждущий reap родителя."""
+    try:
+        _pidfd_send_signal(pidfd, 0)
+    except OSError as exc:
+        if exc.errno == errno.ESRCH:
+            return True
+        raise HelperError(f"pidfd_send_signal failed: {exc}") from exc
+    try:
+        text = Path(f"/proc/{pid}/status").read_text(encoding="utf-8")
+    except OSError:
+        return True
+    for line in text.splitlines():
+        if line.startswith("State:"):
+            return line.split(":", 1)[1].strip().startswith("Z")
+    return False
+
+
+def _signal_pidfd(pidfd: int, sig: int) -> bool:
+    """Доставить сигнал; False — процесс уже завершён (ESRCH)."""
+    try:
+        _pidfd_send_signal(pidfd, sig)
+    except OSError as exc:
+        if exc.errno == errno.ESRCH:
+            return False
+        raise HelperError(f"pidfd_send_signal failed: {exc}") from exc
+    return True
+
+
+def _wait_pidfd_dead(pidfd: int, pid: int) -> bool:
+    deadline = time.monotonic() + _STOP_GRACE_SECONDS
+    while time.monotonic() < deadline:
+        if _pidfd_dead(pidfd, pid):
+            return True
+        time.sleep(_STOP_POLL_SECONDS)
+    return _pidfd_dead(pidfd, pid)
+
+
+def _read_pid_file(path: Path) -> int:
+    try:
+        pid = int(path.read_text(encoding="utf-8").strip())
+    except ValueError as exc:
+        raise HelperError(f"pid file is not an integer: {path}") from exc
+    if pid <= 1:
+        raise HelperError(f"refusing to signal pid {pid}")
+    return pid
+
+
+def _terminate(pidfd: int, pid: int, uid: int, user: str) -> bool:
+    """SIGTERM, грейс, SIGKILL. True — процесс завершён (или уже был)."""
+    if _pidfd_dead(pidfd, pid):
+        return True
+    target_pid = _pid_from_pidfd(pidfd)
+    try:
+        target_uid = _uid_of_pid(target_pid)
+    except HelperError:
+        # Процесс мог завершиться между пробой и чтением /proc.
+        if _pidfd_dead(pidfd, target_pid):
+            return True
+        raise
+    if target_uid != uid:
+        raise HelperError(f"pid {target_pid} is not owned by {user}")
+    if not _signal_pidfd(pidfd, signal.SIGTERM):
+        return True
+    if _wait_pidfd_dead(pidfd, target_pid):
+        return True
+    if not _signal_pidfd(pidfd, signal.SIGKILL):
+        return True
+    return _wait_pidfd_dead(pidfd, target_pid)
 
 
 def _stop(user: str, pid_file: str) -> None:
@@ -468,23 +598,87 @@ def _stop(user: str, pid_file: str) -> None:
     path = _env_path(pid_file, PID_NAME_RE)
     if not path.is_file() or path.is_symlink():
         return
+    pid = _read_pid_file(path)
+
+    # pidfd фиксирует конкретный процесс: pid не может быть переиспользован
+    # между проверкой владельца и сигналом.
     try:
-        pid = int(path.read_text(encoding="utf-8").strip())
-    except ValueError as exc:
-        raise HelperError(f"pid file is not an integer: {path}") from exc
-    if pid <= 1:
-        raise HelperError(f"refusing to signal pid {pid}")
-    
-    # Use pidfd to safely verify ownership and send signal
-    pidfd = _pidfd_open(pid)
+        pidfd = _pidfd_open(pid)
+    except OSError as exc:
+        if exc.errno == errno.ESRCH:
+            path.unlink(missing_ok=True)
+            return
+        if exc.errno == errno.ENOSYS:
+            raise HelperError("pidfd_open not available: kernel too old (< 5.1)") from exc
+        raise HelperError(f"pidfd_open({pid}) failed: {exc}") from exc
     try:
-        target_uid = _uid_from_pidfd(pidfd)
-        if target_uid != uid:
-            raise HelperError(f"pid {pid} is not owned by {user}")
-        _pidfd_send_signal(pidfd, signal.SIGKILL)
+        if _terminate(pidfd, pid, uid, user):
+            path.unlink(missing_ok=True)
+            return
+        raise HelperError(f"pid {pid} did not die after SIGKILL")
     finally:
         os.close(pidfd)
-    path.unlink(missing_ok=True)
+
+
+def _validate_command(command: list[str]) -> Path:
+    """Команда run-as: абсолютный root-owned бинарник под /usr или /opt."""
+    cmd_path = Path(command[0])
+    if not cmd_path.is_absolute():
+        raise HelperError(f"command must be an absolute path: {command[0]}")
+    if not _root_owned(cmd_path) or not _root_owned_chain(cmd_path.parent):
+        raise HelperError(f"command {command[0]} is not root-owned or parent is writable by others")
+    if cmd_path.parts[:2] not in COMMAND_PREFIXES:
+        raise HelperError(f"command {command[0]} must live under /usr/ or /opt/")
+    return cmd_path
+
+
+_PR_SET_NO_NEW_PRIVS = 38
+_PR_CAPBSET_DROP = 24
+_CAPSET_NR = 126
+_LINUX_CAPABILITY_VERSION_3 = 0x20080522
+
+
+def _drop_privileges() -> None:
+    """NO_NEW_PRIVS и пустой bounding set. Вызывать до смены uid.
+
+    capset сюда не входит намеренно: обнулённый effective set лишает root
+    CAP_SETUID/CAP_SETGID, и последующий setuid падает с EPERM (проверено
+    исполнением). Capset выполняется после смены uid в
+    `_clear_capabilities`. Прежний код ставил NO_NEW_PRIVS только при
+    `hasattr(os, "prctl")` (у CPython такого атрибута нет — блок был мёртв),
+    а `capsh --drop=all` в дочернем процессе родителя не трогал.
+    """
+    libc = ctypes.CDLL(None, use_errno=True)
+    if libc.prctl(_PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0:
+        err = ctypes.get_errno()
+        raise HelperError(f"prctl(PR_SET_NO_NEW_PRIVS) failed: {os.strerror(err)}")
+    for cap in range(64):
+        if libc.prctl(_PR_CAPBSET_DROP, cap, 0, 0, 0) != 0:
+            err = ctypes.get_errno()
+            if err != errno.EINVAL:  # EINVAL — capability выше CAP_LAST_CAP ядра
+                raise HelperError(f"prctl(PR_CAPBSET_DROP, {cap}) failed: {os.strerror(err)}")
+
+
+class _CapHeader(ctypes.Structure):
+    _fields_ = [("version", ctypes.c_uint32), ("pid", ctypes.c_int32)]
+
+
+class _CapData(ctypes.Structure):
+    _fields_ = [
+        ("effective", ctypes.c_uint32),
+        ("permitted", ctypes.c_uint32),
+        ("inheritable", ctypes.c_uint32),
+    ]
+
+
+def _clear_capabilities() -> None:
+    """Обнулить effective/permitted/inheritable через capset. После смены uid."""
+    libc = ctypes.CDLL(None, use_errno=True)
+    header = _CapHeader(_LINUX_CAPABILITY_VERSION_3, 0)
+    data = (_CapData * 2)()
+    if libc.syscall(_CAPSET_NR, ctypes.byref(header), ctypes.byref(data)) != 0:
+        err = ctypes.get_errno()
+        raise HelperError(f"capset failed: {os.strerror(err)}")
 
 
 def _run_as(user: str, env_file: str, pid_file: str, command: list[str]) -> None:
@@ -492,48 +686,26 @@ def _run_as(user: str, env_file: str, pid_file: str, command: list[str]) -> None
     env_path = _env_path(env_file, ENV_NAME_RE)
     pid_path = _env_path(pid_file, PID_NAME_RE)
     parsed = _parse_env_file(env_path)
-    
-    # Validate command[0] before privilege drop: must be root-owned and not writable by others
-    cmd_path = Path(command[0])
-    if not cmd_path.is_absolute():
-        raise HelperError(f"command must be an absolute path: {command[0]}")
-    if not _root_owned(cmd_path) or not _root_owned_chain(cmd_path.parent):
-        raise HelperError(f"command {command[0]} is not root-owned or parent is writable by others")
-    
+    _validate_command(command)
+
     fd = _open_nofollow(pid_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
     try:
+        os.fchown(fd, 0, gid)
+        os.fchmod(fd, 0o644)
         os.write(fd, str(os.getpid()).encode("ascii"))
     finally:
         os.close(fd)
-    os.chown(pid_path, 0, gid)
-    
-    # PR_SET_NO_NEW_PRIVS: prevent gaining new privileges after this point
-    if hasattr(os, "prctl"):
-        try:
-            # PR_SET_NO_NEW_PRIVS = 38
-            libc = ctypes.CDLL(None, use_errno=True)
-            if libc.prctl(38, 1, 0, 0, 0) != 0:
-                errno = ctypes.get_errno()
-                raise HelperError(f"prctl(PR_SET_NO_NEW_PRIVS) failed: {os.strerror(errno)}")
-        except (OSError, AttributeError) as exc:
-            raise HelperError(f"prctl(PR_SET_NO_NEW_PRIVS) not available: {exc}") from exc
-    
-    # Drop all capabilities: empty capset
-    try:
-        import subprocess
-        completed = subprocess.run(["capsh", "--drop=all", "--", "true"], capture_output=True, check=False)  # noqa: S607
-        if completed.returncode != 0:
-            # capsh not available or failed - continue without capset (non-fatal)
-            pass
-    except (OSError, FileNotFoundError):
-        # capsh not available - continue without capset (non-fatal)
-        pass
-    
+
+    # EPERM — уже лидер группы процессов: сессия и так отдельная.
+    with contextlib.suppress(OSError):
+        os.setsid()
+    _drop_privileges()
     os.setgroups([])
     os.setgid(gid)
     os.setuid(uid)
     if os.geteuid() == 0:
         raise HelperError("privilege drop failed")
+    _clear_capabilities()
     try:
         os.execvpe(command[0], command, _child_env(parsed, user))  # noqa: S606
     except OSError as exc:

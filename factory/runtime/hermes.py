@@ -132,6 +132,21 @@ class HermesExecutor:
             credential_proxy=credential_proxy,
         )
 
+    def _stop_executor(self, context: RunContext) -> str:
+        """Остановить процесс исполнителя после таймаута; вернуть заметку об ошибке."""
+        if not self.executor_user:
+            return ""
+        # Убит только клиент pkexec; процесс исполнителя продолжает работу.
+        from . import isolation
+
+        try:
+            isolation.stop_unit(
+                context.run_id, context.sequence or context.step, self.executor_user
+            )
+        except RuntimeFailure as stop_exc:
+            return f"\nfailed to stop executor process: {stop_exc}"
+        return ""
+
     def execute(self, _order: dict[str, Any], context: RunContext) -> ExecutionResult:
         transcript = context.path_in_runtime()
         usage_path = context.path_in_executor(f"usage-{context.sequence or context.step}.json")
@@ -178,24 +193,18 @@ class HermesExecutor:
             )
         except subprocess.TimeoutExpired as exc:
             elapsed = time.monotonic() - started
-            if self.executor_user:
-                # Убит только клиент pkexec; процесс исполнителя продолжает работу.
-                from . import isolation
-
-                isolation.stop_unit(
-                    context.run_id, context.sequence or context.step, self.executor_user
-                )
+            stop_note = self._stop_executor(context)
             stdout = exc.stdout.decode() if isinstance(exc.stdout, bytes) else (exc.stdout or "")
             stderr = exc.stderr.decode() if isinstance(exc.stderr, bytes) else (exc.stderr or "")
             safe_write_text(
                 transcript,
                 f"# hermes timeout after {elapsed:.1f}s\n\n## stdout\n{stdout[-20000:]}"
-                f"\n\n## stderr\n{stderr[-20000:]}\n",
+                f"\n\n## stderr\n{stderr[-20000:]}{stop_note}\n",
             )
             return ExecutionResult(
                 exit_code=124,
                 stdout=stdout,
-                stderr=f"hermes timed out after {self.timeout:.0f}s",
+                stderr=f"hermes timed out after {self.timeout:.0f}s{stop_note}",
                 summary="hermes timed out",
                 usage={"seconds": round(elapsed, 3)},
                 transcript_path=str(transcript),

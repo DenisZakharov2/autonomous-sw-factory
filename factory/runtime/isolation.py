@@ -362,9 +362,14 @@ def executor_command(
 
 
 def stop_unit(run_id: str, seq: int | str, user: str) -> None:
-    """Остановить процесс шага после таймаута клиента (best-effort)."""
+    """Остановить процесс шага после таймаута клиента.
+
+    Ненулевой код helper'а — ошибка, а не молчаливый best-effort: процесс
+    исполнителя может продолжать работу и писать в прогон, и вызывающий
+    обязан узнать об этом.
+    """
     _validate_unix_user(user)
-    _run(
+    completed = _run(
         [
             "pkexec",
             "--disable-internal-agent",
@@ -374,6 +379,10 @@ def stop_unit(run_id: str, seq: int | str, user: str) -> None:
             str(pid_file_path(run_id, seq)),
         ]
     )
+    if completed.returncode != 0:
+        detail = (completed.stderr or completed.stdout or "").strip()
+        tail = detail[-500:] if detail else f"код {completed.returncode}"
+        raise RuntimeFailure(f"root-helper stop не удался: {tail}")
 
 
 @contextlib.contextmanager

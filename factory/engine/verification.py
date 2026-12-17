@@ -148,7 +148,12 @@ def verification_is_stale(  # noqa: C901
         event_type = str(event.get("event_type") or "")
         if event_type == "VETO":
             return True
-        if event_type == "GATE_DECISION" and (event.get("verdict") or {}).get("status") != "PASS":
+        if event_type == "GATE_DECISION" and (event.get("verdict") or {}).get("status") in {
+            "FAIL", "BLOCKED", "NEEDS_HUMAN"
+        }:
+            # PASS closes the stage and PARTIAL only counts one approver:
+            # neither says the judged bytes moved, so neither stales the
+            # verdict.  A rejecting or escalating decision reopens the work.
             return True
         if event_type == "ARTIFACT_SUBMIT":
             # The verifier submits its own report; that is not new evidence

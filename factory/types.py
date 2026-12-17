@@ -30,24 +30,55 @@ VerdictStatus = Literal[
     "DRAFT",
     "PASS",
     "FAIL",
+    "PARTIAL",
     "NEEDS_HUMAN",
     "ACCEPTED_RISK",
     "BLOCKED",
 ]
 
 
+class EventModel(TypedDict):
+    tier: str
+    model_id: str
+    effort: str
+
+
+class EventArtifact(TypedDict):
+    path: str
+    sha256: str
+    bytes: int
+    old_sha256: NotRequired[str]
+
+
+class EventVerdict(TypedDict):
+    status: VerdictStatus
+    verified_by: str
+    reason_code: NotRequired[str]
+    evidence: NotRequired[list[str]]
+
+
 class Event(TypedDict):
+    """One journal event, field for field as `journal.record_event` writes it.
+
+    `reason` is present only on events that carry one (re-records, verifier
+    FAILs); every other key is always written.
+    """
+
+    event_id: str
+    run_id: str
     seq: int
-    prev_hash: str
-    hash: str
-    ts: str
+    timestamp_utc: str
     stage: str
     task_id: str | None
     role: str
     event_type: EventType
+    model: EventModel
     why: str
     for_what: str
     action: str
-    verdict_status: VerdictStatus
-    verified_by: str
-    artifacts: NotRequired[list[dict[str, str]]]
+    artifacts: list[EventArtifact]
+    verdict: EventVerdict
+    parent_event_id: str | None
+    prev_hash: str
+    hash: str
+    reason: NotRequired[str]

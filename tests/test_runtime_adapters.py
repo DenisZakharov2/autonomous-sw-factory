@@ -265,6 +265,107 @@ def test_sandbox_binds_context_read_write_paths(tmp_path, context):
     assert str(context.run_dir.resolve()) not in binds
 
 
+class _FakeCredentialProxy:
+    """A started opencode-kind proxy stand-in for command/execute tests."""
+
+    config_kind = "opencode"
+
+    def __init__(self, tmp_path):
+        from types import SimpleNamespace
+
+        self.settings = SimpleNamespace(model="e2e-model", port=8899)
+        self.directory = tmp_path / "proxy"
+        self.directory.mkdir(exist_ok=True)
+        self.config_path = self.directory / "opencode.json"
+        self.config_path.write_text("{}", encoding="utf-8")
+        self.started = False
+        self.stopped = False
+
+    def start(self, kind=None):  # noqa: ARG002
+        self.started = True
+
+    def stop(self):
+        self.stopped = True
+
+    def environment(self):
+        return {"OPENCODE_CONFIG": "/tmp/factory-proxy/opencode.json"}  # noqa: S108
+
+    def wrapper(self, command):
+        return [
+            "python3",
+            "/tmp/factory-proxy/bridge.py",  # noqa: S108
+            "--unix",
+            "/tmp/factory-proxy/proxy.sock",  # noqa: S108
+            "--port",
+            "8899",
+            "--",
+            *command,
+        ]
+
+
+@pytest.mark.skipif(not sandbox_available(), reason="bubblewrap is not installed")
+def test_opencode_command_with_proxy_unshares_net_and_overrides_model(tmp_path, context):
+    """H-2: a sandboxed OpenCode run must go through the credential proxy:
+    no network namespace sharing, model pinned to the proxy provider, and
+    no config bound over the operator's ~/.hermes."""
+    proxy = _FakeCredentialProxy(tmp_path)
+    executor = OpenCodeExecutor(sandbox=True, model="operator-model")
+    cmd = executor.command("prompt", context.run_dir, credential_proxy=proxy)
+    assert cmd[0] == "bwrap"
+    assert "--unshare-net" in cmd
+    assert cmd[cmd.index("--model") + 1] == "factory-proxy/e2e-model"
+    assert "operator-model" not in cmd
+    assert "/tmp/factory-proxy" in cmd  # noqa: S108
+    assert "/tmp/factory-proxy/bridge.py" in cmd  # noqa: S108
+    hermes_config = str(Path.home() / ".hermes" / "config.yaml")
+    assert hermes_config not in cmd
+
+
+@pytest.mark.skipif(not sandbox_available(), reason="bubblewrap is not installed")
+def test_opencode_execute_starts_proxy_and_passes_its_env(tmp_path, monkeypatch, context):
+    import subprocess as subprocess_module
+
+    import factory.runtime.opencode as opencode_module
+
+    proxy = _FakeCredentialProxy(tmp_path)
+    seen = {}
+
+    def fake_start(model=None, kind="hermes"):
+        seen["model"] = model
+        seen["kind"] = kind
+        return proxy
+
+    def fake_run(cmd, cwd=None, env=None, capture_output=None, text=None, timeout=None, check=None):  # noqa: ARG001
+        seen["cmd"] = cmd
+        seen["env"] = env
+        return subprocess_module.CompletedProcess(
+            cmd,
+            0,
+            stdout='{"type":"text","part":{"type":"text","text":"done"}}',
+            stderr="",
+        )
+
+    monkeypatch.setattr(opencode_module, "start_credential_proxy", fake_start)
+    monkeypatch.setattr(opencode_module.subprocess, "run", fake_run)
+    executor = OpenCodeExecutor(sandbox=True, model="operator-model", timeout=30)
+    result = executor.execute(context.order, context)
+    assert result.exit_code == 0, result.stderr
+    assert seen["kind"] == "opencode"
+    assert proxy.started and proxy.stopped
+    assert seen["env"]["OPENCODE_CONFIG"] == "/tmp/factory-proxy/opencode.json"  # noqa: S108
+    assert "--unshare-net" in seen["cmd"]
+    assert seen["cmd"][seen["cmd"].index("--model") + 1] == "factory-proxy/e2e-model"
+
+
+def test_opencode_sandbox_under_executor_user_fails_closed(context):
+    """Mirroring Hermes: no credential path exists under --executor-user."""
+    from factory.runtime.base import RuntimeFailure
+
+    executor = OpenCodeExecutor(sandbox=True, executor_user="factory-exec")
+    with pytest.raises(RuntimeFailure, match="executor-user"):
+        executor.execute(context.order, context)
+
+
 def test_fake_uses_the_canonical_fixture_for_a_remapped_directory(tmp_path):
     # Brownfield remaps product_src/product_tests into the seeded tree; the
     # fake scenario still writes the canonical greenfield fixture so its

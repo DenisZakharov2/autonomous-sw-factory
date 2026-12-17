@@ -326,3 +326,113 @@ providers:
 
         with pytest.raises(RuntimeFailure, match="is empty and the operator config has no model.api_key"):
             load_settings()
+
+
+@POSIX_ONLY
+class TestNormalizePath:
+    """_normalize_path resolves dot segments before the prefix check (H-3)."""
+
+    def test_dot_segments_are_resolved(self) -> None:
+        from factory.credential_proxy import _normalize_path
+
+        assert _normalize_path("/v1/../admin") == "/admin"
+        assert _normalize_path("/v1/chat/../chat/completions") == "/v1/chat/completions"
+        assert _normalize_path("/v1/chat/completions") == "/v1/chat/completions"
+        assert _normalize_path("/v1//chat") == "/v1/chat"
+        assert _normalize_path("") == "/"
+
+    def test_percent_encoding_is_decoded_once(self) -> None:
+        from factory.credential_proxy import _normalize_path
+
+        assert _normalize_path("/v1/%2e%2e/admin") == "/admin"
+        assert _normalize_path("/v1/%2E%2E/admin") == "/admin"
+
+    def test_double_encoding_is_refused(self) -> None:
+        from factory.credential_proxy import _normalize_path
+
+        assert _normalize_path("/v1/%252e%252e/admin") is None
+
+    def test_backslash_semicolon_and_controls_are_refused(self) -> None:
+        from factory.credential_proxy import _normalize_path
+
+        assert _normalize_path("/v1\\admin") is None
+        assert _normalize_path("/v1/%5cadmin") is None
+        assert _normalize_path("/v1/chat;jsessionid=x") is None
+        assert _normalize_path("/v1/\x01admin") is None
+
+
+@POSIX_ONLY
+class TestAllowedPathNormalized:
+    def test_prefix_checks_the_normalized_path(self) -> None:
+        from factory.credential_proxy import _allowed_path, _normalize_path
+
+        assert _allowed_path(_normalize_path("/v1/../admin"), "/v1") is False
+        assert _allowed_path(_normalize_path("/v1/%2e%2e/admin"), "/v1") is False
+        assert _allowed_path(_normalize_path("/v1/chat/completions"), "/v1") is True
+        assert _allowed_path("/admin", "/") is True
+        assert _allowed_path("/admin", "") is True
+
+
+@POSIX_ONLY
+class TestRenderOpenCodeConfig:
+    """render_opencode_config(): token in, real key out, bridge base URL."""
+
+    def _settings(self, api_mode: str = "chat_completions"):
+        from factory.credential_proxy import ProxySettings
+
+        return ProxySettings(
+            port=8899,
+            allowlist=("api.openai.com",),
+            keys={"api.openai.com": "OPENAI_API_KEY"},
+            upstream_host="api.openai.com",
+            upstream_port=443,
+            upstream_path="/v1",
+            model="gpt-4o",
+            api_mode=api_mode,
+            transport="openai_chat",
+            real_key="sk-SECRET-REAL-KEY",
+            token="factory-proxy-key-SANDBOX-TOKEN",  # noqa: S106
+        )
+
+    def test_config_is_valid_json_with_token_not_real_key(self) -> None:
+        import json
+
+        from factory.credential_proxy import render_opencode_config
+
+        rendered = render_opencode_config(self._settings())
+        config = json.loads(rendered)
+
+        provider = config["provider"]["factory-proxy"]
+        assert provider["options"]["apiKey"] == "factory-proxy-key-SANDBOX-TOKEN"
+        assert provider["options"]["baseURL"] == "http://127.0.0.1:8899/v1"
+        assert provider["models"] == {"gpt-4o": {"name": "gpt-4o"}}
+        assert config["model"] == "factory-proxy/gpt-4o"
+        assert "sk-SECRET-REAL-KEY" not in rendered
+
+    def test_anthropic_upstream_is_refused(self) -> None:
+        from factory.credential_proxy import render_opencode_config
+        from factory.runtime.base import RuntimeFailure
+
+        with pytest.raises(RuntimeFailure, match="openai-compatible"):
+            render_opencode_config(self._settings(api_mode="anthropic_messages"))
+        with pytest.raises(RuntimeFailure, match="openai-compatible"):
+            render_opencode_config(self._settings(api_mode="anthropic"))
+
+    def test_proxy_start_opencode_writes_json_config(self) -> None:
+        import json
+
+        from factory.credential_proxy import CredentialProxy
+
+        proxy = CredentialProxy(self._settings())
+        proxy.start(kind="opencode")
+        try:
+            assert proxy.config_kind == "opencode"
+            assert proxy.config_path is not None
+            assert proxy.config_path.name == "opencode.json"
+            config = json.loads(proxy.config_path.read_text(encoding="utf-8"))
+            assert config["model"] == "factory-proxy/gpt-4o"
+            assert proxy.environment() == {
+                "OPENCODE_CONFIG": "/tmp/factory-proxy/opencode.json"  # noqa: S108
+            }
+        finally:
+            proxy.stop()

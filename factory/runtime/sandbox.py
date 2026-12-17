@@ -332,8 +332,9 @@ def sandbox_command(  # noqa: C901
     fails there instead of leaking a key to it.
 
     `credential_proxy` (PR-C2) is a started `factory.credential_proxy.CredentialProxy`.
-    Its directory is bound read-only at `CREDENTIAL_PROXY_MOUNT`, its generated
-    Hermes config replaces `~/.hermes/config.yaml`, and the command is wrapped
+    Its directory is bound read-only at `CREDENTIAL_PROXY_MOUNT`; for Hermes
+    its generated config replaces `~/.hermes/config.yaml`, for OpenCode the
+    config stays inside the bound directory.  The command is wrapped
     by the bridge.  The caller must pass `network=False`: the bridge is then the
     only address the executor can reach, and the provider key stays on the host.
     The separate-user mode is refused until the socket ACL and env-file wiring
@@ -444,18 +445,22 @@ def sandbox_command(  # noqa: C901
         args.extend(
             ["--ro-bind", str(credential_proxy.directory), BRIDGE_MOUNT]
         )
-        hermes_dir = home / HERMES_HOME_DIR
-        if not hermes_dir.is_dir():
-            raise RuntimeFailure(
-                f"credential proxy needs the operator Hermes home at {hermes_dir}"
+        if getattr(credential_proxy, "config_kind", "hermes") == "hermes":
+            hermes_dir = home / HERMES_HOME_DIR
+            if not hermes_dir.is_dir():
+                raise RuntimeFailure(
+                    f"credential proxy needs the operator Hermes home at {hermes_dir}"
+                )
+            args.extend(
+                [
+                    "--ro-bind",
+                    str(credential_proxy.config_path),
+                    str(hermes_dir / "config.yaml"),
+                ]
             )
-        args.extend(
-            [
-                "--ro-bind",
-                str(credential_proxy.config_path),
-                str(hermes_dir / "config.yaml"),
-            ]
-        )
+        # For opencode the generated config travels inside the bound proxy
+        # directory and is found through OPENCODE_CONFIG; nothing is bound
+        # over the operator's home.
 
     staged_map: dict[Path, Path] = {}
     for destination, source in staged:

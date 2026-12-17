@@ -1,7 +1,7 @@
 # PROJECT_STATUS — снимок состояния проекта
 
-**Дата снимка:** 2026-12-12  
-**Версия:** 1.0.45 (в ветке `feat/hosted-runtime`; в main — v1.0.44)  
+**Дата снимка:** 2026-12-17  
+**Версия:** 1.0.46 (в ветке `fix/critical-p0-high`; в main — v1.0.45)  
 **Коммит `main`:** `a755175` (`feat: observability - spans, structured logging extras, UI /health (v1.0.44) (#21)`)  
 **Последний релиз:** [v1.0.44](https://github.com/DenisZakharov2/autonomous-sw-factory/releases/tag/v1.0.44)  
 **Состояние репозитория:** поверх v1.0.44 (PR #21 смержен, релиз опубликован) — ветка `feat/hosted-runtime`: hosted runtime docker-compose (задача 3.5).
@@ -12,8 +12,8 @@
 
 ## 1. Краткий итог
 
-- **CLI split завершён:** монолитный `factory/cli.py` (1202 строки) разложен на пакет `factory/cli/` — `__init__.py` собирает парсер, `common.py` держит общие helper’ы, `commands/` содержит по модулю на каждый subcommand (было 28, стало 32: добавлены `backup`, `restore`, `reliability`, `acceptance` (v1.0.35)).
-- **Поверхность CLI расширена:** 32 команды; прежние флаги и обработчики сохранены; `python -m factory.cli` и entry point `factory.cli:main` работают как раньше.
+- **CLI split завершён:** монолитный `factory/cli.py` (1202 строки) разложен на пакет `factory/cli/` — `__init__.py` собирает парсер, `common.py` держит общие helper’ы, `commands/` содержит по модулю на каждый subcommand (было 28, стало 34: добавлены `backup`, `restore`, `reliability`, `acceptance` (v1.0.35), `knowledge`, `lock`).
+- **Поверхность CLI расширена:** 34 команды; прежние флаги и обработчики сохранены; `python -m factory.cli` и entry point `factory.cli:main` работают как раньше.
 - **UI CSP завершён (v1.0.30):** inline JS/CSS вынесены в `app.js`/`styles.css`, nonce в CSP, `unsafe-inline` удалён из `script-src`.
 - **Multi-approver gates завершён (v1.0.31):** `approvers[]`, `required_approvals`, частичные аппрувы, JTI, reset с сохранением attempts.
 - **Rework-цикл исправлен (v1.0.32):** повторные reject'ы при доработке снова считаются, fresh PASS открывает новый цикл аппрува, старые аппрувы не переносятся; 4 упавших теста 1.0.31 починены без ослабления инвариантов.
@@ -32,13 +32,13 @@
 | `factory/cli/__init__.py` | 116 | Сборка парсера из `COMMANDS`, `main()`, обработка ошибок, ре-экспорты старого API |
 | `factory/cli/__main__.py` | 9 | `python -m factory.cli` |
 | `factory/cli/common.py` | 127 | `_print_json`, `_runs_root`, `add_executor_arguments`, `_build_executor` |
-| `factory/cli/commands/` | ~1350 | 32 модуля: `doctor`, `setup-executor`, `init`, `status`, `next`, `run`, `eval`, `compare`, `usage`, `submit`, `artifact`, `task`, `gate`, `approval-token`, `stage`, `veto`, `verify`, `sign`, `backup`, `restore`, `log`, `quarantine`, `trace`, `metrics`, `artifacts`, `models`, `index`, `budget`, `ui`, `quickstart`, `reliability`, `acceptance` |
+| `factory/cli/commands/` | ~1350 | 34 модуля: `doctor`, `setup-executor`, `init`, `status`, `next`, `run`, `eval`, `compare`, `usage`, `submit`, `artifact`, `task`, `gate`, `approval-token`, `stage`, `veto`, `verify`, `sign`, `backup`, `restore`, `log`, `quarantine`, `trace`, `metrics`, `artifacts`, `models`, `index`, `budget`, `ui`, `quickstart`, `reliability`, `acceptance`, `knowledge`, `lock` |
 
 Что проверено:
 
 - каждый модуль экспортирует `register(sub)` и `cmd_<name>`; список `COMMANDS` задаёт порядок `factory --help`;
 - снимок CLI-поверхности (`tests/snapshots/cli_surface.json`) фиксирует команды, флаги, позиционные аргументы и обработчики;
-- `factory --help` и `factory <cmd> --help` проходят для всех 32 команд;
+- `factory --help` и `factory <cmd> --help` проходят для всех 34 команд;
 - `python -m factory.cli --version` → `factory 1.0.26`;
 - собранный wheel содержит `factory/cli/` и не содержит старого `factory/cli.py`;
 - sdist включает `tests/snapshots/*.json` (исправление `MANIFEST.in`).
@@ -47,6 +47,7 @@
 
 | Версия | Что вошло |
 |---|---|
+| **1.0.46** | Исправления code review: UI traversal+Host, multi-approver/PARTIAL, veto, JTI, root-helper, credential proxy + OpenCode, witness-граница, capability probe и fail-closed replay |
 | **1.0.45** | Hosted runtime: `Dockerfile` + `docker-compose.yml` (UI loopback-only, CLI за профилем `cli`), `docs/hosted-runtime.md`, 7 тестов |
 | **1.0.44** | Observability: спаны opt-in, structured logging extras, UI `GET /health` |
 | **1.0.33** | Backup/Restore: подписанные бандлы, CLI `backup`/`restore`, 11 тестов, документация |
@@ -66,7 +67,7 @@
 
 ### 2.3. Базовые возможности проекта
 
-- **Процесс:** 13 стадий от `s_in`/`s00_intake` до `s9_learn`, 22 ролевые карты, 4 режима (`nano`, `standard`, `enterprise`, `brownfield`), 39 шаблонов и 14 схем.
+- **Процесс:** 13 стадий от `s_in`/`s00_intake` до `s9_learn`, 22 ролевые карты, 4 режима (`nano`, `standard`, `enterprise`, `brownfield`), 39 шаблонов и 19 схем.
 - **Движок:** `factory init`, `next`, `submit`, `gate`, `verify`, `task`, `quarantine`, `trace`, `metrics`, `usage`, `doctor`.
 - **Рантайм:** `factory run` с исполнителями `fake`, `hermes`, `opencode`; реальные CLI работают в песочнице `bwrap`.
 - **Безопасность:** JTI-токены для человеческих гейтов, `FACTORY_APPROVAL_KEY`, spent-JTI store; credential proxy с allowlist и одноразовым токеном; хост повторяет проверки верификатора в отдельном `bwrap`.
@@ -79,7 +80,7 @@
 
 | Проверка | Результат |
 |---|---|
-| Локальный pytest | **722/722 passed**, 2026-12-12 |
+| Локальный pytest | **806 passed, 29 skipped, 0 failed** (собрано 835; скипы — replay-тесты в VM без рабочего `--unshare-net`), 2026-12-17 |
 | Pytest из распакованного sdist | не перепроверялся после v1.0.33 |
 | Ruff | `ruff check factory/ tests/` — чисто |
 | Doctor | `factory doctor` → `DOCTOR OK` |
@@ -169,7 +170,7 @@ gh run list --branch main --limit 1
 
 - рабочее дерево чистое;
 - открытых PR нет;
-- 722 теста проходят;
+- 806 тестов проходят (29 replay-тестов скипаются без рабочего bwrap `--unshare-net`);
 - `ruff` чист;
 - `DOCTOR OK`;
 - последний CI-run на `main` — success.

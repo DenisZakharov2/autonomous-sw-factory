@@ -23,7 +23,13 @@ from factory.runtime.base import ExecutionResult, RunContext, RuntimeFailure
 from factory.runtime.fake import FakeExecutor
 from factory.runtime.loop import run_loop
 from factory.runtime.replay import RecordingExecutor, ReplayExecutor
+from factory.runtime.sandbox import sandbox_usable
 from factory.verify import verify_run
+
+REPLAY_SANDBOX = pytest.mark.skipif(
+    not sandbox_usable(network=False),
+    reason="host replay sandbox is not usable in this environment",
+)
 
 APPROVAL_KEY = b"a" * 32
 
@@ -161,6 +167,7 @@ ORDER = {
 }
 
 
+@REPLAY_SANDBOX
 def test_record_then_replay_reproduces_the_run(tmp_path, monkeypatch):
     base_a = tmp_path / "a"
     runs_a = _make_run(base_a, monkeypatch)

@@ -56,8 +56,17 @@ def test_doctor_json(tmp_path):
     masks = data["executor_masks"]
     assert ".hermes" in masks["secret_home_paths"]
     assert ".netrc" in masks["secret_home_paths"]
-    assert "_API_KEY" in masks["env_denied_suffixes"]
+    assert ".config/opencode" in masks["secret_home_paths"]
+    assert "PATH" in masks["env_allowed"]
+    assert "DATABASE_URL" not in masks["env_allowed"]
+    assert masks["env_allowed_prefixes"] == ["LC_"]
     assert masks["hermes_passthrough"] == ["cache", "logs", "installs"]
+    verify = data["host_verify"]
+    assert isinstance(verify["available"], bool)
+    assert isinstance(verify["installed"], bool)
+    assert "detail" in verify
+    if verify["installed"] and not verify["available"]:
+        assert verify["detail"]
 
 
 def test_doctor_prints_the_executor_masks(tmp_path):
@@ -65,8 +74,11 @@ def test_doctor_prints_the_executor_masks(tmp_path):
     # Doctor may fail if root-helper is not installed; accept that
     assert "secret home paths:" in result.stdout
     assert ".hermes" in result.stdout
-    assert "*_API_KEY" in result.stdout
+    assert "env allowed:" in result.stdout
+    assert "PATH" in result.stdout
+    assert "LC_*" in result.stdout
     assert "~/.hermes pass-through: cache, logs, installs" in result.stdout
+    assert "host verify:" in result.stdout
 
 
 def _doctor_report(errors=None):

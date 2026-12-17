@@ -14,8 +14,14 @@ from factory.engine import (
 )
 from factory.runtime.fake import FakeExecutor
 from factory.runtime.loop import run_loop
+from factory.runtime.sandbox import sandbox_usable
 from factory.state import add_task, find_stage, load_state, save_state, stage_gate
 from factory.verify import verify_run
+
+REPLAY_SANDBOX = pytest.mark.skipif(
+    not sandbox_usable(network=False),
+    reason="host replay sandbox is not usable in this environment",
+)
 
 FIXTURES = Path(__file__).resolve().parent.parent / "factory" / "runtime" / "fixtures" / "nano"
 
@@ -76,6 +82,7 @@ def _copy(relative: str, run_dir: Path) -> None:
     shutil.copy2(FIXTURES / relative, target)
 
 
+@REPLAY_SANDBOX
 def test_full_standard_reaches_complete(standard_env):
     result = _run_standard("run-01", standard_env)
     assert result.status == "complete", result.message

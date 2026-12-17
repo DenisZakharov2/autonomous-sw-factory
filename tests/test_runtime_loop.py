@@ -13,10 +13,16 @@ from factory.runtime.base import ExecutionResult
 from factory.runtime.fake import FakeExecutor
 from factory.runtime.loop import run_loop
 from factory.runtime.prompt import build_prompt
+from factory.runtime.sandbox import sandbox_usable
 from factory.runtime.submit import work_order_submit_paths
 from factory.state import load_state
 from factory.trace import build_matrix
 from factory.verify import verify_run
+
+REPLAY_SANDBOX = pytest.mark.skipif(
+    not sandbox_usable(network=False),
+    reason="host replay sandbox is not usable in this environment",
+)
 
 
 @pytest.fixture()
@@ -172,6 +178,7 @@ def test_human_gate_stops_the_loop(run_env):
     assert state["stage_status"]["s00_intake"] == "review"
 
 
+@REPLAY_SANDBOX
 def test_stage_with_nothing_pending_does_not_call_the_executor(tmp_path, monkeypatch):
     from conftest import write_stage_verification, write_task_verification
 
@@ -258,6 +265,7 @@ def test_stage_with_nothing_pending_does_not_call_the_executor(tmp_path, monkeyp
     assert load_state(run_dir)["stage_status"]["s4_build"] == "accepted"
 
 
+@REPLAY_SANDBOX
 def test_full_nano_run_on_fake_executor(run_env):
     result = _run_to_completion("run-01", run_env, FakeExecutor())
     assert result.status == "complete", result.message

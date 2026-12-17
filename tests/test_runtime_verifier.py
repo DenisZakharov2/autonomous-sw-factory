@@ -38,7 +38,7 @@ from factory.runtime.base import ExecutionResult
 from factory.runtime.fake import FakeExecutor
 from factory.runtime.loop import _collect_writable_paths, run_loop
 from factory.runtime.prompt import build_prompt
-from factory.runtime.sandbox import sandbox_available
+from factory.runtime.sandbox import sandbox_usable
 from factory.state import load_state, save_state
 from factory.verify import verification_policy_errors, verify_run
 
@@ -601,6 +601,7 @@ def test_a_semantically_invalid_stage_runs_the_step_instead_of_resubmitting(tmp_
 # --- end to end -------------------------------------------------------------
 
 
+@pytest.mark.skipif(not sandbox_usable(network=False), reason="host replay sandbox is not usable in this environment")
 def test_verification_fail_rework_converges(tmp_path, monkeypatch):
     """A FAIL is a rework loop, not a crash and not an approval."""
     monkeypatch.setenv("FACTORY_ROOT", str(tmp_path))
@@ -745,6 +746,7 @@ def test_the_task_verifier_is_told_to_write_exactly_one_word(build_run):
     assert "the task's own check command from `plan.md`" in order["instructions"]
 
 
+@pytest.mark.skipif(not sandbox_usable(network=False), reason="host replay sandbox is not usable in this environment")
 def test_an_invalid_report_leaves_evidence_and_retries(tmp_path, monkeypatch):
     """A retry after a rejected report must be visible in the audit, not silent."""
     monkeypatch.setenv("FACTORY_ROOT", str(tmp_path))
@@ -960,7 +962,7 @@ def _submit_stage_report(build_run: Path) -> None:
     )
 
 
-@pytest.mark.skipif(not sandbox_available(), reason="host replay needs bubblewrap")
+@pytest.mark.skipif(not sandbox_usable(network=False), reason="host replay sandbox is not usable in this environment")
 def test_a_stage_gate_replays_the_verifiers_checks(build_run):
     write_stage_verification(build_run, "s4_build")
     _submit_stage_report(build_run)
@@ -983,7 +985,7 @@ def test_a_stage_gate_replays_the_verifiers_checks(build_run):
     assert any("host replay" in item for item in verify["verdict"]["evidence"]), verify["verdict"]["evidence"]
 
 
-@pytest.mark.skipif(not sandbox_available(), reason="host replay needs bubblewrap")
+@pytest.mark.skipif(not sandbox_usable(network=False), reason="host replay sandbox is not usable in this environment")
 def test_a_stage_gate_refuses_a_pass_the_host_cannot_reproduce(build_run):
     _write(
         build_run,
@@ -1024,7 +1026,7 @@ def test_a_stage_gate_refuses_a_pass_the_host_cannot_reproduce(build_run):
     assert recorded == []
 
 
-@pytest.mark.skipif(not sandbox_available(), reason="host replay needs bubblewrap")
+@pytest.mark.skipif(not sandbox_usable(network=False), reason="host replay sandbox is not usable in this environment")
 def test_a_stage_gate_refuses_a_pass_with_no_replayable_check(build_run):
     _write(
         build_run,

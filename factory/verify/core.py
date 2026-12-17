@@ -467,9 +467,8 @@ def doctor_report() -> dict[str, Any]:
     from ..policies import policies_config_errors
     from ..runtime.base import RuntimeFailure
     from ..runtime.sandbox import (
-        ENV_DENIED,
-        ENV_DENIED_PREFIXES,
-        ENV_DENIED_SUFFIXES,
+        ENV_ALLOWED,
+        ENV_ALLOWED_PREFIXES,
         HERMES_HOME_DIR,
         HERMES_HOME_PASSTHROUGH,
         HERMES_HOME_READ_ONLY,
@@ -510,17 +509,30 @@ def doctor_report() -> dict[str, Any]:
         errors.append(str(exc))
         host_verify = {"commands": [], "timeout_s": 600, "max_commands": 10,
                        "require_for_pass": True, "output": "strict"}
-    available = sandbox_available()
+    from ..host_verify import sandbox_status
+
+    # `available` is the capability probe (network unshared), not the
+    # binary's presence: an installed bwrap whose `--unshare-net` fails
+    # cannot replay anything, and doctor must not call that available.
+    available, sandbox_detail = sandbox_status()
+    installed = sandbox_available()
     if not host_verify["commands"]:
         warnings.append(
             "host replay is disabled: budget.yaml verify_commands is empty, so a "
             "verifier's PASS is prose and its commands are never re-run"
         )
     elif not available:
-        warnings.append(
-            "host replay is configured but bubblewrap (bwrap) is not installed: a "
-            "verifier's PASS is not re-run on this machine"
-        )
+        if installed:
+            warnings.append(
+                "host replay is configured but bubblewrap is unusable on this "
+                f"machine ({sandbox_detail}): a verifier's PASS cannot be "
+                "re-run here"
+            )
+        else:
+            warnings.append(
+                "host replay is configured but bubblewrap (bwrap) is not installed: a "
+                "verifier's PASS is not re-run on this machine"
+            )
 
     # Credential proxy status
     credential_proxy_status = None
@@ -557,15 +569,16 @@ def doctor_report() -> dict[str, Any]:
         "artifacts": len(registry["artifacts"]),
         "executor_masks": {
             "secret_home_paths": list(SECRET_HOME_DIRS),
-            "env_denied": sorted(ENV_DENIED),
-            "env_denied_prefixes": list(ENV_DENIED_PREFIXES),
-            "env_denied_suffixes": list(ENV_DENIED_SUFFIXES),
+            "env_allowed": sorted(ENV_ALLOWED),
+            "env_allowed_prefixes": list(ENV_ALLOWED_PREFIXES),
             "hermes_home": HERMES_HOME_DIR,
             "hermes_passthrough": list(HERMES_HOME_PASSTHROUGH),
             "hermes_read_only": list(HERMES_HOME_READ_ONLY),
         },
         "host_verify": {
             "available": available,
+            "installed": installed,
+            "detail": sandbox_detail,
             "commands": host_verify["commands"],
             "timeout_s": host_verify["timeout_s"],
             "max_commands": host_verify["max_commands"],

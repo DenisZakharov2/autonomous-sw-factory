@@ -152,7 +152,7 @@ def test_optional_policy_failure_is_only_a_warning(tmp_path):
 
 
 def test_command_policy_requires_the_allowlist(tmp_path, monkeypatch):
-    monkeypatch.setattr("factory.runtime.sandbox.sandbox_available", lambda: True)
+    monkeypatch.setattr("factory.host_verify.sandbox_status", lambda: (True, ""))
 
     def _unexpected(*args, **kwargs):
         raise AssertionError("a non-allowlisted command must never be executed")
@@ -183,7 +183,7 @@ def test_command_policy_pass_fail_and_no_sandbox(tmp_path, monkeypatch):
         "command.yaml",
         {"schema_version": "1.0", "policies": {"gate_s0": [policy]}},
     )
-    monkeypatch.setattr("factory.runtime.sandbox.sandbox_available", lambda: True)
+    monkeypatch.setattr("factory.host_verify.sandbox_status", lambda: (True, ""))
 
     monkeypatch.setattr(
         "factory.host_verify.run_command",
@@ -201,10 +201,14 @@ def test_command_policy_pass_fail_and_no_sandbox(tmp_path, monkeypatch):
     assert not failed.ok
     assert any("exited 1" in message for message in failed.failures)
 
-    monkeypatch.setattr("factory.runtime.sandbox.sandbox_available", lambda: False)
+    monkeypatch.setattr(
+        "factory.host_verify.sandbox_status",
+        lambda: (False, "loopback: Failed RTM_NEWADDR"),
+    )
     no_sandbox = evaluate_policies(tmp_path, "gate_s0", path=path)
     assert not no_sandbox.ok
-    assert any("bubblewrap" in message for message in no_sandbox.failures)
+    assert any("sandbox unavailable" in message for message in no_sandbox.failures)
+    assert any("loopback: Failed RTM_NEWADDR" in message for message in no_sandbox.failures)
 
 
 def test_gate_approve_is_blocked_by_a_required_policy(nano_run, monkeypatch, tmp_path):

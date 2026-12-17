@@ -17,7 +17,13 @@ from factory.eval import (
     validate_cases,
 )
 from factory.runtime.fake import FakeExecutor
+from factory.runtime.sandbox import sandbox_usable
 from factory.verify import doctor_report
+
+REPLAY_SANDBOX = pytest.mark.skipif(
+    not sandbox_usable(network=False),
+    reason="host replay sandbox is not usable in this environment",
+)
 
 ROOT = Path(__file__).resolve().parent.parent
 CASES = ROOT / "eval" / "cases"
@@ -61,6 +67,7 @@ def _synthetic_result(case_id: str, *, steps: int = 14, ok: bool = True) -> dict
     }
 
 
+@REPLAY_SANDBOX
 def test_eval_set_matches_the_committed_baseline(tmp_path, monkeypatch):
     """The committed baseline must describe the current code, not an old run."""
     monkeypatch.delenv("FACTORY_ROOT", raising=False)

@@ -30,8 +30,10 @@ control plane, not exfiltration.
 """
 from __future__ import annotations
 
+import functools
 import os
 import shutil
+import subprocess
 import warnings
 from collections.abc import Iterable
 from pathlib import Path
@@ -42,22 +44,36 @@ from .base import RuntimeFailure
 BACKEND = "bwrap"
 
 
-def select_backend() -> str:
+def select_backend(network: bool = True) -> str:
     """Выбрать бэкенд песочницы.
 
-    Возвращает ``"bwrap"``, если ``bubblewrap`` установлен, иначе ``"none"``
-    с ``RuntimeWarning`` — без песочницы граница исполнителя держится только на
-    tripwire ``guard.py``, а не на изоляции файловой системы.
+    Возвращает ``"bwrap"``, только если песочница реально работает в нужном
+    сетевом режиме (capability probe), иначе ``"none"`` с ``RuntimeWarning`` —
+    без песочницы граница исполнителя держится только на tripwire
+    ``guard.py``, а не на изоляции файловой системы.  Установленный, но
+    неработающий ``bwrap`` (например, ``--unshare-net`` падает в VM с
+    ограниченными user namespace) — не песочница, и предупреждение называет
+    причину из пробы.
     """
-    if sandbox_available(BACKEND):
+    usable, detail = sandbox_capability(network=network)
+    if usable:
         return BACKEND
-    warnings.warn(
-        "bubblewrap (bwrap) не установлен: песочница — основная граница "
-        "исполнителя, и без неё агент выполняется с правами оператора. "
-        "Установите пакет bubblewrap.",
-        RuntimeWarning,
-        stacklevel=2,
-    )
+    if sandbox_available(BACKEND):
+        warnings.warn(
+            "bubblewrap (bwrap) установлен, но песочница не работает: "
+            f"{detail}. Песочница — основная граница исполнителя, и без неё "
+            "агент выполняется с правами оператора.",
+            RuntimeWarning,
+            stacklevel=2,
+        )
+    else:
+        warnings.warn(
+            "bubblewrap (bwrap) не установлен: песочница — основная граница "
+            "исполнителя, и без неё агент выполняется с правами оператора. "
+            "Установите пакет bubblewrap.",
+            RuntimeWarning,
+            stacklevel=2,
+        )
     return "none"
 
 # Paths inside a run that must never be mounted writable.  `runtime/agent` is
@@ -82,45 +98,36 @@ CONTROL_PLANE_DIRS = ("runtime/evidence", "checks")
 # to them, never into them: the report is the witness, and a witness the
 # producer wrote is not a witness.
 VERIFICATION_DIRS = ("artifacts/verification",)
-# What the executor may not keep from the operator's environment.  A
-# credential is a credential whatever the provider calls it, so the provider's
-# own key (`*_API_KEY`) is no longer an exception: the sandboxed model call is
-# meant to go through the credential proxy on 127.0.0.1, and until that exists
-# an inherited key is a hole, not a feature.
-ENV_DENIED = frozenset(
+# What the executor may keep from the operator's environment: an allowlist,
+# not a denylist.  A credential is a credential whatever the provider calls
+# it — `DATABASE_URL`, `PRIVATE_KEY`, `PASSWORD` and `APIKEY` carry secrets
+# without matching any denied suffix, so enumerating bad names always loses.
+# Only variables a model client needs to start and to print text survive;
+# everything else (`FACTORY_*`, provider keys, `PYTHONPATH`, socket paths,
+# arbitrary operator variables) is dropped.  The sandboxed model call goes
+# through the credential proxy, which adds its own variables explicitly.
+ENV_ALLOWED = frozenset(
     {
-        "NETRC",
-        "SSH_AUTH_SOCK",
-        "GPG_AGENT_INFO",
-        "KUBECONFIG",
-        "GOOGLE_APPLICATION_CREDENTIALS",
+        "PATH",
+        "HOME",
+        "USER",
+        "LOGNAME",
+        "SHELL",
+        "LANG",
+        "LANGUAGE",
+        "TERM",
+        "COLORTERM",
+        "TZ",
+        "TMPDIR",
+        "XDG_CACHE_HOME",
+        "XDG_CONFIG_HOME",
+        "XDG_DATA_HOME",
+        "SSL_CERT_FILE",
+        "SSL_CERT_DIR",
+        "NODE_EXTRA_CA_CERTS",
     }
 )
-ENV_DENIED_PREFIXES = (
-    "SSH_",
-    "GPG_",
-    "GNUPG_",
-    "AWS_",
-    "AZURE_",
-    "GOOGLE_",
-    "GCP_",
-    "DOCKER_",
-    "NPM_",
-    "PYPI_",
-    "STRIPE_",
-    "SENTRY_",
-    "TWILIO_",
-    "CLOUDFLARE_",
-)
-ENV_DENIED_SUFFIXES = (
-    "_TOKEN",
-    "_PASSWORD",
-    "_SECRET",
-    "_CREDENTIALS",
-    "_API_KEY",
-    "_ACCESS_KEY",
-    "_SECRET_KEY",
-)
+ENV_ALLOWED_PREFIXES = ("LC_",)
 # The operator's secret home paths.  In the default mode the whole
 # filesystem is mounted read-only, and read-only is not private: the
 # executor runs as the operator and can read everything the operator can.
@@ -148,6 +155,17 @@ SECRET_HOME_DIRS = (
     ".git-credentials",
     ".local/share/keyrings",
     ".config/keyrings",
+    ".config/opencode",
+    ".local/share/opencode",
+    ".config/gcloud",
+    ".azure",
+    ".terraform.d",
+    ".vault-token",
+    ".password-store",
+    ".factory",
+    ".mozilla",
+    ".config/google-chrome",
+    ".config/chromium",
 )
 HERMES_HOME_DIR = ".hermes"
 HERMES_HOME_PASSTHROUGH = ("cache", "logs", "installs")
@@ -164,38 +182,87 @@ PACKAGE_DIR = Path(__file__).resolve().parents[1]
 
 
 def sandbox_available(backend: str = BACKEND) -> bool:
+    """Is the bwrap binary installed?  Presence is not usability — see
+    `sandbox_capability`."""
     if backend != "bwrap":
         return False
     return shutil.which("bwrap") is not None
 
 
+def _probe_tail(text: str) -> str:
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    return " | ".join(lines[-3:])[:400]
+
+
+@functools.lru_cache(maxsize=2)
+def sandbox_capability(network: bool = True) -> tuple[bool, str]:
+    """Can bwrap actually build the sandbox in this network mode?
+
+    `(usable, detail)`.  A binary on PATH proves nothing: containers and VMs
+    with restricted user namespaces install bwrap and then fail
+    `--unshare-net` with `loopback: Failed RTM_NEWADDR`, and treating that
+    exit code as the sandboxed command's own verdict accuses the wrong
+    process.  The probe runs the smallest real sandbox — read-only root,
+    tmpfs `/tmp`, the network mode in question — and reports the tail of
+    bwrap's own stderr when it cannot.  Cached per network flag: namespaces
+    do not heal mid-process.
+    """
+    bwrap = shutil.which("bwrap")
+    if bwrap is None:
+        return False, "bubblewrap is not installed"
+    true = shutil.which("true") or "/bin/true"
+    argv = [bwrap, "--ro-bind", "/", "/", "--tmpfs", "/tmp"]  # noqa: S108
+    if not network:
+        argv.append("--unshare-net")
+    argv.extend(["--die-with-parent", true])
+    try:
+        completed = subprocess.run(
+            argv,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=10,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        return False, "bubblewrap probe did not finish within 10s"
+    except (OSError, subprocess.SubprocessError) as exc:
+        return False, f"bubblewrap probe could not run: {exc}"
+    if completed.returncode == 0:
+        return True, ""
+    detail = _probe_tail(completed.stderr or "") or _probe_tail(completed.stdout or "")
+    return False, detail or f"bubblewrap exited {completed.returncode}"
+
+
+def sandbox_usable(network: bool = True) -> bool:
+    """The sandbox works in this network mode (capability probe, cached)."""
+    return sandbox_capability(network=network)[0]
+
+
 def sandbox_env(base: dict[str, str] | None = None) -> dict[str, str]:
-    """Environment for a sandboxed executor.
+    """Environment for a sandboxed executor: allowlist only.
 
     The executor inherits no control variables and no credentials.  The
     agent needs none of them: it is a model client, and the model call goes
-    through the credential proxy (PR-C2), not through a key copied into an
-    untrusted process.  Until the proxy exists, a live sandboxed run has no
-    provider key at all — that is a deliberate hole in functionality, not a
-    hole in the boundary.
-
-    Everything that belongs to the *operator* rather than to the model call is
-    dropped: the executor is untrusted code, and a token that leaks into it
-    leaks out.  `FACTORY_*` would also make an accidental `factory ...` call
-    from inside the sandbox point at the factory root, and `PYTHONPATH` would
-    shadow a module.
+    through the credential proxy, not through a key copied into an untrusted
+    process.  A denylist cannot enumerate the names secrets hide under
+    (`DATABASE_URL`, `PRIVATE_KEY`, `APIKEY`, arbitrary operator variables),
+    so only the variables in `ENV_ALLOWED` (plus the `LC_` locale prefix)
+    survive — everything that belongs to the *operator* rather than to the
+    model call is dropped.  `FACTORY_*` would also make an accidental
+    `factory ...` call from inside the sandbox point at the factory root,
+    and `PYTHONPATH` would shadow a module; both are simply not allowlisted.
+    Callers that must add variables (the credential proxy, the host replay
+    caches) set them explicitly after this filter.
     """
-    env = dict(os.environ if base is None else base)
-    for key in list(env):
-        if key.startswith("FACTORY_") or key == "PYTHONPATH":
-            env.pop(key, None)
-            continue
-        if key in ENV_DENIED or key.startswith(ENV_DENIED_PREFIXES):
-            env.pop(key, None)
-            continue
-        if key.endswith(ENV_DENIED_SUFFIXES):
-            env.pop(key, None)
-    return env
+    env = os.environ if base is None else base
+    return {
+        key: value
+        for key, value in env.items()
+        if key in ENV_ALLOWED or key.startswith(ENV_ALLOWED_PREFIXES)
+    }
 
 
 def home_mask_args(home: Path | None = None) -> list[str]:
@@ -241,6 +308,50 @@ def home_mask_args(home: Path | None = None) -> list[str]:
     return args
 
 
+def _runtime_dir() -> Path:
+    raw = os.environ.get("XDG_RUNTIME_DIR")
+    if raw:
+        return Path(raw)
+    return Path(f"/run/user/{os.getuid()}")
+
+
+def socket_mask_args() -> list[str]:
+    """bwrap options that hide the operator's control sockets inside.
+
+    Read-only is not private, and a socket is not a file: the Docker and
+    Podman sockets are root on the host for anyone in the `docker` group,
+    the session bus and the systemd private socket speak for the operator,
+    and the gpg-agent directory signs as the operator.  Masking the home
+    directories does not touch any of them.  Socket paths that exist are
+    covered by `/dev/null` (connecting fails); agent directories by an
+    empty tmpfs.  Only existing paths are masked — a bind destination that
+    does not exist would fail the whole sandbox setup.
+    """
+    runtime = _runtime_dir()
+    sockets = [
+        Path("/run/docker.sock"),
+        Path("/var/run/docker.sock"),
+        Path("/run/podman/podman.sock"),
+        Path("/var/run/podman/podman.sock"),
+        Path("/run/dbus/system_bus_socket"),
+        Path("/run/systemd/private"),
+        Path("/run/systemd/journal/socket"),
+        runtime / "docker.sock",
+        runtime / "podman" / "podman.sock",
+        runtime / "bus",
+        runtime / "systemd" / "private",
+        runtime / "ssh-agent.socket",
+    ]
+    args: list[str] = []
+    for socket in sockets:
+        if os.path.lexists(socket):
+            args.extend(["--ro-bind", "/dev/null", str(socket)])
+    for directory in (runtime / "gnupg", runtime / "keyring"):
+        if directory.is_dir():
+            args.extend(["--tmpfs", str(directory)])
+    return args
+
+
 def _forbidden(run: Path, path: Path) -> bool:
     resolved_run = run.resolve()
     resolved_path = path.resolve()
@@ -283,25 +394,32 @@ def _secret_home_collision(home: Path, path: Path) -> str | None:
     return None
 
 
+def verification_candidates(run: Path) -> list[Path]:
+    """Every report directory this run could carry, existing or not.
+
+    The stage reports (`artifacts/verification`) and one per existing task
+    directory (`tasks/<task>/verification`).  A candidate that does not
+    exist yet still needs protection when a staged tree covers it: without
+    a mount point there, the producer creates `verification/` inside its
+    staging copy and writes the witness itself.
+    """
+    candidates: list[Path] = [(run / relative).resolve() for relative in VERIFICATION_DIRS]
+    tasks = run / "tasks"
+    if tasks.is_dir():
+        for task in sorted(tasks.iterdir()):
+            if task.is_dir():
+                candidates.append((task / "verification").resolve())
+    return candidates
+
+
 def verification_dirs(run: Path) -> list[Path]:
-    """The report directories of this run: the stage reports and the task ones.
+    """The report directories of this run that already exist on the host.
 
     They are protected by mounting them read-only on top of the writable run
     root — but only for an executor that was not given a path inside them.
     The verifier is given exactly that path, and must be able to write.
     """
-    found: list[Path] = []
-    for relative in VERIFICATION_DIRS:
-        candidate = run / relative
-        if candidate.is_dir():
-            found.append(candidate.resolve())
-    tasks = run / "tasks"
-    if tasks.is_dir():
-        for task in sorted(tasks.iterdir()):
-            candidate = task / "verification"
-            if candidate.is_dir():
-                found.append(candidate.resolve())
-    return found
+    return [candidate for candidate in verification_candidates(run) if candidate.is_dir()]
 
 
 def sandbox_command(  # noqa: C901
@@ -349,15 +467,19 @@ def sandbox_command(  # noqa: C901
             )
         return list(command)
     if backend == BACKEND:
-        backend = select_backend()
+        backend = select_backend(network=network)
     if backend != "bwrap":
         if backend == "none":
-            raise RuntimeFailure("sandbox requested but bubblewrap (bwrap) is not installed")
+            _usable, detail = sandbox_capability(network=network)
+            raise RuntimeFailure(
+                f"sandbox requested but the bubblewrap sandbox is unavailable: {detail}"
+            )
         raise RuntimeFailure(
             f"unknown sandbox backend {backend!r}; only 'bwrap' is supported "
             "(systemd user scopes cannot apply ProtectHome/ProtectSystem)"
         )
-    if not sandbox_available(backend):
+    bwrap = shutil.which("bwrap")
+    if bwrap is None:  # the probe just passed; a vanished binary is not a sandbox
         raise RuntimeFailure("sandbox requested but bubblewrap (bwrap) is not installed")
     if credential_proxy is not None:
         if executor_user:
@@ -379,8 +501,10 @@ def sandbox_command(  # noqa: C901
 
     run = run_dir.resolve()
     home = Path.home()
+    # argv[0] is the absolute bwrap path: under --executor-user this argv is
+    # handed to the root-helper, which refuses relative command paths.
     args = [
-        "bwrap",
+        bwrap,
         "--die-with-parent",
         "--unshare-pid",
         "--unshare-ipc",
@@ -403,23 +527,10 @@ def sandbox_command(  # noqa: C901
         # run root itself lies inside a pass-through directory, and mounting
         # that directory writable later would unmask `state.json`.
         args.extend(home_mask_args(home))
-        runtime_dir = Path(os.environ["XDG_RUNTIME_DIR"]) if os.environ.get(
-            "XDG_RUNTIME_DIR"
-        ) else None
-        if runtime_dir is not None and runtime_dir.is_dir():
-            for name in ("bus", "ssh-agent.socket"):
-                socket = runtime_dir / name
-                if socket.is_socket():
-                    args.extend(["--ro-bind", "/dev/null", str(socket)])
-            keyring = runtime_dir / "keyring"
-            if keyring.is_dir():
-                args.extend(["--tmpfs", str(keyring)])
-        # Mask system D-Bus and systemd sockets — they are not covered by
-        # XDG_RUNTIME_DIR and can leak session information.
-        for system_socket in ("/run/dbus/system_bus_socket", "/run/systemd/private", "/run/systemd/journal/socket"):
-            sock_path = Path(system_socket)
-            if sock_path.is_socket():
-                args.extend(["--ro-bind", "/dev/null", str(sock_path)])
+        # The operator's control sockets (Docker/Podman, session bus,
+        # systemd private, gpg-agent) are not under the home mask and a
+        # read-only root does not make them private.
+        args.extend(socket_mask_args())
     args.extend(
         [
             "--dev",
@@ -537,13 +648,21 @@ def sandbox_command(  # noqa: C901
         if path.is_dir():
             bound_dirs.append(path)
     # The verifier's reports are mounted read-only on top of the writable run
-    # root: later mounts win.  An executor that was given a path inside one of
-    # them is the verifier itself and keeps its write access.
+    # root: later mounts win.  An executor that was given a path inside one
+    # of them is the verifier itself and keeps its write access.  A report
+    # directory that does not exist yet gets a read-only tmpfs mount point
+    # when a staged or writable tree covers it — otherwise the producer
+    # creates `verification/` inside its staging copy and writes the
+    # witness itself.  With no writable ancestor the read-only run root
+    # already refuses the creation, and no mount point is needed.
     protected_binds = [*bound, *staged_dirs]
-    for protected in verification_dirs(run):
+    for protected in verification_candidates(run):
         if any(protected == path or protected in path.parents for path in protected_binds):
             continue
-        args.extend(["--ro-bind", str(protected), str(protected)])
+        if protected.is_dir():
+            args.extend(["--ro-bind", str(protected), str(protected)])
+        elif any(path in protected.parents for path in protected_binds):
+            args.extend(["--tmpfs", str(protected), "--remount-ro", str(protected)])
     args.append("--")
     if credential_proxy is not None:
         args.extend(credential_proxy.wrapper(command))

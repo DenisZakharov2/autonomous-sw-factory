@@ -30,7 +30,7 @@ from factory.runtime.loop import (
     _prepare_writable_paths,
     _writable_entries,
 )
-from factory.runtime.sandbox import sandbox_available, sandbox_command, sandbox_env
+from factory.runtime.sandbox import sandbox_command, sandbox_env, sandbox_usable
 from factory.runtime.staging import (
     WritableEntry,
     build_plan,
@@ -40,7 +40,10 @@ from factory.runtime.staging import (
     staging_root,
 )
 
-SANDBOX = pytest.mark.skipif(not sandbox_available(), reason="bubblewrap is not installed")
+SANDBOX = pytest.mark.skipif(
+    not sandbox_usable(network=True),
+    reason="bubblewrap sandbox is not usable in this environment",
+)
 POSIX_ONLY = pytest.mark.skipif(
     not hasattr(os, "O_NOFOLLOW"),
     reason="O_NOFOLLOW is POSIX-only; the Windows writer is a best-effort fallback",
@@ -50,28 +53,6 @@ pytestmark = pytest.mark.skipif(
     sys.platform != "linux",
     reason="trust-boundary tests require real bwrap sandbox (Linux only)",
 )
-
-
-def _sandbox_works() -> bool:
-    """GitHub runners may install bwrap and still forbid user namespaces."""
-    if not sandbox_available():
-        return False
-    try:
-        proc = subprocess.run(
-            sandbox_command(["true"], Path.cwd(), enabled=True),
-            capture_output=True,
-            timeout=15,
-            check=False,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return False
-    return proc.returncode == 0
-
-
-if sandbox_available() and not _sandbox_works():
-    SANDBOX = pytest.mark.skipif(
-        True, reason="bwrap is installed but cannot create a user namespace here"
-    )
 
 
 @pytest.fixture()
@@ -222,6 +203,83 @@ def test_the_verifier_can_write_its_report(run):
     assert (report_dir / "verification.md").read_text() == "PASS: written\n"
 
 
+@SANDBOX
+def test_a_producer_cannot_create_the_verification_directory_in_staging(run):
+    """No host verification dir yet: the staged tree must not grow one.
+
+    The task directory is staged writable for the producer's deliverable.
+    Without a read-only mount point at `verification/`, the producer
+    creates it inside the staging copy and writes the witness itself.
+    """
+    task_dir = run / "tasks" / "TASK-001"
+    task_dir.mkdir(parents=True, exist_ok=True)
+    plan = build_plan(
+        [WritableEntry(task_dir, "tree")],
+        run_dir=run,
+        project=factory_project_root(),
+        staging=staging_root(run),
+        allow_project_root=True,
+    )
+    prepared = prepare(plan, run_dir=run)
+    staged = tuple((str(dest), str(src)) for dest, src in prepared.binds)
+    writable = [str((run / "runtime" / "agent").resolve())]
+
+    deliverable = _sandboxed(
+        run,
+        writable,
+        ["sh", "-c", f"printf done > {task_dir / 'deliverable.md'}"],
+        staged,
+    )
+    assert deliverable.returncode == 0, deliverable.stderr
+
+    forged = _sandboxed(
+        run,
+        writable,
+        [
+            "sh",
+            "-c",
+            f"mkdir -p {task_dir / 'verification'}; "
+            f"printf 'PASS: forged\\n' > {task_dir / 'verification' / 'verification.md'}",
+        ],
+        staged,
+    )
+    assert forged.returncode != 0, "producer wrote into the verification mount point"
+
+    promote(plan, run_dir=run, project=factory_project_root())
+    cleanup(prepared, run_dir=run)
+    assert (task_dir / "deliverable.md").read_text() == "done"
+    assert not (task_dir / "verification" / "verification.md").exists()
+
+
+@SANDBOX
+def test_control_sockets_are_masked_in_the_sandbox_argv(run, tmp_path, monkeypatch):
+    """Docker/gpg sockets are host control channels, not files to read."""
+    import socket as socket_module
+
+    runtime_dir = tmp_path / "runtime"
+    runtime_dir.mkdir()
+    docker_sock = runtime_dir / "docker.sock"
+    server = socket_module.socket(socket_module.AF_UNIX, socket_module.SOCK_STREAM)
+    try:
+        server.bind(str(docker_sock))
+    except OSError:
+        pytest.skip("unix sockets are not available on this platform")
+    (runtime_dir / "gnupg").mkdir()
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(runtime_dir))
+    try:
+        cmd = sandbox_command(["true"], run)
+    finally:
+        server.close()
+
+    assert cmd[0] == shutil.which("bwrap")
+    mask = ["--ro-bind", "/dev/null", str(docker_sock)]
+    assert any(cmd[index : index + 3] == mask for index in range(len(cmd) - 2)), cmd
+    gnupg = str(runtime_dir / "gnupg")
+    assert any(
+        cmd[index : index + 2] == ["--tmpfs", gnupg] for index in range(len(cmd) - 1)
+    ), cmd
+
+
 def test_the_executor_does_not_inherit_the_operators_credentials(monkeypatch):
     """A token that leaks into the executor leaks out."""
     from factory.runtime.sandbox import sandbox_env
@@ -231,6 +289,11 @@ def test_the_executor_does_not_inherit_the_operators_credentials(monkeypatch):
     monkeypatch.setenv("NPM_TOKEN", "npm_operator_token")
     monkeypatch.setenv("SSH_AUTH_SOCK", "/run/user/1000/ssh-agent.socket")
     monkeypatch.setenv("OPENAI_API_KEY", "sk-the-model-call")
+    # Names no denylist suffix catches — the allowlist drops them anyway.
+    monkeypatch.setenv("DATABASE_URL", "postgres://operator:secret@host/db")
+    monkeypatch.setenv("PRIVATE_KEY", "operator-private-key")
+    monkeypatch.setenv("APIKEY", "operator-key")
+    monkeypatch.setenv("OPERATOR_ARBITRARY", "operator-value")
 
     env = sandbox_env()
 
@@ -238,6 +301,12 @@ def test_the_executor_does_not_inherit_the_operators_credentials(monkeypatch):
     assert "AWS_SECRET_ACCESS_KEY" not in env
     assert "NPM_TOKEN" not in env
     assert "SSH_AUTH_SOCK" not in env
+    assert "DATABASE_URL" not in env
+    assert "PRIVATE_KEY" not in env
+    assert "APIKEY" not in env
+    assert "OPERATOR_ARBITRARY" not in env
+    assert env["PATH"] == os.environ["PATH"]
+    assert env["HOME"] == os.environ["HOME"]
     # The model call belongs to the credential proxy, not to a key handed to
     # untrusted code.  A provider key in this environment is a hole.
     assert "OPENAI_API_KEY" not in env
@@ -254,14 +323,19 @@ def test_the_executor_environment_inside_the_sandbox_has_no_credentials(run, mon
         ("NETRC", "/home/user/.netrc"),
         ("SSH_AUTH_SOCK", "/run/user/1000/ssh-agent.socket"),
         ("KUBECONFIG", "/home/user/.kube/config"),
-        ("PR_C1_PLAIN", "kept"),
+        ("DATABASE_URL", "postgres://operator:secret@host/db"),
+        ("PR_C1_PLAIN", "dropped"),
+        ("LC_ALL", "C"),
     ):
         monkeypatch.setenv(name, value)
 
     plan, prepared, writable, staged = _stage_plan(run)
     proc = _sandboxed(run, writable, ["sh", "-c", "env"], staged)
     assert proc.returncode == 0, proc.stderr
-    assert "PR_C1_PLAIN=kept" in proc.stdout
+    # Allowlisted variables reach the process; everything else does not,
+    # including an arbitrary operator variable with no credential name.
+    assert "LC_ALL=C" in proc.stdout
+    assert "PATH=" in proc.stdout
     for name in (
         "OPENAI_API_KEY",
         "ANTHROPIC_API_KEY",
@@ -270,12 +344,15 @@ def test_the_executor_environment_inside_the_sandbox_has_no_credentials(run, mon
         "NETRC",
         "SSH_AUTH_SOCK",
         "KUBECONFIG",
+        "DATABASE_URL",
+        "PR_C1_PLAIN",
     ):
         assert f"{name}=" not in proc.stdout
     cleanup(prepared, run_dir=run)
 
 
-def test_sandbox_env_drops_every_credential_suffix():
+def test_sandbox_env_is_an_allowlist():
+    """Only named variables survive; a secret's name does not matter."""
     from factory.runtime.sandbox import sandbox_env
 
     env = sandbox_env(
@@ -284,10 +361,11 @@ def test_sandbox_env_drops_every_credential_suffix():
             "ANTHROPIC_API_KEY": "***",
             "AWS_ACCESS_KEY_ID": "***",
             "AWS_SECRET_ACCESS_KEY": "***",
-            "SERVICE_ACCOUNT_API_KEY": "***",
-            "SIGNING_ACCESS_KEY": "***",
-            "MY_SECRET_KEY": "***",
-            "APP_SECRET": "***",
+            "DATABASE_URL": "postgres://operator:secret@host/db",
+            "PRIVATE_KEY": "***",
+            "PASSWORD": "***",
+            "APIKEY": "***",
+            "OPERATOR_ARBITRARY": "operator-value",
             "NETRC": "/home/user/.netrc",
             "KUBECONFIG": "/home/user/.kube/config",
             "GOOGLE_APPLICATION_CREDENTIALS": "/home/user/gcp.json",
@@ -296,10 +374,22 @@ def test_sandbox_env_drops_every_credential_suffix():
             "FACTORY_APPROVAL_KEY": "approval",
             "PYTHONPATH": "/evil",
             "PATH": "/usr/bin",
+            "HOME": "/home/user",
+            "LANG": "en_US.UTF-8",
+            "LC_ALL": "C",
+            "LC_TIME": "C",
+            "SSL_CERT_FILE": "/etc/ssl/certs/ca-certificates.crt",
         }
     )
 
-    assert env == {"PATH": "/usr/bin"}
+    assert env == {
+        "PATH": "/usr/bin",
+        "HOME": "/home/user",
+        "LANG": "en_US.UTF-8",
+        "LC_ALL": "C",
+        "LC_TIME": "C",
+        "SSL_CERT_FILE": "/etc/ssl/certs/ca-certificates.crt",
+    }
 
 
 @SANDBOX
@@ -703,7 +793,7 @@ def test_sandbox_refuses_the_factory_package(tmp_path):
         sandbox_command(["true"], tmp_path, read_write=(str(PACKAGE_DIR.parent),))
 
 
-@pytest.mark.skipif(not sandbox_available(), reason="bubblewrap is not installed")
+@SANDBOX
 def test_sandbox_refuses_a_writable_secret_home_path(tmp_path, monkeypatch):
     """A broad `--sandbox-rw` must not silently undo the home mask."""
     home = tmp_path / "home"
@@ -756,6 +846,7 @@ def test_sandbox_env_drops_factory_control_variables():
             "PYTHONPATH": "/evil",
             "HOME": "/home/user",
             "OPENAI_API_KEY": "key",
+            "LC_ALL": "C",
         }
     )
     assert "FACTORY_ROOT" not in env
@@ -763,6 +854,7 @@ def test_sandbox_env_drops_factory_control_variables():
     assert "FACTORY_HERMES_MODEL" not in env
     assert "PYTHONPATH" not in env
     assert env["HOME"] == "/home/user"
+    assert env["LC_ALL"] == "C"
     assert "OPENAI_API_KEY" not in env
 
 

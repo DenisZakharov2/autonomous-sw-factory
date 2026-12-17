@@ -19,7 +19,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from .artifacts import extract_req_ids
+from .artifacts import extract_req_ids, unsafe_producer_path
 from .config import load_pipeline
 from .engine.core import _import_plan_state
 from .errors import RunError
@@ -78,7 +78,17 @@ def normalize_issue(
     labels = _label_names(raw.get("labels"))
     owners = _label_values(labels, "role:")
     owner = owners[0] if owners else default_owner
-    allowed = _label_values(labels, "path:")
+    # A `path:` label is issue-author input, not operator input: a label
+    # naming a witness or control-plane path must not become a writable
+    # grant.  The task is still created with the safe labels, and the
+    # rejected ones stay visible in meta instead of vanishing silently.
+    allowed: list[str] = []
+    rejected_path_labels: list[str] = []
+    for entry in _label_values(labels, "path:"):
+        if unsafe_producer_path(entry) is not None:
+            rejected_path_labels.append(entry)
+        elif entry not in allowed:
+            allowed.append(entry)
     for extra in extra_allowed_files or []:
         if extra not in allowed:
             allowed.append(extra)
@@ -102,6 +112,7 @@ def normalize_issue(
         "url": str(raw.get("url") or raw.get("html_url") or ""),
         "state": str(raw.get("state") or ""),
         "labels": labels,
+        "rejected_path_labels": rejected_path_labels,
     }
     return {"task": task, "meta": meta}
 

@@ -15,7 +15,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from ..artifacts import resolve_recorded_path, sha256_dir, validate_stage
+from ..artifacts import (
+    resolve_recorded_path,
+    sha256_dir,
+    unsafe_producer_path,
+    validate_stage,
+)
 from ..config import load_artifacts, load_budget, load_models, load_pipeline, project_root
 from ..engine import (
     VERIFIER,
@@ -155,7 +160,11 @@ def _artifact_digest(order: dict[str, Any], run_dir: Path, task: dict[str, Any] 
 
 
 def _writable_entries(  # noqa: C901
-    order: dict[str, Any], run_dir: Path, task: dict[str, Any] | None
+    order: dict[str, Any],
+    run_dir: Path,
+    task: dict[str, Any] | None,
+    *,
+    allow_verification: bool = False,
 ) -> list[WritableEntry]:
     """Artifact destinations the executor may change, never the run root.
 
@@ -185,6 +194,17 @@ def _writable_entries(  # noqa: C901
                 raise RuntimeFailure(f"writable path escapes the run: {resolved}")
             if resolved == run:
                 raise RuntimeFailure("refusing to expose the run directory writable")
+        if not allow_verification:
+            # The last line of defence, whatever the plan or the issue labels
+            # said: a producer order never receives a witness or control-plane
+            # path writable.  Only a verification order (the verifier writing
+            # its own report) may.
+            relative = resolved.relative_to(base).as_posix()
+            reason = unsafe_producer_path(relative)
+            if reason is not None:
+                raise RuntimeFailure(
+                    f"refusing to expose {relative} writable to a producer: {reason}"
+                )
         seen.add(key)
         entries.append(WritableEntry(target=resolved, kind=kind, pattern=pattern, root=root))
 
@@ -244,7 +264,9 @@ def _collect_writable_paths(
     run = run_dir.resolve()
     staging = staging_root(run)
     entries: dict[Path, bool] = {}
-    for item in _writable_entries(order, run_dir, task):
+    for item in _writable_entries(
+        order, run_dir, task, allow_verification=_is_verification_order(order)
+    ):
         if item.root:
             mount = staging / "_root"
         elif item.kind in {"tree", "pattern"}:
@@ -764,7 +786,9 @@ def run_loop(  # noqa: C901
         before = Fingerprint.capture(run_dir)
         state = load_state(run_dir)
         task = state["tasks"].get(str(order.get("task_id"))) if order.get("task_id") else None
-        writable_entries = _writable_entries(order, run_dir, task)
+        writable_entries = _writable_entries(
+            order, run_dir, task, allow_verification=_is_verification_order(order)
+        )
         staging = staging_root(run_dir)
         prompt = build_prompt(
             order,

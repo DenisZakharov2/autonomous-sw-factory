@@ -394,10 +394,12 @@ class WorktreeWorkspace:
 def _writable_paths(
     order: dict[str, Any], worktree: Path, task: dict[str, Any], control_dir: Path
 ) -> tuple[list[str], PreparedStaging]:
-    from .loop import _writable_entries
+    from .loop import _is_verification_order, _writable_entries
     from .staging import build_plan, prepare
 
-    entries = _writable_entries(order, worktree, task)
+    entries = _writable_entries(
+        order, worktree, task, allow_verification=_is_verification_order(order)
+    )
     plan = build_plan(
         entries,
         run_dir=worktree,

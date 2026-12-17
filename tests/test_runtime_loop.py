@@ -436,3 +436,110 @@ def test_failed_verifier_gate_becomes_a_rejection(run_env, monkeypatch):
     assert result.status == "complete"
     assert captured["evidence"] == ["plan owner invalid"]
     assert captured["approver"] == "02-independent-verifier"
+
+
+# --- H-4: a producer never receives a witness path writable -------------------
+
+
+def _producer_order() -> dict:
+    return {
+        "action": "produce",
+        "stage": "s4_build",
+        "run_id": "run-01",
+        "task_id": "TASK-001",
+        "artifacts": [
+            {
+                "id": "product_src",
+                "path": "product/src/",
+                "owner": "12-fullstack-developer",
+                "directory": True,
+            }
+        ],
+        "pending_artifacts": [],
+        "next_role": "12-fullstack-developer",
+    }
+
+
+@pytest.mark.parametrize(
+    "allowed",
+    [
+        ["tasks/"],
+        ["tasks/TASK-001/"],
+        ["tasks/TASK-001/verification/verification.md"],
+        ["artifacts/verification/"],
+        ["state.json"],
+        ["checks/probe.py"],
+    ],
+)
+def test_a_producer_order_never_gets_a_witness_path_writable(run_env, allowed):
+    from factory.runtime.base import RuntimeFailure
+    from factory.runtime.loop import _is_verification_order, _writable_entries
+
+    order = _producer_order()
+    task = {"task_id": "TASK-001", "allowed_files": allowed}
+    with pytest.raises(RuntimeFailure, match="refusing to expose"):
+        _writable_entries(
+            order,
+            run_env / "run-01",
+            task,
+            allow_verification=_is_verification_order(order),
+        )
+
+
+def test_a_producer_order_with_safe_allowed_files_still_works(run_env):
+    from factory.runtime.loop import _is_verification_order, _writable_entries
+
+    order = _producer_order()
+    task = {
+        "task_id": "TASK-001",
+        "allowed_files": ["product/src/todo.py", "tasks/TASK-001/deliverable.md"],
+    }
+    entries = _writable_entries(
+        order,
+        run_env / "run-01",
+        task,
+        allow_verification=_is_verification_order(order),
+    )
+    targets = {entry.target.name for entry in entries}
+    assert {"todo.py", "deliverable.md"} <= targets
+
+
+def test_a_verification_order_may_write_its_own_report(run_env):
+    from factory.runtime.base import RuntimeFailure
+    from factory.runtime.loop import _is_verification_order, _writable_entries
+
+    order = {
+        "action": "verify",
+        "stage": "s4_build",
+        "run_id": "run-01",
+        "task_id": "TASK-001",
+        "artifacts": [
+            {
+                "id": "task_verification",
+                "path": "tasks/{task_id}/verification/verification.md",
+                "resolved_path": "tasks/TASK-001/verification/verification.md",
+                "owner": "02-independent-verifier",
+                "report": "verification",
+            }
+        ],
+        "pending_artifacts": [],
+        "next_role": "02-independent-verifier",
+    }
+    assert _is_verification_order(order)
+    task = {"task_id": "TASK-001", "allowed_files": ["product/src/"]}
+    entries = _writable_entries(
+        order,
+        run_env / "run-01",
+        task,
+        allow_verification=_is_verification_order(order),
+    )
+    assert [entry.target.name for entry in entries] == ["verification.md"]
+    # The same report path on a producer order is refused.
+    producer = dict(order, artifacts=[dict(order["artifacts"][0], report=None)])
+    with pytest.raises(RuntimeFailure, match="refusing to expose"):
+        _writable_entries(
+            producer,
+            run_env / "run-01",
+            task,
+            allow_verification=_is_verification_order(producer),
+        )

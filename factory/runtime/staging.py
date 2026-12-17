@@ -257,33 +257,73 @@ def prepare(plan: Sequence[StagedPath], *, run_dir: Path) -> PreparedStaging:
     return prepared
 
 
-def _assert_regular(path: Path) -> None:
-    info = path.lstat()
-    if stat.S_ISLNK(info.st_mode):
-        raise RuntimeFailure(f"refusing to promote a symlink: {path}")
-    if not stat.S_ISREG(info.st_mode):
-        raise RuntimeFailure(f"refusing to promote a special file: {path}")
-    if info.st_nlink != 1:
-        # A hard link is a hole: `link(state.json, staged/ok.md)` would turn
-        # the witness into artifact bytes.  Nothing legitimate needs one.
-        raise RuntimeFailure(f"refusing to promote a hard-linked file: {path}")
-    if info.st_size > MAX_FILE_BYTES:
-        raise RuntimeFailure(
-            f"refusing to promote a file larger than {MAX_FILE_BYTES} bytes: {path}"
-        )
+def _read_regular(path: Path) -> bytes:
+    """Read one staged file through a single fd, checked as it is read.
+
+    `lstat` then `read_bytes()` by path leaves a window in which the staged
+    tree — written by the executor — can swap the file for a symlink or a
+    hard link after the check.  `O_NOFOLLOW` plus `fstat` on the open fd
+    makes the checked inode the read inode.
+    """
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    except OSError as exc:
+        raise RuntimeFailure(f"refusing to promote {path}: {exc}") from exc
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            raise RuntimeFailure(f"refusing to promote a special file: {path}")
+        if info.st_nlink != 1:
+            # A hard link is a hole: `link(state.json, staged/ok.md)` would
+            # turn the witness into artifact bytes.  Nothing legitimate
+            # needs one.
+            raise RuntimeFailure(f"refusing to promote a hard-linked file: {path}")
+        if info.st_size > MAX_FILE_BYTES:
+            raise RuntimeFailure(
+                f"refusing to promote a file larger than {MAX_FILE_BYTES} bytes: {path}"
+            )
+        chunks: list[bytes] = []
+        total = 0
+        while True:
+            chunk = os.read(fd, 1024 * 1024)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > MAX_FILE_BYTES:
+                raise RuntimeFailure(
+                    f"refusing to promote a file larger than {MAX_FILE_BYTES} bytes: {path}"
+                )
+            chunks.append(chunk)
+        return b"".join(chunks)
+    finally:
+        os.close(fd)
 
 
 def _protected_parts(base: Sequence[str], parts: Sequence[str]) -> bool:
-    """Whether `parts`, under `base`, is a tree a promotion must never carry."""
+    """Whether `parts`, under `base`, is a tree a promotion must never carry.
+
+    Judged on the full run-relative path, not on the base alone: with base
+    `("tasks",)` the old `len(base) >= 2` guard let
+    `TASK-1/verification/TASK-1.json` through, and a producer's forged PASS
+    report was promoted as if the verifier had written it.  A tree whose
+    declared target already *is* the witness directory is the verifier's
+    own destination (a producer can never be granted one — see
+    `unsafe_producer_path`), so only a witness segment the tree walk
+    introduces below the target is refused.
+    """
     if not parts:
         return True
-    if base[:1] and base[0] in {"runtime", "checks", ".git"}:
+    full = tuple(base) + tuple(parts)
+    if full[:2] == ("artifacts", "verification") and len(base) < 2:
         return True
-    if base[:1] == ("artifacts",) and base[1:2] != ("verification",):
-        return parts[0] == "verification"
-    if base[:1] == ("tasks",) and len(base) >= 2 and base[2:3] != ("verification",):
-        return parts[0] == "verification"
-    return False
+    if (
+        full[0] == "tasks"
+        and len(full) >= 3
+        and full[2] == "verification"
+        and len(base) < 3
+    ):
+        return True
+    return full[:1] in {("checks",), ("runtime",), (".git",)}
 
 
 def _tree_files(root: Path, target_rel: tuple[str, ...]) -> list[tuple[Path, bytes]]:
@@ -311,11 +351,11 @@ def _tree_files(root: Path, target_rel: tuple[str, ...]) -> list[tuple[Path, byt
             if Path(name).suffix in IGNORED_FILE_SUFFIXES:
                 continue
             source = current_path / name
-            _assert_regular(source)
+            payload = _read_regular(source)
             rel = rel_dir / name
             if _protected_parts(target_rel, rel.parts):
                 continue
-            collected.append((rel, source.read_bytes()))
+            collected.append((rel, payload))
     return collected
 
 
@@ -354,8 +394,7 @@ def promote(plan: Sequence[StagedPath], *, run_dir: Path, project: Path) -> list
         if entry.kind == "file":
             if not staged.exists():
                 continue
-            _assert_regular(staged)
-            writes.append((target, staged.read_bytes(), anchor))
+            writes.append((target, _read_regular(staged), anchor))
         elif entry.kind == "pattern":
             if not staged.is_dir():
                 continue
@@ -364,8 +403,7 @@ def promote(plan: Sequence[StagedPath], *, run_dir: Path, project: Path) -> list
                     continue
                 if not fnmatch.fnmatch(source.name, entry.pattern or "*"):
                     continue
-                _assert_regular(source)
-                writes.append((target / source.name, source.read_bytes(), anchor))
+                writes.append((target / source.name, _read_regular(source), anchor))
         else:
             if not staged.exists():
                 continue

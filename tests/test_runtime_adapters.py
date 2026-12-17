@@ -219,7 +219,18 @@ def test_sandbox_wraps_with_a_narrow_view(tmp_path):
     cmd = sandbox_command(["true"], tmp_path, enabled=True)
     assert cmd[0] == shutil.which("bwrap")
     assert "--ro-bind" in cmd
-    assert cmd[cmd.index("--ro-bind") + 1 : cmd.index("--ro-bind") + 3] == ["/", "/"]
+    # No full read-only root (`--ro-bind / /`) — system dirs are mounted
+    # read-only individually so socket masks (`--ro-bind /dev/null ...`) can
+    # overlay existing files (e.g. /var/run/docker.sock).
+    ro_targets = [
+        cmd[index + 2]
+        for index, item in enumerate(cmd)
+        if item == "--ro-bind"
+    ]
+    assert ["/", "/"] not in [ro_targets[i : i + 2] for i in range(0, len(ro_targets), 2)]
+    assert "/usr" in ro_targets
+    assert "/bin" in ro_targets
+    assert "/etc" in ro_targets
     assert "--unshare-pid" in cmd
     assert "--new-session" in cmd
     run = str(tmp_path.resolve())

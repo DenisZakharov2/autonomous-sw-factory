@@ -520,7 +520,22 @@ def sandbox_command(  # noqa: C901
             if os.path.isdir(system_dir):
                 args.extend(["--ro-bind", system_dir, system_dir])
     else:
-        args.extend(["--ro-bind", "/", "/"])
+        # Read-only root (`--ro-bind / /`) cannot accept overlay mounts such as
+        # `--ro-bind /dev/null /var/run/docker.sock` in socket_mask_args:
+        # bwrap fails to create the mount point on a read-only filesystem.
+        # Mount each system directory read-only instead, leaving the rest of
+        # the tree writable so socket masks and secret-path overrides apply.
+        # `/var` and `/run` are excluded: `/var/run` is a symlink to `/run`,
+        # and making `/run` read-only blocks overlay-mounting `/dev/null` over
+        # sockets inside it (docker.sock, dbus, etc.).
+        for system_dir in ("/usr", "/bin", "/sbin", "/lib", "/lib64", "/etc", "/opt"):
+            if os.path.isdir(system_dir):
+                args.extend(["--ro-bind", system_dir, system_dir])
+        # The operator's home holds the venv (pytest, factory CLI, etc.) that
+        # the verifier replay needs inside the sandbox. Mount it read-only;
+        # home_mask_args below still masks secret paths on top.
+        if home.is_dir():
+            args.extend(["--ro-bind", str(home), str(home)])
         # Read-only is not private: the executor runs as the operator.  The
         # operator's secret paths are masked, and the mask has to come before
         # `--ro-bind run run` below: with TMPDIR under `~/.hermes/cache`, the

@@ -61,19 +61,14 @@ def cmd_doctor(args: argparse.Namespace) -> int:  # noqa: C901
             print(
                 "executor masks: "
                 f"secret_home={len(masks['secret_home_paths'])} "
-                f"env_deny={len(masks['env_denied'])} "
-                f"env_prefixes={len(masks['env_denied_prefixes'])} "
-                f"env_suffixes={len(masks['env_denied_suffixes'])}"
+                f"env_allow={len(masks['env_allowed'])} "
+                f"env_prefixes={len(masks['env_allowed_prefixes'])}"
             )
             print("  secret home paths: " + ", ".join(masks["secret_home_paths"]))
-            print("  env denied: " + ", ".join(masks["env_denied"]))
+            print("  env allowed: " + ", ".join(masks["env_allowed"]))
             print(
-                "  env denied prefixes: "
-                + ", ".join(f"{prefix}*" for prefix in masks["env_denied_prefixes"])
-            )
-            print(
-                "  env denied suffixes: "
-                + ", ".join(f"*{suffix}" for suffix in masks["env_denied_suffixes"])
+                "  env allowed prefixes: "
+                + ", ".join(f"{prefix}*" for prefix in masks["env_allowed_prefixes"])
             )
             print(
                 f"  ~/{masks['hermes_home']} pass-through: "
@@ -85,7 +80,12 @@ def cmd_doctor(args: argparse.Namespace) -> int:  # noqa: C901
             )
         verify = report.get("host_verify")
         if verify:
-            state = "available" if verify["available"] else "unavailable (bubblewrap not installed)"
+            if verify["available"]:
+                state = "available"
+            elif verify.get("installed"):
+                state = f"unavailable (bubblewrap unusable: {verify.get('detail') or 'probe failed'})"
+            else:
+                state = "unavailable (bubblewrap not installed)"
             print(
                 "host verify: "
                 f"{len(verify['commands'])} allowlisted command(s) "

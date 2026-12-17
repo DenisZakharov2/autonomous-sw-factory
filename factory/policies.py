@@ -97,8 +97,7 @@ def _eval_command(run_dir: Path, policy: dict[str, Any]) -> list[str]:
     # Imported lazily: host_verify pulls in factory.runtime, which imports the
     # engine back.  At call time the engine is fully loaded; at module import
     # time it is not (gates imports policies).
-    from .host_verify import is_allowlisted, run_command
-    from .runtime.sandbox import sandbox_available
+    from .host_verify import is_allowlisted, run_command, sandbox_status
 
     pid = str(policy["id"])
     argv = [str(token) for token in policy["argv"]]
@@ -106,11 +105,13 @@ def _eval_command(run_dir: Path, policy: dict[str, Any]) -> list[str]:
         return [
             f"{pid}: argv {argv!r} is not allowed by budget.yaml verify_commands"
         ]
-    if not sandbox_available():
+    usable, detail = sandbox_status()
+    if not usable:
         # A required command policy must not turn into "no policy ran" on a
-        # machine without bubblewrap.  Optional callers downgrade this to a
-        # warning, but the check is still reported.
-        return [f"{pid}: bubblewrap is unavailable; the command cannot be replayed"]
+        # machine whose sandbox cannot run — installed is not usable, and
+        # the probe says why.  Optional callers downgrade this to a warning,
+        # but the check is still reported.
+        return [f"{pid}: sandbox unavailable: {detail}"]
     cwd_relative = _safe_relative(str(policy.get("cwd_relative", ".")))
     if cwd_relative is None:
         return [f"{pid}: cwd_relative must be a relative path inside the run"]

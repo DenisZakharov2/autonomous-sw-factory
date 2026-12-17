@@ -35,10 +35,19 @@ What is compared:
   normalised on both sides before the comparison: pytest prints a different
   duration on every run.
 
-If bubblewrap is not installed the replay is skipped and said so in evidence:
-the factory supports Ubuntu, where it is a package dependency, and the
-alternative -- running reported commands unsandboxed -- is worse than admitting
-the check did not happen.  `factory doctor` reports this as unavailable.
+The replay is fail-closed.  When `verify_require_for_pass` is on (the
+default), a PASS that the host cannot re-run is refused, not waved through:
+on Linux a missing bubblewrap and an installed-but-unusable one (the
+capability probe in `factory.runtime.sandbox` runs the smallest real
+sandbox, because a binary on PATH proves nothing in a VM whose
+`--unshare-net` fails) both block the PASS, and so does an empty
+`verify_commands` on a run with product files.  The one skip that remains
+is a platform limitation — a non-Linux machine without bubblewrap cannot
+replay at all, so the replay is skipped and said so in evidence instead of
+pretending a check happened; `factory doctor` reports the probe result.
+Setting `verify_require_for_pass: false` is the operator's explicit opt-out
+and restores evidence-only skips.  Running reported commands unsandboxed is
+never the fallback.
 """
 from __future__ import annotations
 
@@ -53,7 +62,12 @@ from typing import Any
 
 from .artifacts import verification_checks
 from .config import load_budget
-from .runtime.sandbox import sandbox_available, sandbox_command, sandbox_env
+from .runtime.sandbox import (
+    sandbox_available,
+    sandbox_capability,
+    sandbox_command,
+    sandbox_env,
+)
 
 ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 # `Ran 3 tests in 0.003s`, `1 passed in 0.08s`, `finished in 1.2 seconds`:
@@ -85,6 +99,55 @@ def config() -> dict[str, Any]:
         "require_for_pass": bool(data.get("verify_require_for_pass", True)),
         "output": str(data.get("verify_output", "strict")),
     }
+
+
+def sandbox_status() -> tuple[bool, str]:
+    """`(usable, detail)` for the replay sandbox (network unshared).
+
+    The capability probe, not the binary's presence: policies and doctor
+    must agree with the replay about whether a check can run at all.
+    """
+    return sandbox_capability(network=False)
+
+
+def _output_tail(output: str) -> str:
+    """The last three non-empty lines of host output, capped — the evidence
+    a mismatch error owes the reader (the same tail policies show)."""
+    lines = [line.strip() for line in output.splitlines() if line.strip()]
+    return " | ".join(lines[-3:])[:400]
+
+
+def _sandbox_unavailable(result: ReplayResult, cfg: dict[str, Any], detail: str) -> None:
+    """Record why the replay cannot run: a refusal, or the one honest skip.
+
+    Fail-closed by default.  The skip survives only where replay is
+    impossible in principle — a non-Linux machine without bubblewrap — or
+    where the operator opted out with `verify_require_for_pass: false`.
+    Everywhere else the PASS is refused: an unreplayed PASS is prose.
+    """
+    if not cfg["require_for_pass"]:
+        result.evidence.append(
+            "host replay skipped: the sandbox is unavailable "
+            f"({detail}) and verify_require_for_pass is false"
+        )
+        return
+    if sys.platform != "linux" and not sandbox_available():
+        result.evidence.append(
+            "host replay skipped: bubblewrap (bwrap) is not installed on this machine"
+        )
+        return
+    if sandbox_available():
+        result.errors.append(
+            "host replay cannot run: bubblewrap is present but unusable "
+            f"({detail}); the PASS cannot be trusted"
+        )
+    else:
+        result.errors.append(
+            "host replay cannot run: bubblewrap (bwrap) is not installed on "
+            "this machine; install bubblewrap or set "
+            "verify_require_for_pass=false in budget.yaml; the PASS cannot "
+            "be trusted"
+        )
 
 
 def _parse_command(text: str) -> list[str] | None:
@@ -250,6 +313,13 @@ def _sandboxed(argv: list[str], run_dir: Path) -> list[str]:
 
 def _run(argv: list[str], run_dir: Path, timeout: float) -> tuple[int | None, str, str | None]:
     """`(exit code, combined output, problem)` for one argv inside bwrap."""
+    usable, detail = sandbox_capability(network=False)
+    if not usable:
+        # The sandbox's own failure is infrastructure, never the reported
+        # command's exit code: blaming the verifier for bwrap's
+        # `loopback: Failed RTM_NEWADDR` is how a truthful report gets
+        # refused for the machine's limits.
+        return None, "", f"sandbox unavailable: {detail}"
     sandboxed = _sandboxed(argv, run_dir)
     try:
         completed = subprocess.run(
@@ -274,6 +344,13 @@ def _run(argv: list[str], run_dir: Path, timeout: float) -> tuple[int | None, st
     output = completed.stdout or ""
     if len(output) > OUTPUT_LIMIT:
         output = output[:OUTPUT_LIMIT] + "\n[host replay: output truncated]\n"
+    if completed.returncode != 0:
+        # Fallback for a sandbox that passed the probe and still failed to
+        # build: bwrap names itself on the first line, and that line is
+        # infrastructure, not the command's verdict.
+        first = next((line.strip() for line in output.splitlines() if line.strip()), "")
+        if first.startswith("bwrap:"):
+            return None, output, f"sandbox unavailable: {first[:400]}"
     return completed.returncode, output, None
 
 
@@ -317,12 +394,6 @@ def replay_report(  # noqa: C901
     """
     result = ReplayResult()
     cfg = config()
-    if not cfg["commands"]:
-        result.evidence.append(
-            "host replay: verify_commands is empty in budget.yaml; "
-            "the report's commands were not re-run"
-        )
-        return result
 
     checks = verification_checks(report_path)
     if not checks:
@@ -349,16 +420,31 @@ def replay_report(  # noqa: C901
 
     if not planned:
         if require_executable and cfg["require_for_pass"] and _product_has_files(run_dir, registry):
-            if sandbox_available():
+            if not cfg["commands"]:
+                # An empty allowlist is not a skip: the operator requires a
+                # replayed PASS and configured nothing to replay with.
                 result.errors.append(
-                    "the verification report has no replayable check: a PASS on a run with "
-                    "product files must carry at least one '- Команда:' whose argv starts with "
-                    "an entry from budget.yaml verify_commands"
+                    "the verification report has no replayable check: "
+                    "budget.yaml verify_commands is empty, so the host cannot "
+                    "re-run any check; a PASS on a run with product files "
+                    "cannot be trusted (configure verify_commands or set "
+                    "verify_require_for_pass=false)"
                 )
             else:
-                result.evidence.append(
-                    "host replay skipped: bubblewrap (bwrap) is not installed on this machine"
-                )
+                usable, detail = sandbox_status()
+                if usable:
+                    result.errors.append(
+                        "the verification report has no replayable check: a PASS on a run with "
+                        "product files must carry at least one '- Команда:' whose argv starts with "
+                        "an entry from budget.yaml verify_commands"
+                    )
+                else:
+                    _sandbox_unavailable(result, cfg, detail)
+        elif not cfg["commands"]:
+            result.evidence.append(
+                "host replay: verify_commands is empty in budget.yaml; "
+                "the report's commands were not re-run"
+            )
         return result
 
     if len(planned) > cfg["max_commands"]:
@@ -368,10 +454,9 @@ def replay_report(  # noqa: C901
         )
         return result
 
-    if not sandbox_available():
-        result.evidence.append(
-            "host replay skipped: bubblewrap (bwrap) is not installed on this machine"
-        )
+    usable, detail = sandbox_status()
+    if not usable:
+        _sandbox_unavailable(result, cfg, detail)
         return result
 
     for check, argv in planned:
@@ -391,9 +476,11 @@ def replay_report(  # noqa: C901
             )
             continue
         if exit_code != check.exit_code:
+            tail = _output_tail(output)
             result.errors.append(
                 f"verification check {check.number} ({command}): the host ran it and got exit "
                 f"{exit_code}, the report claims exit {check.exit_code}"
+                + (f"; host output: {tail}" if tail else "")
             )
             continue
         if check.exit_code != 0:

@@ -435,3 +435,87 @@ def test_task_default_attempt_limit_matches_budget(nano_run):
     assert get_task(state, "TASK-001")["status"] == "pending"
     reject_task(state, "TASK-001", "last")
     assert get_task(state, "TASK-001")["status"] == "escalated"
+
+
+# --- H-4: plan allowed_files must never name a witness path --------------------
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "tasks/TASK-001/verification/TASK-001.json",
+        "tasks/",
+        "tasks/TASK-001/",
+        "artifacts/verification/s4_build/verification.md",
+        "artifacts/",
+        "state.json",
+        "blackbox.jsonl",
+        "checks/probe.py",
+        "runtime/usage.jsonl",
+        "../outside.py",
+        "/etc/passwd",
+        "product\\src\\app.py",
+    ],
+)
+def test_unsafe_producer_path_refuses_witness_and_control_plane_paths(path):
+    from factory.artifacts import unsafe_producer_path
+
+    assert unsafe_producer_path(path) is not None
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "product/src/app.py",
+        "product/src/verification.py",
+        "tasks/TASK-001/deliverable.md",
+        "artifacts/plan.md",
+        "./product/tests/test_app.py",
+    ],
+)
+def test_unsafe_producer_path_allows_ordinary_product_paths(path):
+    from factory.artifacts import unsafe_producer_path
+
+    assert unsafe_producer_path(path) is None
+
+
+def _plan_task(allowed_files):
+    return {
+        "task_id": "TASK-001",
+        "owner": "12-fullstack-developer",
+        "deps": [],
+        "allowed_files": allowed_files,
+    }
+
+
+def test_plan_graph_refuses_a_task_that_may_write_a_verification_report():
+    from factory.engine import _validate_plan_graph
+
+    with pytest.raises(RunError, match="not producer-writable"):
+        _validate_plan_graph(
+            [_plan_task(["tasks/TASK-001/verification/TASK-001.json"])],
+            ["12-fullstack-developer"],
+        )
+
+
+def test_plan_graph_accepts_ordinary_allowed_files():
+    from factory.engine import _validate_plan_graph
+
+    _validate_plan_graph(
+        [_plan_task(["product/src/app.py"])], ["12-fullstack-developer"]
+    )
+
+
+def test_validate_plan_names_a_witness_path_in_allowed_files(nano_run):
+    from factory.artifacts import validate_plan
+
+    run, _, _ = nano_run
+    (run / "artifacts" / "spec.md").write_text("# Spec\nREQ-001\n", encoding="utf-8")
+    (run / "artifacts" / "plan.md").write_text(
+        PLAN.replace("`product/src/todo.py`", "`tasks/TASK-001/verification/x.json`"),
+        encoding="utf-8",
+    )
+    errors = validate_plan(run)
+    assert any(
+        "TASK-001" in error and "not producer-writable" in error for error in errors
+    ), errors

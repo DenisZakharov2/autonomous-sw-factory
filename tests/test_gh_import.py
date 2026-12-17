@@ -174,3 +174,48 @@ def test_cli_import_issues_from_file(tmp_path, capsys):
         "task", "import-issues", "--run-id", "run-01", "--runs-root", str(root),
     ]) != 0
     capsys.readouterr()
+
+
+def test_a_witness_path_label_is_rejected_not_granted(tmp_path):
+    """H-4: an issue label must not hand the producer the verifier's report."""
+    run_dir, _state, _event = init_run("run-01", "brownfield", root=tmp_path)
+    report = import_issues(
+        "run-01",
+        [
+            {
+                "number": 9,
+                "title": "Подделать отчёт",
+                "body": "",
+                "labels": [
+                    {"name": "path:tasks/TASK-GH-9/verification/x"},
+                    {"name": "path:product/src"},
+                    {"name": "path:state.json"},
+                ],
+                "url": "https://github.com/o/r/issues/9",
+                "state": "OPEN",
+            }
+        ],
+        root=tmp_path,
+    )
+    assert report["created"] == ["TASK-GH-9"]
+    task = load_state(run_dir)["tasks"]["TASK-GH-9"]
+    assert task["allowed_files"] == ["product/src"]
+    meta = json.loads(
+        (run_dir / "tasks" / "TASK-GH-9" / "meta.json").read_text(encoding="utf-8")
+    )
+    assert meta["rejected_path_labels"] == [
+        "tasks/TASK-GH-9/verification/x",
+        "state.json",
+    ]
+
+
+def test_import_refuses_unsafe_operator_extra_allowed_files(tmp_path):
+    """Operator --allowed-files extras are validated at import, not at run time."""
+    init_run("run-01", "brownfield", root=tmp_path)
+    with pytest.raises(RunError, match="not producer-writable"):
+        import_issues(
+            "run-01",
+            ISSUES,
+            root=tmp_path,
+            extra_allowed_files=["tasks/TASK-GH-7/verification/x"],
+        )

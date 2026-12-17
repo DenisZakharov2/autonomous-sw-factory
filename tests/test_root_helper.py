@@ -1,11 +1,14 @@
 """Root-helper: фиксированный список команд, без shell."""
 from __future__ import annotations
 
+import errno
 import os
 import re
+import signal
 import subprocess
 import sys
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+from types import SimpleNamespace
 
 import pytest
 
@@ -220,3 +223,269 @@ def test_rendered_helper_runs_without_the_factory_package(tmp_path):
     else:
         assert completed.returncode == 1
         assert "must run as root" in completed.stderr
+
+
+def _pwd_record(name="factory-executor", uid=991, gid=991, pw_shell="/usr/sbin/nologin", gecos=None):
+    from factory.runtime.root_helper import EXECUTOR_GECOS
+
+    return SimpleNamespace(
+        pw_name=name,
+        pw_uid=uid,
+        pw_gid=gid,
+        pw_shell=pw_shell,
+        pw_gecos=EXECUTOR_GECOS if gecos is None else gecos,
+        pw_dir="/nonexistent",
+        pw_passwd="x",  # noqa: S106 - заглушка записи passwd, не пароль
+    )
+
+
+def _patch_pwd(monkeypatch, record_or_exc):
+    pwd = pytest.importorskip("pwd")
+
+    def fake_getpwnam(name):
+        if isinstance(record_or_exc, BaseException):
+            raise record_or_exc
+        return record_or_exc
+
+    monkeypatch.setattr(pwd, "getpwnam", fake_getpwnam)
+    return pwd
+
+
+def test_executor_user_marker_accepts_the_marked_account(monkeypatch):
+    from factory.runtime.root_helper import _user_ids, _validate_executor_user
+
+    _patch_pwd(monkeypatch, _pwd_record())
+    assert _validate_executor_user("factory-executor") == (991, 991)
+    assert _user_ids("factory-executor") == (991, 991)
+
+
+def test_executor_user_rejects_a_login_shell_account(monkeypatch):
+    """postgres: passwordless polkit не должен давать его uid фабрике."""
+    from factory.runtime.root_helper import _validate_executor_user
+
+    _patch_pwd(
+        monkeypatch,
+        _pwd_record(
+            name="postgres", uid=105, gid=109, pw_shell="/bin/bash", gecos="PostgreSQL administrator"
+        ),
+    )
+    with pytest.raises(HelperError, match="login shell"):
+        _validate_executor_user("postgres")
+
+
+def test_executor_user_rejects_an_unmarked_nologin_account(monkeypatch):
+    """www-data: nologin есть, маркера фабрики нет — всё равно отказ."""
+    from factory.runtime.root_helper import _validate_executor_user
+
+    _patch_pwd(monkeypatch, _pwd_record(name="www-data", uid=33, gid=33, gecos="www-data"))
+    with pytest.raises(HelperError, match="not marked"):
+        _validate_executor_user("www-data")
+
+
+def test_executor_user_rejects_uid_zero_and_missing_accounts(monkeypatch):
+    from factory.runtime.root_helper import _validate_executor_user
+
+    _patch_pwd(monkeypatch, _pwd_record(name="root", uid=0, gid=0))
+    with pytest.raises(HelperError, match="uid 0"):
+        _validate_executor_user("root")
+    _patch_pwd(monkeypatch, KeyError("ghost"))
+    with pytest.raises(HelperError, match="does not exist"):
+        _validate_executor_user("ghost")
+
+
+def test_ensure_user_refuses_to_adopt_an_unmarked_account(monkeypatch):
+    from factory.runtime.root_helper import _ensure_user
+
+    _patch_pwd(monkeypatch, _pwd_record(name="www-data", uid=33, gid=33, gecos="www-data"))
+    with pytest.raises(HelperError, match="refusing to adopt") as excinfo:
+        _ensure_user("www-data")
+    assert "Delete the account or choose another executor user name" in str(excinfo.value)
+
+
+def test_ensure_user_accepts_an_existing_marked_account(monkeypatch):
+    from factory.runtime.root_helper import _ensure_user
+
+    _patch_pwd(monkeypatch, _pwd_record())
+
+    def forbidden_run(argv, check=False):  # noqa: ARG001
+        raise AssertionError("useradd must not run for a marked account")
+
+    monkeypatch.setattr(subprocess, "run", forbidden_run)
+    _ensure_user("factory-executor")
+
+
+def test_ensure_user_creates_a_marked_account(monkeypatch):
+    from factory.runtime import root_helper
+
+    pwd = pytest.importorskip("pwd")
+    calls: list[list[str]] = []
+    state = {"exists": False}
+
+    def fake_getpwnam(name):
+        if not state["exists"]:
+            raise KeyError(name)
+        return _pwd_record()
+
+    def fake_run(argv, check=False):  # noqa: ARG001
+        calls.append(list(argv))
+        state["exists"] = True
+        return subprocess.CompletedProcess(argv, 0)
+
+    monkeypatch.setattr(pwd, "getpwnam", fake_getpwnam)
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    root_helper._ensure_user("factory-executor")
+    assert len(calls) == 1
+    assert calls[0][0] == "/usr/sbin/useradd"
+    assert calls[0][calls[0].index("--comment") + 1] == root_helper.EXECUTOR_GECOS
+    assert calls[0][calls[0].index("--shell") + 1] == "/usr/sbin/nologin"
+
+
+def test_ensure_user_reports_a_useradd_failure(monkeypatch):
+    from factory.runtime.root_helper import _ensure_user
+
+    _patch_pwd(monkeypatch, KeyError("factory-executor"))
+    monkeypatch.setattr(
+        subprocess, "run", lambda argv, check=False: subprocess.CompletedProcess(argv, 9)  # noqa: ARG005
+    )
+    with pytest.raises(HelperError, match="useradd"):
+        _ensure_user("factory-executor")
+
+
+def test_run_as_command_must_live_under_usr_or_opt(monkeypatch):
+    from factory.runtime import root_helper
+
+    monkeypatch.setattr(root_helper, "_root_owned", lambda path: True)  # noqa: ARG005
+    monkeypatch.setattr(root_helper, "_root_owned_chain", lambda path: True)  # noqa: ARG005
+    assert root_helper._validate_command(["/usr/bin/bwrap", "--version"]) == Path("/usr/bin/bwrap")
+    assert root_helper._validate_command(["/opt/factory/bin/tool"]) == Path("/opt/factory/bin/tool")
+    with pytest.raises(HelperError, match="/usr/ or /opt/"):
+        root_helper._validate_command(["/bin/true"])
+    with pytest.raises(HelperError, match="/usr/ or /opt/"):
+        root_helper._validate_command(["/home/operator/.local/bin/hermes"])
+    with pytest.raises(HelperError, match="absolute"):
+        root_helper._validate_command(["bwrap"])
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="pidfd is Linux-only")
+def test_pidfd_helpers_identify_and_kill():
+    from factory.runtime.root_helper import (
+        _pid_from_pidfd,
+        _pidfd_open,
+        _pidfd_send_signal,
+        _uid_of_pid,
+    )
+
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    try:
+        fd = _pidfd_open(child.pid)
+        try:
+            assert _pid_from_pidfd(fd) == child.pid
+            assert _uid_of_pid(child.pid) == os.getuid()
+            _pidfd_send_signal(fd, signal.SIGTERM)
+            assert child.wait(timeout=10) == -signal.SIGTERM
+            with pytest.raises(OSError) as excinfo:
+                _pidfd_send_signal(fd, 0)
+            assert excinfo.value.errno == errno.ESRCH
+        finally:
+            os.close(fd)
+    finally:
+        if child.poll() is None:
+            child.kill()
+            child.wait()
+
+
+def _stop_fixture(monkeypatch, tmp_path):
+    """ENV_ROOT в tmp и uid текущего пользователя: механика _stop без root."""
+    from factory.runtime import root_helper
+
+    monkeypatch.setattr(root_helper, "ENV_ROOT", tmp_path)
+    monkeypatch.setattr(root_helper, "ENV_ROOT_POSIX", PurePosixPath(str(tmp_path)))
+    monkeypatch.setattr(
+        root_helper, "_user_ids", lambda user: (os.getuid(), os.getgid())  # noqa: ARG005
+    )
+    return root_helper
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="pidfd is Linux-only")
+def test_stop_kills_the_executor_process_and_removes_the_pid_file(monkeypatch, tmp_path):
+    root_helper = _stop_fixture(monkeypatch, tmp_path)
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    try:
+        pid_path = tmp_path / "run-01-5.pid"
+        pid_path.write_text(str(child.pid), encoding="ascii")
+        root_helper._stop("factory-executor", str(pid_path))
+        assert child.wait(timeout=10) == -signal.SIGTERM
+        assert not pid_path.exists()
+    finally:
+        if child.poll() is None:
+            child.kill()
+            child.wait()
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="pidfd is Linux-only")
+def test_stop_refuses_a_foreign_pid(monkeypatch, tmp_path):
+    root_helper = _stop_fixture(monkeypatch, tmp_path)
+    monkeypatch.setattr(
+        root_helper, "_user_ids", lambda user: (os.getuid() + 4242, os.getgid())  # noqa: ARG005
+    )
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    try:
+        pid_path = tmp_path / "run-01-5.pid"
+        pid_path.write_text(str(child.pid), encoding="ascii")
+        with pytest.raises(HelperError, match="not owned"):
+            root_helper._stop("factory-executor", str(pid_path))
+        assert child.poll() is None
+        assert pid_path.exists()
+    finally:
+        if child.poll() is None:
+            child.kill()
+            child.wait()
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="pidfd is Linux-only")
+def test_stop_treats_a_dead_pid_as_stopped(monkeypatch, tmp_path):
+    root_helper = _stop_fixture(monkeypatch, tmp_path)
+    child = subprocess.Popen([sys.executable, "-c", "pass"])
+    child.wait(timeout=10)
+    pid_path = tmp_path / "run-01-5.pid"
+    pid_path.write_text(str(child.pid), encoding="ascii")
+    root_helper._stop("factory-executor", str(pid_path))
+    assert not pid_path.exists()
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="prctl/capset are Linux-only")
+def test_drop_privileges_clears_no_new_privs_and_capabilities():
+    import shutil
+
+    script = (
+        "from factory.runtime.root_helper import _clear_capabilities, _drop_privileges\n"
+        "_drop_privileges()\n"
+        "_clear_capabilities()\n"
+        "status = {}\n"
+        "for line in open('/proc/self/status'):\n"
+        "    if ':' in line:\n"
+        "        key, value = line.split(':', 1)\n"
+        "        status[key] = value.strip()\n"
+        "print(status['NoNewPrivs'], status['CapBnd'], status['CapEff'],"
+        " status['CapPrm'], status['CapInh'])\n"
+    )
+    cmd = [sys.executable, "-c", script]
+    if os.geteuid() != 0:
+        # PR_CAPBSET_DROP требует CAP_SETPCAP: fake root в user namespace.
+        unshare = shutil.which("unshare")
+        if unshare is None:
+            pytest.skip("needs root or unshare for CAP_SETPCAP")
+        probe = subprocess.run(
+            [unshare, "--user", "--map-root-user", "true"], capture_output=True, check=False
+        )
+        if probe.returncode != 0:
+            pytest.skip("user namespaces unavailable")
+        cmd = [unshare, "--user", "--map-root-user", *cmd]
+    completed = subprocess.run(cmd, capture_output=True, text=True, timeout=60, check=False)
+    assert completed.returncode == 0, completed.stderr
+    no_new_privs, cap_bnd, cap_eff, cap_prm, cap_inh = completed.stdout.split()
+    assert no_new_privs == "1"
+    assert int(cap_bnd, 16) == 0
+    assert int(cap_eff, 16) == 0
+    assert int(cap_prm, 16) == 0
+    assert int(cap_inh, 16) == 0

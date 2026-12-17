@@ -6,6 +6,7 @@ the repository has no JS test harness and one file does not justify building one
 """
 import csv
 import hashlib
+import http.client
 import io
 import json
 import sys
@@ -1508,4 +1509,143 @@ def test_a_cache_hit_moves_the_entry_out_of_the_eviction_order():
     data._cached("new", "sig", lambda: "new")
     assert "keep" in data._cache
     assert "filler:0" not in data._cache
+
+
+# -- Security: static allowlist + Host guard (C-1) ---------------------------
+def raw_get(base, path, host=None, *, send_host=True):
+    """GET via http.client so the test controls the Host header exactly."""
+    split = urllib.parse.urlsplit(base)
+    connection = http.client.HTTPConnection(split.hostname, split.port, timeout=10)
+    try:
+        if not send_host:
+            connection.putrequest("GET", path, skip_host=True, skip_accept_encoding=True)
+            connection.endheaders()
+        elif host is None:
+            connection.request("GET", path)
+        else:
+            connection.request("GET", path, headers={"Host": host})
+        response = connection.getresponse()
+        return response.status, dict(response.getheaders()), response.read()
+    finally:
+        connection.close()
+
+
+def test_static_serves_exactly_the_shipped_files(served):
+    base, _root, _run = served
+    expected_types = {
+        "index.html": "text/html",
+        "app.js": "application/javascript",
+        "styles.css": "text/css",
+    }
+    for name, content_type in expected_types.items():
+        status, headers, body = get(base, f"/static/{name}")
+        assert status == 200, name
+        assert headers["Content-Type"].startswith(content_type), name
+        assert body == (ROOT / "factory" / "ui" / "static" / name).read_bytes(), name
+
+
+def test_static_traversal_and_unknown_names_are_404(served):
+    base, _root, _run = served
+    attempts = [
+        "/static/../server.py",
+        "/static/../../credential_proxy.py",
+        "/static//etc/passwd",
+        "/static/%2e%2e%2fserver.py",
+        "/static/..%2fserver.py",
+        "/static/%2e%2e/server.py",
+        "/static/..%5cserver.py",
+        "/static/server.py",
+        "/static/app.js/extra",
+        "/static/APP.JS",
+        "/static/",
+        "/static/no-such-file.js",
+    ]
+    for path in attempts:
+        status, headers, body = get(base, path)
+        assert status == 404, path
+        assert headers["Content-Type"].startswith("application/json"), path
+        assert json.loads(body)["error"], path
+        # Nothing from outside the static directory may leak in the body.
+        assert b"root:" not in body, path
+        assert b"DashboardHandler" not in body, path
+        assert b"Read-only HTTP server" not in body, path
+
+
+def test_static_path_allowlist_and_symlink_containment(tmp_path, monkeypatch):
+    from factory.ui import server as ui_server
+
+    assert ui_server._static_path("../server.py") is None
+    assert ui_server._static_path("/etc/passwd") is None
+    assert ui_server._static_path("nope.js") is None
+    shipped = ui_server._static_path("app.js")
+    assert shipped is not None and shipped.name == "app.js"
+
+    # Defense in depth: an allowlisted name that symlinks outside is refused.
+    static_dir = tmp_path / "static"
+    static_dir.mkdir()
+    secret = tmp_path / "secret.txt"
+    secret.write_text("secret", encoding="utf-8")
+    try:
+        (static_dir / "app.js").symlink_to(secret)
+    except (OSError, NotImplementedError):
+        pytest.skip("symlinks unavailable")
+    (static_dir / "styles.css").write_text("body{}", encoding="utf-8")
+    monkeypatch.setattr(ui_server, "_static_dir", lambda: static_dir)
+    assert ui_server._static_path("app.js") is None
+    inside = ui_server._static_path("styles.css")
+    assert inside is not None and inside.read_text(encoding="utf-8") == "body{}"
+
+
+def test_foreign_host_is_refused_on_every_route(served):
+    base, _root, _run = served
+    # The SSE route is in the list: the guard runs before routing, so a
+    # rebound name gets a 403 JSON, never an open event stream.
+    for path in ("/", "/health", "/api/runs", "/static/app.js",
+                 "/api/runs/run-01/events/stream"):
+        status, _headers, body = get(base, path, {"Host": "evil.example.com"})
+        assert status == 403, path
+        assert json.loads(body)["error"], path
+    for host in ("evil.example.com:8420", "localhost.evil.example.com",
+                 "127.0.0.1.evil.example.com"):
+        status, _headers, _body = get(base, "/api/runs", {"Host": host})
+        assert status == 403, host
+
+
+def test_loopback_hosts_are_allowed(served):
+    base, _root, _run = served
+    port = urllib.parse.urlsplit(base).port
+    for host in (f"127.0.0.1:{port}", f"localhost:{port}", f"LOCALHOST:{port}",
+                 "127.0.0.1", "localhost", f"[::1]:{port}"):
+        status, _headers, _body = get(base, "/api/runs", {"Host": host})
+        assert status == 200, host
+    # An unbracketed IPv6 literal and a missing Host header need raw control.
+    status, _headers, _body = raw_get(base, "/api/runs", host="::1")
+    assert status == 200
+    status, _headers, _body = raw_get(base, "/api/runs", send_host=False)
+    assert status == 200
+
+
+def test_allowed_host_unit_rules():
+    from factory.ui.server import _allowed_host
+
+    assert _allowed_host(None, "127.0.0.1") is True
+    assert _allowed_host("", "127.0.0.1") is False
+    assert _allowed_host("[::1", "127.0.0.1") is False
+    assert _allowed_host("[::1]evil", "127.0.0.1") is False
+    assert _allowed_host("localhost.:8420", "127.0.0.1") is True
+    assert _allowed_host("user@localhost:8420", "127.0.0.1") is False
+    # A concrete bound host is allowed; a wildcard bind adds nothing.
+    assert _allowed_host("192.168.1.10:8420", "192.168.1.10") is True
+    assert _allowed_host("192.168.1.10:8420", "0.0.0.0") is False  # noqa: S104
+    assert _allowed_host("dashboard.local:8420", "dashboard.local") is True
+    assert _allowed_host("dashboard.local:8420", "::") is False
+    assert _allowed_host("[::1]:8420", "::") is True  # loopback always allowed
+
+
+def test_make_server_records_the_bound_host(tmp_path):
+    httpd = make_server(runs_dir=tmp_path, host="127.0.0.1", port=0)
+    try:
+        assert httpd.bound_host == "127.0.0.1"
+    finally:
+        httpd.server_close()
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import posixpath
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -33,6 +34,58 @@ VERDICT_LINE_RE = re.compile(
 )
 VERDICT_SECTION = "## 3. Вердикт"
 CHECKS_SECTION = "## 2. Проверки"
+
+# Run-root files the host alone may write (mirrors CONTROL_PLANE_FILES in
+# runtime/sandbox.py; `runtime/usage.jsonl` is covered by the `runtime` rule
+# below).  A producer that could name one of these in `allowed_files` would
+# be writing the control plane, not the product.
+CONTROL_PLANE_ROOT_FILES = frozenset(
+    {
+        "state.json",
+        "blackbox.jsonl",
+        "blackbox.lock",
+        "idea.md",
+        "AUDIT_TRAIL.md",
+        "checkpoint.json",
+    }
+)
+
+
+def unsafe_producer_path(path: str) -> str | None:
+    """Why a producer must never be granted `path` writable, or None if safe.
+
+    The verification reports are the witness: a producer that can write one
+    is grading its own work.  The check is segment-exact (`verification` as a
+    directory segment), so `product/src/verification.py` stays writable, and
+    it also refuses a tree that merely *contains* a witness directory
+    (`tasks/`, `tasks/TASK-1/`, `artifacts/`), because a writable mount of
+    the parent is a writable mount of the report.
+    """
+    raw = str(path).strip()
+    if not raw:
+        return "empty path"
+    if "\\" in raw:
+        return "backslash separators are not allowed"
+    if raw.startswith("/"):
+        return "absolute paths are not allowed"
+    normalized = posixpath.normpath(raw)
+    if normalized in {"", "."}:
+        return "path does not name anything inside the run"
+    parts = normalized.split("/")
+    if ".." in parts:
+        return "path escapes the run"
+    witness = "verification reports are written only by the verifier"
+    if parts[:2] == ["artifacts", "verification"]:
+        return witness
+    if parts[0] == "tasks" and len(parts) >= 3 and parts[2] == "verification":
+        return witness
+    if parts == ["artifacts"] or (parts[0] == "tasks" and len(parts) <= 2):
+        return "a writable tree here would expose the verifier's reports"
+    if parts[0] in {"checks", "runtime"}:
+        return f"{parts[0]}/ is host control plane, not producer-writable"
+    if parts[0] in CONTROL_PLANE_ROOT_FILES:
+        return f"{parts[0]} is a control-plane file, not producer-writable"
+    return None
 
 
 def extract_req_ids(text: str) -> set[str]:
@@ -662,6 +715,17 @@ def validate_plan(run_dir: Path) -> list[str]:
     reqs = extract_req_ids(spec.read_text(encoding="utf-8"))
     covered = extract_req_ids(plan.read_text(encoding="utf-8"))
     errors = [f"plan.md does not cover {req}" for req in sorted(reqs - covered)]
+    for cells in plan_rows(run_dir):
+        for entry in re.split(r"[,<]", cells[4]):
+            entry = entry.strip().strip("`")
+            if not entry:
+                continue
+            reason = unsafe_producer_path(entry)
+            if reason is not None:
+                errors.append(
+                    f"plan task {cells[0]} allowed_files entry {entry!r} is not "
+                    f"producer-writable: {reason}"
+                )
     trace = run_dir / "artifacts" / "traceability.json"
     if trace.exists():
         # The traceability matrix is written before the plan exists, so its

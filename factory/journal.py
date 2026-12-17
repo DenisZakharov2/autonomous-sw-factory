@@ -43,7 +43,7 @@ EVENT_TYPES = {
     "ARTIFACT_SUBMIT", "ARTIFACT_RERECORD", "GATE_DECISION", "VERIFY", "VETO",
     "REWORK", "RISK_ACCEPTANCE", "SKILL_INSTALL",
 }
-VERDICTS = {"INIT_OK", "DRAFT", "PASS", "FAIL", "NEEDS_HUMAN", "ACCEPTED_RISK", "BLOCKED"}
+VERDICTS = {"INIT_OK", "DRAFT", "PASS", "FAIL", "PARTIAL", "NEEDS_HUMAN", "ACCEPTED_RISK", "BLOCKED"}
 HUMAN_EXEMPT = {"GATE_DECISION", "RISK_ACCEPTANCE"}
 # Events that bind the hash of an artifact to the file on disk.  `verify`
 # compares the newest of these per path with the file.
@@ -259,6 +259,14 @@ def _check_semantics(  # noqa: C901
             raise JournalError("VERIFY must use verdict PASS or FAIL")
         if not evidence:
             raise JournalError("VERIFY requires at least one evidence reference")
+    if verdict == "PARTIAL":
+        # A partial approval is a gate bookkeeping fact (one of N required
+        # approvers said yes), never a verdict about artifacts: it may only
+        # ride on a GATE_DECISION and must say what it rests on.
+        if event_type != "GATE_DECISION":
+            raise JournalError("PARTIAL is only allowed for GATE_DECISION")
+        if not evidence:
+            raise JournalError("PARTIAL requires at least one evidence reference")
     if verdict == "PASS" and event_type not in HUMAN_EXEMPT:
         if role != VERIFIER_ROLE or verified_by != role:
             raise JournalError(

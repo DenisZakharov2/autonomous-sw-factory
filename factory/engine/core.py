@@ -12,6 +12,7 @@ from ..artifacts import (
     pattern_paths,
     plan_rows,
     substitute_path,
+    unsafe_producer_path,
 )
 from ..config import load_pipeline
 from ..errors import RunError
@@ -174,6 +175,13 @@ def _reset_rework_chain(
 def _validate_plan_graph(tasks: list[dict[str, Any]], mode_roles: list[str]) -> None:  # noqa: C901
     ids = {task["task_id"] for task in tasks}
     for task in tasks:
+        for entry in task.get("allowed_files", []):
+            reason = unsafe_producer_path(str(entry))
+            if reason is not None:
+                raise RunError(
+                    f"plan task {task['task_id']} allowed_files entry {entry!r} "
+                    f"is not producer-writable: {reason}"
+                )
         if task.get("owner") not in mode_roles:
             raise RunError(
                 f"plan task {task['task_id']} owner {task.get('owner')!r} is not active in this mode"
@@ -237,6 +245,17 @@ def _prepare_plan(run_dir: Path, state: dict[str, Any]) -> list[dict[str, Any]]:
     return parsed
 
 
+def _validate_parsed_allowed_files(parsed: list[dict[str, Any]]) -> None:
+    for task in parsed:
+        for entry in task.get("allowed_files", []):
+            reason = unsafe_producer_path(str(entry))
+            if reason is not None:
+                raise RunError(
+                    f"plan task {task['task_id']} allowed_files entry "
+                    f"{entry!r} is not producer-writable: {reason}"
+                )
+
+
 def _import_plan_state(
     run_dir: Path,
     state: dict[str, Any],
@@ -250,6 +269,10 @@ def _import_plan_state(
         parsed = _prepare_plan(run_dir, state)
     if not parsed:
         return []
+    # A pre-parsed plan (GitHub import) skips _prepare_plan, so the witness
+    # check runs here too: no import path may grant a producer the
+    # verifier's reports, whatever the source of the task list.
+    _validate_parsed_allowed_files(parsed)
     author = effective_owner(pipeline, state["mode"], "plan", "04-team-lead")
     if author not in mode_roles:
         author = "00-orchestrator"

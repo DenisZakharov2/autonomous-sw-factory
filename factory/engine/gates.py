@@ -2,16 +2,26 @@
 
 from __future__ import annotations
 
-import contextlib
 import hashlib
 import hmac
 import json
 import os
 import secrets
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
+
+try:  # Linux/macOS
+    import fcntl
+except ImportError:  # pragma: no cover - Windows
+    fcntl = None  # type: ignore[assignment]
+try:  # Windows
+    import msvcrt
+except ImportError:  # pragma: no cover - POSIX
+    msvcrt = None  # type: ignore[assignment]
 
 from ..checkpoint import store_dir as checkpoint_store_dir
 from ..config import PACKAGE_ROOT, load_artifacts, load_budget, load_pipeline
@@ -44,9 +54,11 @@ from .core import (
 from .verification import (
     _judged_entries,
     _latest_judgement,
+    _latest_verify,
     _record_verification_locked,
     _verdict_is_fresh,
     stage_declares_verification,
+    verification_is_stale,
     verification_report,
 )
 
@@ -65,40 +77,137 @@ def _jti_store_path() -> Path:
 
 
 def _load_jti_store() -> set[str]:
-    """Load the set of spent JTIs from the checkpoint store."""
+    """Load the set of spent JTIs from the checkpoint store.
+
+    Fail-closed: a missing store means nothing was ever spent, but a store
+    that exists and cannot be read or parsed means replay protection has
+    lost its memory.  Treating that as "nothing spent" would silently
+    re-enable every token ever minted, so it is an error, not an empty set.
+    """
     path = _jti_store_path()
     if not path.is_file():
         return set()
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-        return set(data.get("spent_jtis", []))
-    except (json.JSONDecodeError, OSError):
-        return set()
+    except (json.JSONDecodeError, OSError) as exc:
+        raise RunError(
+            f"approval token store is unavailable: cannot read {path}: {exc}"
+        ) from exc
+    spent = data.get("spent_jtis") if isinstance(data, dict) else None
+    if not isinstance(spent, list) or not all(isinstance(item, str) for item in spent):
+        raise RunError(
+            f"approval token store is unavailable: {path} does not hold a spent_jtis list"
+        )
+    return set(spent)
+
+
+def _write_jti_store(path: Path, jtis: set[str]) -> None:
+    """Atomically replace the JTI store: unique temp file, fsync, rename.
+
+    The temp name carries the pid and random bytes: a fixed name would let
+    two writers truncate each other's temp file, and a rename without fsync
+    could lose the spend in a power cut while the journal kept the decision
+    it authorised.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    data = {"spent_jtis": sorted(jtis)}
+    content = (json.dumps(data, indent=2, ensure_ascii=False, sort_keys=True) + "\n").encode("utf-8")
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.{secrets.token_hex(4)}.tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        view = memoryview(content)
+        while view:
+            written = os.write(fd, view)
+            if written <= 0:
+                raise RunError(f"approval token store write made no progress: {tmp}")
+            view = view[written:]
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+    try:
+        os.replace(tmp, path)
+    except OSError:
+        tmp.unlink(missing_ok=True)
+        raise
+    if hasattr(os, "O_DIRECTORY"):
+        try:
+            dir_fd = os.open(path.parent, os.O_RDONLY)
+        except OSError:
+            return
+        try:
+            os.fsync(dir_fd)
+        except OSError:
+            pass
+        finally:
+            os.close(dir_fd)
 
 
 def _save_jti_store(jtis: set[str]) -> None:
     """Save the set of spent JTIs to the checkpoint store atomically."""
+    _write_jti_store(_jti_store_path(), jtis)
+
+
+@contextmanager
+def _jti_store_lock() -> Iterator[None]:
+    """Exclusive lock around the JTI store's load-modify-save.
+
+    POSIX uses `flock` on a lock file beside the store; Windows locks one
+    byte of the same file with `msvcrt.locking`.  Without the lock, two
+    processes can both read "not spent", both spend, and one write erases
+    the other's spend — replay protection that only works sequentially.
+    """
+    if fcntl is None and msvcrt is None:  # pragma: no cover - no known platform
+        raise RunError("no file locking primitive is available on this platform")
     path = _jti_store_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    data = {"spent_jtis": sorted(jtis)}
-    content = (json.dumps(data, indent=2, ensure_ascii=False, sort_keys=True) + "\n").encode("utf-8")
-    # Use atomic write via temp file
-    tmp = path.with_name(f".{path.name}.tmp")
-    tmp.write_bytes(content)
-    tmp.replace(path)
-    path.chmod(0o600)
+    lock_path = path.with_name(path.name + ".lock")
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    with lock_path.open("a+b") as handle:
+        if fcntl is not None:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+        else:  # Windows
+            handle.seek(0)
+            while True:
+                try:
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+                    break
+                except OSError:
+                    time.sleep(0.05)
+        try:
+            yield
+        finally:
+            if fcntl is not None:
+                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+            else:  # Windows
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
 
 
 def _is_jti_spent(jti: str) -> bool:
-    """Check if a JTI has already been spent."""
+    """Check if a JTI has already been spent (fail-closed on a broken store)."""
     return jti in _load_jti_store()
 
 
+def _spend_jti(jti: str) -> None:
+    """Spend one JTI: under the store lock, refuse a replay, persist the spend.
+
+    This is the only place a token is consumed.  Callers verify the token
+    first (cheap, lock-free) and spend it inside the run lock after every
+    precondition of the decision has passed, so a decision that fails its
+    preconditions does not burn the operator's token.
+    """
+    with _jti_store_lock():
+        jtis = _load_jti_store()
+        if jti in jtis:
+            raise RunError(
+                f"approval token replay detected: jti {jti} has already been used"
+            )
+        jtis.add(jti)
+        _write_jti_store(_jti_store_path(), jtis)
+
+
 def _mark_jti_spent(jti: str) -> None:
-    """Mark a JTI as spent."""
-    jtis = _load_jti_store()
-    jtis.add(jti)
-    _save_jti_store(jtis)
+    """Mark a JTI as spent (kept name; the spend itself is `_spend_jti`)."""
+    _spend_jti(jti)
 
 
 def approval_key_bytes() -> bytes | None:
@@ -150,16 +259,21 @@ def make_approval_token(
     return f"{exp}.{jti}.{digest}"
 
 
-def _check_human_approval(
-    run_id: str, gate_id: str, approver: str, token: str | None, action: str
+def _verify_approval_token(
+    run_id: str, subject: str, approver: str, token: str | None, action: str
 ) -> str:
-    """Mandatory HMAC check for human gates (fail-closed).
+    """Verify a human approval token and return its JTI, without spending it.
 
     A human decision MUST carry a token `exp.jti.hmac` bound to one run,
     one subject, one approver, one action, and a unique JTI. The expiry
-    is at most 24 hours ahead. The JTI is stored in a checkpoint store
-    outside runs/ to prevent replay across runs and machine restarts.
-    Without FACTORY_APPROVAL_KEY set, human gates are refused entirely.
+    is at most 24 hours ahead. Without FACTORY_APPROVAL_KEY set, human
+    gates are refused entirely.
+
+    Verification is deliberately split from spending: this check runs
+    before the run lock (it touches no shared state), while `_spend_jti`
+    runs inside the lock after the decision's preconditions pass.  A
+    decision refused by its preconditions must not burn the token, and
+    the spent-check must not race another process spending the same JTI.
     """
     if action not in APPROVAL_ACTIONS:
         raise RunError(f"unknown approval action {action!r}")
@@ -185,20 +299,29 @@ def _check_human_approval(
         raise RunError("approval token has expired; mint a new --approval-token")
     if exp > now + MAX_APPROVAL_TTL_S:
         raise RunError("approval token expiry is too far in the future")
-    # Check JTI replay protection
-    if _is_jti_spent(jti):
-        raise RunError(f"approval token replay detected: jti {jti} has already been used")
     expected = hmac.new(
         key,
-        f"{run_id}|{gate_id}|{approver}|{action}|{exp}|{jti}".encode(),
+        f"{run_id}|{subject}|{approver}|{action}|{exp}|{jti}".encode(),
         hashlib.sha256,
     ).hexdigest()
     if not hmac.compare_digest(expected, digest):
         raise RunError(
             "approval token does not match this run, gate, approver and action"
         )
-    # Mark JTI as spent
-    _mark_jti_spent(jti)
+    return jti
+
+
+def _check_human_approval(
+    run_id: str, gate_id: str, approver: str, token: str | None, action: str
+) -> str:
+    """Verify and immediately spend a human approval token.
+
+    Kept as the verify+spend pair for callers that do not own a run-lock
+    transaction; the gate decisions below verify before the lock and spend
+    inside it, so a refused decision does not consume the token.
+    """
+    jti = _verify_approval_token(run_id, gate_id, approver, token, action)
+    _spend_jti(jti)
     return "hmac"
 
 
@@ -208,13 +331,20 @@ def _check_gate_approver(stage: dict[str, Any], approver: str) -> None:
     approvers = stage["gate"].get("approvers", [stage["gate"].get("approver", "human")])
     if not approvers:
         raise RunError(f"gate {gate_id} has no approvers configured")
-    # Check if approver is in the allowed list
+    # A named approver always counts; the legacy "human" entry additionally
+    # admits any human:* identity, so a mixed list like
+    # ["02-independent-verifier", "human"] means the verifier plus a human
+    # countersignature, not human-only.
+    if approver in approvers:
+        return
+    if "human" in approvers and approver.startswith("human:"):
+        return
     if "human" in approvers:
-        # Legacy: any human:* is allowed
-        if not approver.startswith("human:"):
-            raise RunError(f"gate {gate_id} requires a human approver, got {approver!r}")
-    elif approver not in approvers:
-        raise RunError(f"gate {gate_id} must be decided by one of {approvers}, got {approver!r}")
+        raise RunError(
+            f"gate {gate_id} requires a human approver or one of {approvers}, "
+            f"got {approver!r}"
+        )
+    raise RunError(f"gate {gate_id} must be decided by one of {approvers}, got {approver!r}")
 
 
 def gate_approve(  # noqa: C901
@@ -232,11 +362,15 @@ def gate_approve(  # noqa: C901
     if stage is None:
         raise RunError(f"unknown gate: {gate_id}")
     _check_gate_approver(stage, approver)
-    approval = (
-        _check_human_approval(run_id, gate_id, approver, approval_token, "approve")
+    # Verify now, spend inside the lock: a decision refused by its
+    # preconditions (stale verdict, failed policy, duplicate approver)
+    # must not burn the operator's single-use token.
+    jti = (
+        _verify_approval_token(run_id, gate_id, approver, approval_token, "approve")
         if approver.startswith("human:")
-        else "role"
+        else None
     )
+    approval = "hmac" if jti is not None else "role"
     with run_lock(run_dir):
         state = load_state(run_dir)
         registry = load_artifacts(state["mode"])
@@ -248,11 +382,6 @@ def gate_approve(  # noqa: C901
         if verification_policy(state) == "role" and stage_declares_verification(
             registry, stage
         ):
-            if approver != VERIFIER:
-                raise VerificationError(
-                    f"gate {gate_id} closes a stage that requires an independent "
-                    f"verification report; only {VERIFIER} may approve it"
-                )
             path, report_errors, verdict, reason = verification_report(
                 run_dir, registry, stage_id=stage["id"]
             )
@@ -274,11 +403,34 @@ def gate_approve(  # noqa: C901
                     "artifacts again before this gate can close"
                 )
             # The verdict is recorded before the gate decision, so the journal
-            # always reads producer → VERIFY → GATE_DECISION.
-            verify_event = _record_verification_locked(
-                run_dir, state, registry, stage_id=stage["id"], task_id=None,
-                evidence=[f"gate {gate_id} approval"],
-            )
+            # always reads producer → VERIFY → GATE_DECISION.  The verifier
+            # records it with their own approval; a co-approver may only
+            # countersign a PASS that is already journaled and fresh — a
+            # countersignature cannot substitute for the witness.
+            if approver == VERIFIER:
+                verify_event = _record_verification_locked(
+                    run_dir, state, registry, stage_id=stage["id"], task_id=None,
+                    evidence=[f"gate {gate_id} approval"],
+                )
+            else:
+                events = read_events(run_dir / "blackbox.jsonl")
+                latest = _latest_verify(events, stage_id=stage["id"], task_id=None)
+                latest_status = (
+                    str((latest.get("verdict") or {}).get("status")) if latest else None
+                )
+                if (
+                    latest is None
+                    or latest_status != "PASS"
+                    or verification_is_stale(
+                        run_dir, stage_id=stage["id"], events=events
+                    )
+                ):
+                    raise VerificationError(
+                        f"gate {gate_id} closes a stage that requires an independent "
+                        f"verification report; {VERIFIER} must approve first so the "
+                        "PASS is recorded, then a co-approver may countersign it"
+                    )
+                verify_event = latest
             evidence = list(evidence) + [f"VERIFY {verify_event['event_id']}"]
         # Operator policies are evaluated after all built-in gates and before
         # the decision is recorded.  A required failure is a VerificationError,
@@ -317,19 +469,18 @@ def gate_approve(  # noqa: C901
             raise RunError(f"{approver} already approved this gate")
         
         # Add approval
-        jti = None
-        if approval != "role":  # noqa: SIM102
-            # Extract JTI from token for human approvals
-            # The token format is exp.jti.hmac
-            if approval_token and approval_token.count(".") == 2:
-                with contextlib.suppress(ValueError, IndexError):
-                    jti = approval_token.split(".")[1]
         gate["approvals"].append({
             "approver": approver,
             "action": "approve",
             "at": utc_now(),
             "jti": jti,
         })
+
+        # Every precondition has passed; spend the token now, immediately
+        # before the decision is journaled.  A replayed token fails here
+        # and leaves state and journal untouched.
+        if jti is not None:
+            _spend_jti(jti)
         
         required = gate["required_approvals"]
         if len(gate["approvals"]) >= required:
@@ -367,6 +518,11 @@ def gate_approve(  # noqa: C901
                 model_id=model["model_id"],
                 reasoning_effort=model["effort"],
             )
+            # The plan becomes tasks only when the gate actually closes:
+            # a partial approval must not import tasks for a stage that
+            # is still in review.
+            if stage["id"] == "s3_plan":
+                _import_plan_state(run_dir, state, _prepare_plan(run_dir, state))
         else:  # noqa: RET505
             # Partial approval - gate stays pending
             gate["status"] = "pending"
@@ -391,9 +547,7 @@ def gate_approve(  # noqa: C901
                 model_id=model["model_id"],
                 reasoning_effort=model["effort"],
             )
-        
-        if stage["id"] == "s3_plan":
-            _import_plan_state(run_dir, state, _prepare_plan(run_dir, state) if stage["id"] == "s3_plan" else None)
+
         save_state(run_dir, state)
         return event  # noqa: RET503
 
@@ -413,11 +567,12 @@ def gate_reject(  # noqa: RET503
     if stage is None:
         raise RunError(f"unknown gate: {gate_id}")
     _check_gate_approver(stage, approver)
-    approval = (
-        _check_human_approval(run_id, gate_id, approver, approval_token, "reject")
+    jti = (
+        _verify_approval_token(run_id, gate_id, approver, approval_token, "reject")
         if approver.startswith("human:")
-        else "role"
+        else None
     )
+    approval = "hmac" if jti is not None else "role"
     with run_lock(run_dir):
         state = load_state(run_dir)
         registry = load_artifacts(state["mode"])
@@ -447,10 +602,6 @@ def gate_reject(  # noqa: RET503
             raise RunError(f"gate {gate_id} already approved")
 
         # Add rejection (reject immediately overrides any partial approvals)
-        jti = None
-        if approval != "role" and approval_token and approval_token.count(".") == 2:
-            with contextlib.suppress(ValueError, IndexError):
-                jti = approval_token.split(".")[1]
         gate["rejections"].append({
             "approver": approver,
             "action": "reject",
@@ -493,6 +644,8 @@ def gate_reject(  # noqa: RET503
         set_current_stage(state, pipeline)
         model = _model_for("00-orchestrator" if approver.startswith("human:") else approver)
         role = "00-orchestrator" if approver.startswith("human:") else approver
+        if jti is not None:
+            _spend_jti(jti)
         event = record_event(
             run_dir,
             state,
@@ -537,7 +690,10 @@ def accept_risk(
     stage = next((s for s in pipeline["stages"] if s["gate"]["id"] == gate_id), None)
     if stage is None:
         raise RunError(f"unknown gate: {gate_id}")
-    approval = _check_human_approval(run_id, gate_id, approver, approval_token, "accept-risk")
+    # Risk acceptance is a human act by definition: the human check above
+    # and a spent approval token are both mandatory, with no role path.
+    jti = _verify_approval_token(run_id, gate_id, approver, approval_token, "accept-risk")
+    approval = "hmac"
     with run_lock(run_dir):
         state = load_state(run_dir)
         registry = load_artifacts(state["mode"])
@@ -566,6 +722,7 @@ def accept_risk(
             state["human_spec_approved"] = True
         set_current_stage(state, pipeline)
         model = _model_for("00-orchestrator", "tier-3-frontier")
+        _spend_jti(jti)
         event = record_event(
             run_dir,
             state,
@@ -611,7 +768,7 @@ def stage_reset(
     pipeline = load_pipeline()
     stage = find_stage(pipeline, stage_id)
     gate_id = stage["gate"]["id"]
-    _check_human_approval(run_id, gate_id, approver, approval_token, "reset")
+    jti = _verify_approval_token(run_id, gate_id, approver, approval_token, "reset")
     with run_lock(run_dir):
         state = load_state(run_dir)
         _require_current(state, pipeline, stage)
@@ -639,6 +796,7 @@ def stage_reset(
                 task["lease"] = None
         set_current_stage(state, pipeline)
         model = _model_for("00-orchestrator", "tier-3-frontier")
+        _spend_jti(jti)
         event = record_event(
             run_dir,
             state,
@@ -672,7 +830,7 @@ def task_reset(
     if not approver.startswith("human:"):
         raise RunError("task reset requires a human approver (human:<id>)")
     validate_task_id(task_id)
-    _check_human_approval(run_id, task_id, approver, approval_token, "task-reset")
+    jti = _verify_approval_token(run_id, task_id, approver, approval_token, "task-reset")
     run_dir = safe_run_dir(run_id, root)
     pipeline = load_pipeline()
     stage = find_stage(pipeline, "s4_build")
@@ -701,6 +859,7 @@ def task_reset(
                     stage_id="s4_build", task_id=task_id, report_path=report_path,
                 )
         model = _model_for("00-orchestrator", "tier-3-frontier")
+        _spend_jti(jti)
         event = record_event(
             run_dir,
             state,
@@ -768,7 +927,7 @@ def veto(
             action = f"Veto {code} by {role}: stage reopened for rework"
         set_current_stage(state, pipeline)
         model = _model_for(role)
-        record_event(
+        event = record_event(
             run_dir,
             state,
             stage=stage["id"],
@@ -787,6 +946,7 @@ def veto(
             reasoning_effort=model["effort"],
         )
         save_state(run_dir, state)
+        return event
 
 
 

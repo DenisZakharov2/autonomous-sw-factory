@@ -529,7 +529,7 @@ class TestCredentialProxyEndToEnd:
             try:
                 conn.request(
                     "POST",
-                    f"http://127.0.0.1:{tcp_port}/v1/chat/completions?token={token}",
+                    f"http://127.0.0.1:{tcp_port}/v1/chat/completions",
                     body=body,
                     headers={
                         "Authorization": f"Bearer {token}",
@@ -545,7 +545,8 @@ class TestCredentialProxyEndToEnd:
 
             # The upstream must have seen the real key, never the sandbox token.
             assert received["auth"] == f"Bearer {real_key}", received
-            assert "/v1/chat/completions?token=" + token in received["path"]
+            assert received["path"] == "/v1/chat/completions"
+            assert token not in received["path"]
         finally:
             proxy.stop()
             bridge.terminate()
@@ -566,7 +567,7 @@ class TestCredentialProxyEndToEnd:
             try:
                 conn.request(
                     "GET",
-                    f"http://not-allowlisted.example.com/v1/chat/completions?token={token}",
+                    "http://not-allowlisted.example.com/v1/chat/completions",
                     headers={"Authorization": f"Bearer {token}"},
                 )
                 response = conn.getresponse()
@@ -594,7 +595,7 @@ class TestCredentialProxyEndToEnd:
             try:
                 conn.request(
                     "GET",
-                    f"http://127.0.0.1:{tcp_port}/v2/chat/completions?token={token}",
+                    f"http://127.0.0.1:{tcp_port}/v2/chat/completions",
                     headers={"Authorization": f"Bearer {token}"},
                 )
                 response = conn.getresponse()
@@ -637,3 +638,150 @@ class TestCredentialProxyEndToEnd:
                 bridge.wait(timeout=5)
             except subprocess.TimeoutExpired:
                 bridge.kill()
+
+    @staticmethod
+    def _request(
+        tcp_port: int,
+        method: str,
+        target: str,
+        headers: dict[str, str],
+        body: bytes = b"",
+    ) -> tuple[int, str]:
+        conn = http.client.HTTPConnection("127.0.0.1", tcp_port, timeout=10)
+        try:
+            conn.request(method, target, body=body or None, headers=headers)
+            response = conn.getresponse()
+            return response.status, response.read().decode("utf-8", "replace")
+        finally:
+            conn.close()
+
+    def _run_chain(self, tmp_path: Path, upstream_port: int):
+        """Context manager: start the chain, yield (tcp_port, token, real_key)."""
+        import contextlib
+
+        real_key = "sk-e2e-real-key"
+        token = "factory-proxy-key-e2e-token"  # noqa: S105
+        proxy, bridge, tcp_port = self._start_chain(tmp_path, upstream_port, real_key, token)
+
+        @contextlib.contextmanager
+        def _ctx():
+            try:
+                yield tcp_port, token, real_key
+            finally:
+                proxy.stop()
+                bridge.terminate()
+                try:
+                    bridge.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    bridge.kill()
+
+        return _ctx()
+
+    def test_dot_segment_traversal_is_rejected(
+        self, https_upstream: tuple[int, dict[str, str]], tmp_path: Path
+    ) -> None:
+        """H-3: /v1/../admin must not slip past the prefix check."""
+        upstream_port, received = https_upstream
+        with self._run_chain(tmp_path, upstream_port) as (tcp_port, token, _key):
+            status, _body = self._request(
+                tcp_port,
+                "GET",
+                f"http://127.0.0.1:{tcp_port}/v1/../admin",
+                {"Authorization": f"Bearer {token}"},
+            )
+            assert status == 403, status
+            assert "path" not in received  # nothing reached the upstream
+
+    def test_encoded_traversal_is_rejected(
+        self, https_upstream: tuple[int, dict[str, str]], tmp_path: Path
+    ) -> None:
+        upstream_port, received = https_upstream
+        with self._run_chain(tmp_path, upstream_port) as (tcp_port, token, _key):
+            status, _body = self._request(
+                tcp_port,
+                "GET",
+                f"http://127.0.0.1:{tcp_port}/v1/%2e%2e/admin",
+                {"Authorization": f"Bearer {token}"},
+            )
+            assert status == 403, status
+            assert "path" not in received
+
+    def test_double_encoding_is_rejected(
+        self, https_upstream: tuple[int, dict[str, str]], tmp_path: Path
+    ) -> None:
+        upstream_port, _received = https_upstream
+        with self._run_chain(tmp_path, upstream_port) as (tcp_port, token, _key):
+            status, _body = self._request(
+                tcp_port,
+                "GET",
+                f"http://127.0.0.1:{tcp_port}/v1/%252e%252e/admin",
+                {"Authorization": f"Bearer {token}"},
+            )
+            assert status == 400, status
+
+    def test_token_in_query_is_rejected(
+        self, https_upstream: tuple[int, dict[str, str]], tmp_path: Path
+    ) -> None:
+        upstream_port, received = https_upstream
+        with self._run_chain(tmp_path, upstream_port) as (tcp_port, token, _key):
+            status, _body = self._request(
+                tcp_port,
+                "POST",
+                f"http://127.0.0.1:{tcp_port}/v1/chat/completions?token={token}",
+                {"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+                b'{"model":"e2e-model","messages":[]}',
+            )
+            assert status == 401, status
+            assert "path" not in received
+
+    def test_bearer_token_must_match_exactly(
+        self, https_upstream: tuple[int, dict[str, str]], tmp_path: Path
+    ) -> None:
+        """A header merely containing the token as a substring is not auth."""
+        upstream_port, received = https_upstream
+        with self._run_chain(tmp_path, upstream_port) as (tcp_port, token, _key):
+            status, _body = self._request(
+                tcp_port,
+                "POST",
+                f"http://127.0.0.1:{tcp_port}/v1/chat/completions",
+                {
+                    "Authorization": f"Bearer {token}X",
+                    "Content-Type": "application/json",
+                },
+                b'{"model":"e2e-model","messages":[]}',
+            )
+            assert status == 401, status
+            assert "path" not in received
+
+    def test_origin_form_is_forwarded_with_real_key(
+        self, https_upstream: tuple[int, dict[str, str]], tmp_path: Path
+    ) -> None:
+        """OpenCode sends origin-form targets to the bridge; the proxy must
+        resolve them against its single upstream."""
+        upstream_port, received = https_upstream
+        with self._run_chain(tmp_path, upstream_port) as (tcp_port, token, real_key):
+            status, body = self._request(
+                tcp_port,
+                "POST",
+                "/v1/chat/completions",
+                {"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+                b'{"model":"e2e-model","messages":[{"role":"user","content":"hi"}]}',
+            )
+            assert status == 200, (status, body)
+            assert '"ok": true' in body
+            assert received["auth"] == f"Bearer {real_key}", received
+            assert received["path"] == "/v1/chat/completions"
+
+    def test_origin_form_outside_prefix_is_rejected(
+        self, https_upstream: tuple[int, dict[str, str]], tmp_path: Path
+    ) -> None:
+        upstream_port, received = https_upstream
+        with self._run_chain(tmp_path, upstream_port) as (tcp_port, token, _key):
+            status, _body = self._request(
+                tcp_port,
+                "GET",
+                "/admin",
+                {"Authorization": f"Bearer {token}"},
+            )
+            assert status == 403, status
+            assert "path" not in received

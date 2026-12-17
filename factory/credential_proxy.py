@@ -28,6 +28,7 @@ from __future__ import annotations
 import http.client
 import json
 import os
+import posixpath
 import re
 import secrets
 import shutil
@@ -39,7 +40,7 @@ from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote, unquote, urlsplit
 
 import yaml
 
@@ -50,6 +51,8 @@ BRIDGE_MOUNT = "/tmp/factory-proxy"  # noqa: S108
 BRIDGE_SCRIPT = "bridge.py"
 SOCKET_NAME = "proxy.sock"
 CONFIG_NAME = "config.yaml"
+OPENCODE_CONFIG_NAME = "opencode.json"
+OPENCODE_API_MODES = frozenset({"chat_completions", "openai", "openai-compatible"})
 TOKEN_PREFIX = "factory-proxy-key-"  # noqa: S105
 MAX_BODY = 32 * 1024 * 1024
 TIMEOUT_S = 600.0
@@ -283,8 +286,97 @@ def render_hermes_config(settings: ProxySettings) -> str:
     return "\n".join(lines) + "\n"
 
 
-def _allowed_path(path: str, prefix: str) -> bool:
-    return not prefix or path == prefix or path.startswith(prefix + "/")
+def render_opencode_config(settings: ProxySettings) -> str:
+    """An OpenCode config the sandbox can read; the key is the token.
+
+    OpenCode talks to the bridge on 127.0.0.1 inside its network namespace,
+    so the base URL is the bridge address, not the provider host.  Only
+    OpenAI-compatible upstreams are supported: OpenCode's custom provider
+    speaks that dialect, while Anthropic/Google upstreams need Hermes.
+    """
+    if settings.api_mode not in OPENCODE_API_MODES:
+        raise RuntimeFailure(
+            f"credential proxy: opencode proxy supports only openai-compatible "
+            f"upstreams, not api_mode {settings.api_mode!r}; use the hermes "
+            "executor for anthropic/google upstreams"
+        )
+    config = {
+        "$schema": "https://opencode.ai/config.json",
+        "provider": {
+            "factory-proxy": {
+                "npm": "@ai-sdk/openai-compatible",
+                "name": "Factory credential proxy",
+                "options": {
+                    "baseURL": (
+                        f"http://127.0.0.1:{settings.port}"
+                        f"{settings.path_prefix or '/v1'}"
+                    ),
+                    "apiKey": settings.token,
+                },
+                "models": {settings.model: {"name": settings.model}},
+            }
+        },
+        "model": f"factory-proxy/{settings.model}",
+    }
+    return json.dumps(config, indent=2) + "\n"
+
+
+def _normalize_path(raw: str) -> str | None:
+    """Canonical request path, or None when the target is not acceptable.
+
+    The prefix check must run on the path the upstream will actually serve,
+    so dot segments and percent-encoding are resolved here, once.  Double
+    encoding, backslashes, matrix parameters and control characters are
+    refused outright instead of being guessed at.
+    """
+    if not raw:
+        return "/"
+    if "\\" in raw or any(ord(char) < 0x20 or ord(char) == 0x7F for char in raw):
+        return None
+    decoded = unquote(raw)
+    if unquote(decoded) != decoded:
+        return None
+    if "\\" in decoded or ";" in decoded:
+        return None
+    if any(ord(char) < 0x20 or ord(char) == 0x7F for char in decoded):
+        return None
+    normalized = posixpath.normpath(decoded)
+    while normalized.startswith("//"):
+        normalized = normalized[1:]
+    if not normalized.startswith("/"):
+        return None
+    return normalized
+
+
+def _allowed_path(normalized: str, prefix: str) -> bool:
+    prefix = prefix.rstrip("/")
+    if not prefix:
+        return True
+    return normalized == prefix or normalized.startswith(prefix + "/")
+
+
+def _digest_eq(candidate: str, expected: str) -> bool:
+    return secrets.compare_digest(
+        candidate.encode("utf-8", "surrogateescape"),
+        expected.encode("utf-8", "surrogateescape"),
+    )
+
+
+def _token_in_headers(headers: Any, token: str) -> bool:
+    """Exact token match in an auth header; a substring is not a credential."""
+    for value in headers.get_all("Authorization") or []:
+        parts = value.split(None, 1)
+        if (
+            len(parts) == 2
+            and parts[0].lower() == "bearer"
+            and _digest_eq(parts[1].strip(), token)
+        ):
+            return True
+    for name in ("x-api-key", "api-key", "x-goog-api-key"):
+        for value in headers.get_all(name) or []:
+            if _digest_eq(value.strip(), token):
+                return True
+    return False
 
 
 # Windows has no Unix domain sockets in socketserver.  The proxy itself is
@@ -336,14 +428,27 @@ class _Handler(BaseHTTPRequestHandler):
             return
 
         parts = urlsplit(self.path)
-        if parts.scheme not in {"http", "https"} or not parts.hostname:
-            self._fail(400, "an absolute-form http:// URL is required")
+        if parts.scheme in {"http", "https"}:
+            if not parts.hostname:
+                self._fail(400, "an absolute-form http:// URL is required")
+                return
+            host = parts.hostname.lower().rstrip(".")
+        elif not parts.scheme and self.path.startswith("/"):
+            # Origin-form: the proxy serves exactly one upstream, so the
+            # host is that upstream; the same allowlist check applies.
+            host = settings.upstream_host
+        else:
+            self._fail(
+                400, "an absolute-form http:// URL or an origin-form path is required"
+            )
             return
-        host = parts.hostname.lower().rstrip(".")
         if host not in settings.allowlist:
             self._fail(403, f"host {host!r} is not in the credential proxy allowlist")
             return
-        path = parts.path or "/"
+        path = _normalize_path(parts.path or "/")
+        if path is None:
+            self._fail(400, "request path is not acceptable")
+            return
         if not _allowed_path(path, settings.path_prefix):
             self._fail(403, f"path {path!r} is outside the configured upstream prefix")
             return
@@ -371,17 +476,16 @@ class _Handler(BaseHTTPRequestHandler):
 
         query = parts.query
         token = settings.token
-        token_in_query = token in query or quote(token, safe="") in query
-        auth_values = []
-        for name in AUTH_HEADERS:
-            auth_values.extend(self.headers.get_all(name) or [])
-        token_in_header = any(token in value for value in auth_values)
-        if not token_in_query and not token_in_header:
+        if token in query or quote(token, safe="") in query:
+            self._fail(
+                401,
+                "the factory proxy token must be sent in a header, "
+                "not in the query string",
+            )
+            return
+        if not _token_in_headers(self.headers, token):
             self._fail(401, "missing the factory proxy token")
             return
-        if token_in_query and not token_in_header:
-            query = query.replace(quote(token, safe=""), quote(settings.real_key, safe=""))
-            query = query.replace(token, settings.real_key)
 
         body = self.rfile.read(length) if length else b""
         if len(body) != length:
@@ -414,7 +518,7 @@ class _Handler(BaseHTTPRequestHandler):
         else:
             forwarded.append(("Authorization", f"Bearer {settings.real_key}"))
 
-        target = path + (f"?{query}" if query else "")
+        target = quote(path, safe="/:@&+$,") + (f"?{query}" if query else "")
         connection = http.client.HTTPSConnection(
             settings.upstream_host,
             settings.upstream_port,
@@ -468,8 +572,11 @@ class _Handler(BaseHTTPRequestHandler):
 class CredentialProxy:
     """Run the host-side proxy for one step and describe the sandbox side."""
 
-    def __init__(self, settings: ProxySettings) -> None:
+    def __init__(self, settings: ProxySettings, config_kind: str = "hermes") -> None:
+        if config_kind not in {"hermes", "opencode"}:
+            raise RuntimeFailure(f"credential proxy: unknown config kind {config_kind!r}")
         self.settings = settings
+        self.config_kind = config_kind
         self.directory: Path | None = None
         self.config_path: Path | None = None
         self._server: _Server | None = None
@@ -482,12 +589,24 @@ class CredentialProxy:
     def __exit__(self, *exc_info: object) -> None:
         self.stop()
 
-    def start(self) -> None:
+    def start(self, kind: str | None = None) -> None:
+        if kind is not None:
+            if kind not in {"hermes", "opencode"}:
+                raise RuntimeFailure(f"credential proxy: unknown config kind {kind!r}")
+            self.config_kind = kind
+        # Render before creating anything: an unsupported opencode upstream
+        # must fail without leaving a half-started proxy directory behind.
+        if self.config_kind == "opencode":
+            config_name = OPENCODE_CONFIG_NAME
+            config_text = render_opencode_config(self.settings)
+        else:
+            config_name = CONFIG_NAME
+            config_text = render_hermes_config(self.settings)
         directory = Path(tempfile.mkdtemp(prefix="factory-credential-proxy-"))
         os.chmod(directory, 0o700)
         self.directory = directory
-        self.config_path = directory / CONFIG_NAME
-        self.config_path.write_text(render_hermes_config(self.settings), encoding="utf-8")
+        self.config_path = directory / config_name
+        self.config_path.write_text(config_text, encoding="utf-8")
         os.chmod(self.config_path, 0o600)
         bridge = directory / BRIDGE_SCRIPT
         source = Path(__file__).with_name("runtime") / "proxy_bridge.py"
@@ -513,7 +632,9 @@ class CredentialProxy:
         self.config_path = None
 
     def environment(self) -> dict[str, str]:
-        """The env the sandboxed Hermes sees: a proxy, not a key."""
+        """The env the sandboxed executor sees: a proxy, not a key."""
+        if self.config_kind == "opencode":
+            return {"OPENCODE_CONFIG": f"{BRIDGE_MOUNT}/{OPENCODE_CONFIG_NAME}"}
         address = f"http://127.0.0.1:{self.settings.port}"
         return {
             "HTTP_PROXY": address,
@@ -540,7 +661,13 @@ class CredentialProxy:
         return self.config_path, self.directory / SOCKET_NAME
 
 
-def start_credential_proxy(model: str | None = None) -> CredentialProxy:
-    """Resolve the operator credential and start the one-step proxy."""
-    return CredentialProxy(load_settings(model))
+def start_credential_proxy(
+    model: str | None = None, kind: str = "hermes"
+) -> CredentialProxy:
+    """Resolve the operator credential for the one-step proxy.
+
+    The returned proxy is not started yet; the caller calls ``start()``
+    (the kind is remembered, so ``start()`` renders the right config).
+    """
+    return CredentialProxy(load_settings(model), config_kind=kind)
 

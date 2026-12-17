@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import os
-import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -16,7 +16,7 @@ from factory.host_verify import (
     _product_has_files,
     replay_report,
 )
-from factory.runtime.sandbox import sandbox_available, sandbox_command
+from factory.runtime.sandbox import sandbox_usable
 
 BASE = "default_max_attempts: 3\nmax_veto_retries: 3\n"
 
@@ -58,18 +58,8 @@ def _report(path: Path, blocks, verdict: str = "PASS") -> Path:
 
 
 def _works() -> bool:
-    if not sandbox_available():
-        return False
-    try:
-        completed = subprocess.run(
-            sandbox_command(["true"], Path.cwd(), enabled=True, network=False),
-            capture_output=True,
-            timeout=20,
-            check=False,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return False
-    return completed.returncode == 0
+    """The replay sandbox works here — the capability probe, not the binary."""
+    return sandbox_usable(network=False)
 
 
 def _product(root: Path, passing: bool = True) -> None:
@@ -179,7 +169,7 @@ def test_product_detection_does_not_follow_directory_symlinks(tmp_path):
     assert not _product_has_files(run)
 
 
-@pytest.mark.skipif(not sandbox_available(), reason="bubblewrap is not installed")
+@pytest.mark.skipif(not sandbox_usable(network=False), reason="host replay sandbox is not usable in this environment")
 def test_a_venv_under_tmp_is_rebound_after_the_tmpfs(tmp_path, monkeypatch):
     """CI installs the factory into /tmp/sdist-venv; the replay must see it."""
     import sys
@@ -201,7 +191,7 @@ def test_a_venv_under_tmp_is_rebound_after_the_tmpfs(tmp_path, monkeypatch):
     assert command[rebound + 1] == str(prefix)
 
 
-@pytest.mark.skipif(not sandbox_available(), reason="bubblewrap is not installed")
+@pytest.mark.skipif(not sandbox_usable(network=False), reason="host replay sandbox is not usable in this environment")
 class TestReplay:
     def test_a_truthful_pass_is_replayed(self, tmp_path):
         if not _works():
@@ -344,4 +334,147 @@ class TestReplay:
         result = replay_report(report, root)
         assert not result.ok
         assert any("did not finish within" in error for error in result.errors), result.errors
+
+
+def _replay_cfg(monkeypatch, **overrides):
+    cfg = {
+        "commands": [["python3", "-m", "pytest"]],
+        "timeout_s": 60,
+        "max_commands": 10,
+        "require_for_pass": True,
+        "output": "strict",
+    }
+    cfg.update(overrides)
+    monkeypatch.setattr("factory.host_verify.config", lambda: cfg)
+    return cfg
+
+
+def _planned_report(tmp_path):
+    root = tmp_path / "run-01"
+    _product(root)
+    report = _report(root / "verification.md", [
+        ("python3 -m pytest -q product", 0, "1 passed in 0.02s"),
+    ])
+    return root, report
+
+
+def test_an_unusable_sandbox_refuses_the_pass_without_blaming_the_report(tmp_path, monkeypatch):
+    """bwrap is installed but `--unshare-net` fails: infra, not a lying report."""
+    _replay_cfg(monkeypatch)
+    monkeypatch.setattr(
+        "factory.host_verify.sandbox_capability",
+        lambda network=False: (False, "loopback: Failed RTM_NEWADDR"),  # noqa: ARG005
+    )
+    monkeypatch.setattr("factory.host_verify.sandbox_available", lambda *a, **k: True)  # noqa: ARG005
+    root, report = _planned_report(tmp_path)
+
+    result = replay_report(report, root)
+
+    assert not result.ok
+    assert any("unusable" in error for error in result.errors), result.errors
+    assert any("loopback: Failed RTM_NEWADDR" in error for error in result.errors), result.errors
+    assert not any("the report claims" in error for error in result.errors), result.errors
+    assert result.executed == 0
+
+
+def test_an_unusable_sandbox_refuses_a_pass_with_no_replayable_check(tmp_path, monkeypatch):
+    _replay_cfg(monkeypatch)
+    monkeypatch.setattr(
+        "factory.host_verify.sandbox_capability",
+        lambda network=False: (False, "loopback: Failed RTM_NEWADDR"),  # noqa: ARG005
+    )
+    monkeypatch.setattr("factory.host_verify.sandbox_available", lambda *a, **k: True)  # noqa: ARG005
+    root = tmp_path / "run-01"
+    _product(root)
+    report = _report(root / "verification.md", [
+        ("factory verify --run-id run-01 --stage s4_build", 0, "VERIFY OK"),
+    ])
+
+    result = replay_report(report, root)
+
+    assert not result.ok
+    assert any("unusable" in error for error in result.errors), result.errors
+
+
+def test_a_missing_bubblewrap_on_linux_refuses_the_pass(tmp_path, monkeypatch):
+    if sys.platform != "linux":
+        pytest.skip("the fail-closed branch is Linux-specific")
+    _replay_cfg(monkeypatch)
+    monkeypatch.setattr(
+        "factory.host_verify.sandbox_capability",
+        lambda network=False: (False, "bubblewrap is not installed"),  # noqa: ARG005
+    )
+    monkeypatch.setattr("factory.host_verify.sandbox_available", lambda *a, **k: False)  # noqa: ARG005
+    root, report = _planned_report(tmp_path)
+
+    result = replay_report(report, root)
+
+    assert not result.ok
+    assert any("not installed" in error for error in result.errors), result.errors
+    assert any("verify_require_for_pass=false" in error for error in result.errors), result.errors
+
+
+def test_a_missing_bubblewrap_off_linux_is_a_platform_skip(tmp_path, monkeypatch):
+    _replay_cfg(monkeypatch)
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(
+        "factory.host_verify.sandbox_capability",
+        lambda network=False: (False, "bubblewrap is not installed"),  # noqa: ARG005
+    )
+    monkeypatch.setattr("factory.host_verify.sandbox_available", lambda *a, **k: False)  # noqa: ARG005
+    root, report = _planned_report(tmp_path)
+
+    result = replay_report(report, root)
+
+    assert result.ok, result.errors
+    assert result.executed == 0
+    assert any("host replay skipped" in item for item in result.evidence), result.evidence
+
+
+def test_an_exit_mismatch_error_carries_the_host_output_tail(tmp_path, monkeypatch):
+    _replay_cfg(monkeypatch)
+    monkeypatch.setattr(
+        "factory.host_verify.sandbox_capability",
+        lambda network=False: (True, ""),  # noqa: ARG005
+    )
+    monkeypatch.setattr("factory.host_verify.sandbox_available", lambda *a, **k: True)  # noqa: ARG005
+    monkeypatch.setattr(
+        "factory.host_verify._run",
+        lambda *a: (  # noqa: ARG005
+            1,
+            "collecting\nFAILED product/tests/test_sample.py::test_ok\n1 failed in 0.02s\n",
+            None,
+        ),
+    )
+    root, report = _planned_report(tmp_path)
+
+    result = replay_report(report, root)
+
+    assert not result.ok
+    assert any("host output:" in error for error in result.errors), result.errors
+    assert any("1 failed" in error for error in result.errors), result.errors
+
+
+def test_empty_verify_commands_cannot_evidence_a_product_pass(tmp_path, monkeypatch):
+    _replay_cfg(monkeypatch, commands=[])
+    root, report = _planned_report(tmp_path)
+
+    result = replay_report(report, root)
+
+    assert not result.ok
+    assert any("verify_commands is empty" in error for error in result.errors), result.errors
+
+
+def test_run_reports_an_unusable_sandbox_as_infrastructure(tmp_path, monkeypatch):
+    from factory.host_verify import _run
+
+    monkeypatch.setattr(
+        "factory.host_verify.sandbox_capability",
+        lambda network=False: (False, "loopback: Failed RTM_NEWADDR"),  # noqa: ARG005
+    )
+    exit_code, output, problem = _run(["python3", "-m", "pytest"], tmp_path, 5)
+
+    assert exit_code is None
+    assert output == ""
+    assert problem is not None and problem.startswith("sandbox unavailable: loopback")
 

@@ -10,6 +10,7 @@ from factory.errors import JournalError
 from factory.journal import (
     EVENT_TYPES,
     GENESIS_PREV_HASH,
+    VERDICTS,
     append_event,
     canonical_json,
     compute_event_hash,
@@ -198,6 +199,67 @@ def test_event_types_and_schema_enum_move_together():
 
     schema = load_json(SCHEMA_DIR / "event.schema.json")
     assert set(schema["properties"]["event_type"]["enum"]) == EVENT_TYPES
+
+
+def test_verdict_and_event_enums_have_one_source_of_truth():
+    """Schema enum, journal constants and typing literals must agree.
+
+    PARTIAL shipped in the engine while missing from all three registries,
+    so every multi-approver gate died in the journal.  The three lists are
+    now compared directly: adding a verdict or event type in one place
+    without the others fails here instead of at runtime.
+    """
+    import typing
+
+    from factory.config import SCHEMA_DIR, load_json
+    from factory.types import EventType, VerdictStatus
+
+    schema = load_json(SCHEMA_DIR / "event.schema.json")
+    verdict_enum = set(schema["properties"]["verdict"]["properties"]["status"]["enum"])
+    event_enum = set(schema["properties"]["event_type"]["enum"])
+    assert verdict_enum == VERDICTS == set(typing.get_args(VerdictStatus))
+    assert event_enum == EVENT_TYPES == set(typing.get_args(EventType))
+
+
+def test_partial_verdict_is_a_gate_decision_with_evidence(nano_run):
+    run_dir, _, _ = nano_run
+    event = _event(
+        run_dir,
+        "partial approval",
+        role="00-orchestrator",
+        event_type="GATE_DECISION",
+        verdict_status="PARTIAL",
+        verified_by="human:alice",
+        evidence=["brief accepted by alice"],
+    )
+    assert event["verdict"]["status"] == "PARTIAL"
+    assert verify_chain(run_dir / "blackbox.jsonl", run_dir / "state.json") == []
+
+
+def test_partial_verdict_is_rejected_outside_gate_decisions(nano_run):
+    run_dir, _, _ = nano_run
+    with pytest.raises(JournalError, match="PARTIAL is only allowed for GATE_DECISION"):
+        _event(
+            run_dir,
+            "partial submit",
+            verdict_status="PARTIAL",
+            verified_by="01-smart-interviewer",
+            evidence=["half done"],
+        )
+
+
+def test_partial_verdict_requires_evidence(nano_run):
+    run_dir, _, _ = nano_run
+    with pytest.raises(JournalError, match="PARTIAL requires at least one evidence"):
+        _event(
+            run_dir,
+            "partial without evidence",
+            role="00-orchestrator",
+            event_type="GATE_DECISION",
+            verdict_status="PARTIAL",
+            verified_by="human:alice",
+            evidence=[],
+        )
 
 
 def _rerecord(run_dir: Path, **overrides):

@@ -18,7 +18,8 @@ import time
 from pathlib import Path
 from typing import Any
 
-from .base import ExecutionResult, RunContext, safe_write_text
+from ..credential_proxy import CredentialProxy, start_credential_proxy
+from .base import ExecutionResult, RunContext, RuntimeFailure, safe_write_text
 from .sandbox import sandbox_command, sandbox_env
 
 
@@ -109,6 +110,7 @@ class OpenCodeExecutor:
         run_id: str = "run",
         seq: int | str = 0,
         staged: tuple[tuple[str, str], ...] = (),
+        credential_proxy: CredentialProxy | None = None,
     ) -> list[str]:
         # Protect against E2BIG: Linux limits argv to ~128 KiB (MAX_ARG_STRLEN).
         # If prompt exceeds safe limit, truncate with a warning marker.
@@ -121,14 +123,19 @@ class OpenCodeExecutor:
                 + "\n\n… (промпт обрезан: превышен лимит аргументов командной строки; "
                 "полный промпт сохранён в каталоге runtime прогона)"
             )
+        # With a credential proxy the model is the proxy provider's model:
+        # the sandbox has no direct network path to the real provider.
+        model = self.model
+        if credential_proxy is not None:
+            model = f"factory-proxy/{credential_proxy.settings.model}"
         if self.mode == "prompt":
             cmd = [self.binary, "--prompt", prompt, "--auto", "--standalone"]
             cmd.extend(self.extra_args)
             cmd.append(str(run_dir))
         else:
             cmd = [self.binary, "run", "--auto", "--standalone", "--format", "json"]
-            if self.model:
-                cmd.extend(["--model", self.model])
+            if model:
+                cmd.extend(["--model", model])
             cmd.extend(self.extra_args)
             cmd.append(prompt)
         return sandbox_command(
@@ -140,53 +147,93 @@ class OpenCodeExecutor:
             executor_user=self.executor_user,
             run_id=run_id,
             seq=seq,
+            network=credential_proxy is None,
+            credential_proxy=credential_proxy,
+        )
+
+    def _timeout_result(
+        self,
+        exc: subprocess.TimeoutExpired,
+        context: RunContext,
+        transcript: Path,
+        started: float,
+    ) -> ExecutionResult:
+        elapsed = time.monotonic() - started
+        stop_note = ""
+        if self.executor_user:
+            # Убит только клиент pkexec; процесс исполнителя продолжает работу.
+            from . import isolation
+
+            try:
+                isolation.stop_unit(
+                    context.run_id, context.sequence or context.step, self.executor_user
+                )
+            except RuntimeFailure as stop_exc:
+                stop_note = f"stop_unit failed: {stop_exc}"
+        stdout = exc.stdout.decode() if isinstance(exc.stdout, bytes) else (exc.stdout or "")
+        stderr = exc.stderr.decode() if isinstance(exc.stderr, bytes) else (exc.stderr or "")
+        if stop_note:
+            stderr = f"{stderr}\n{stop_note}" if stderr else stop_note
+        safe_write_text(
+            transcript,
+            f"# opencode timeout after {elapsed:.1f}s\n\n## stdout\n{stdout[-20000:]}"
+            f"\n\n## stderr\n{stderr[-20000:]}\n",
+        )
+        return ExecutionResult(
+            exit_code=124,
+            stdout=stdout,
+            stderr=(
+                f"opencode timed out after {self.timeout:.0f}s"
+                + (f"; {stop_note}" if stop_note else "")
+            ),
+            summary="opencode timed out",
+            usage={"seconds": round(elapsed, 3)},
+            transcript_path=str(transcript),
         )
 
     def execute(self, _order: dict[str, Any], context: RunContext) -> ExecutionResult:
         transcript = context.path_in_runtime()
-        cmd = self.command(
-            context.prompt,
-            context.run_dir,
-            extra_read_write=context.extra_read_write,
-            staged=context.extra_staged,
-            run_id=context.run_id,
-            seq=context.sequence or context.step,
-        )
+        proxy: CredentialProxy | None = None
+        if self.sandbox:
+            if self.executor_user:
+                raise RuntimeFailure(
+                    "a live OpenCode run under --executor-user has no credential "
+                    "path yet: the sandbox masks the operator's provider "
+                    "credentials, and the credential proxy does not own the "
+                    "executor user's socket. Run without --executor-user."
+                )
+            proxy = start_credential_proxy(self.model, kind="opencode")
+            proxy.start()
+        try:
+            cmd = self.command(
+                context.prompt,
+                context.run_dir,
+                extra_read_write=context.extra_read_write,
+                staged=context.extra_staged,
+                run_id=context.run_id,
+                seq=context.sequence or context.step,
+                credential_proxy=proxy,
+            )
+        except Exception:
+            if proxy is not None:
+                proxy.stop()
+            raise
+        env = sandbox_env()
+        if proxy is not None:
+            env.update(proxy.environment())
         started = time.monotonic()
         try:
             completed = subprocess.run(
                 cmd,
                 cwd=str(context.run_dir),
-                env=sandbox_env(),
+                env=env,
                 capture_output=True,
                 text=True,
                 timeout=self.timeout,
                 check=False,
             )
         except subprocess.TimeoutExpired as exc:
-            elapsed = time.monotonic() - started
-            if self.executor_user:
-                # Убит только клиент pkexec; процесс исполнителя продолжает работу.
-                from . import isolation
-
-                isolation.stop_unit(
-                    context.run_id, context.sequence or context.step, self.executor_user
-                )
-            stdout = exc.stdout.decode() if isinstance(exc.stdout, bytes) else (exc.stdout or "")
-            stderr = exc.stderr.decode() if isinstance(exc.stderr, bytes) else (exc.stderr or "")
-            safe_write_text(
-                transcript,
-                f"# opencode timeout after {elapsed:.1f}s\n\n## stdout\n{stdout[-20000:]}"
-                f"\n\n## stderr\n{stderr[-20000:]}\n",
-            )
-            return ExecutionResult(
-                exit_code=124,
-                stdout=stdout,
-                stderr=f"opencode timed out after {self.timeout:.0f}s",
-                summary="opencode timed out",
-                usage={"seconds": round(elapsed, 3)},
-                transcript_path=str(transcript),
-            )
+            return self._timeout_result(exc, context, transcript, started)
         except FileNotFoundError:
             return ExecutionResult(
                 exit_code=127,
@@ -194,6 +241,8 @@ class OpenCodeExecutor:
                 summary="opencode is not installed",
             )
         finally:
+            if proxy is not None:
+                proxy.stop()
             if self.executor_user:
                 # pid-файл шага больше не нужен: процесс исполнителя завершён.
                 from . import isolation

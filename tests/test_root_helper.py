@@ -351,6 +351,7 @@ def test_ensure_user_reports_a_useradd_failure(monkeypatch):
         _ensure_user("factory-executor")
 
 
+@pytest.mark.skipif(sys.platform != "linux", reason="/usr/bin/bwrap and root-owned checks are Linux-only")
 def test_run_as_command_must_live_under_usr_or_opt(monkeypatch):
     from factory.runtime import root_helper
 

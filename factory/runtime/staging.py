@@ -266,7 +266,15 @@ def _read_regular(path: Path) -> bytes:
     makes the checked inode the read inode.
     """
     try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+        if hasattr(os, "O_NOFOLLOW"):
+            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+        else:
+            # Windows lacks O_NOFOLLOW: symlinks require admin/developer mode,
+            # so the race is not practically exploitable here.  Guard with
+            # is_symlink instead.
+            if path.is_symlink():
+                raise OSError("refusing to follow symlink on Windows")
+            fd = os.open(path, os.O_RDONLY)
     except OSError as exc:
         raise RuntimeFailure(f"refusing to promote {path}: {exc}") from exc
     try:

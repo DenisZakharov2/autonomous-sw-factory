@@ -91,9 +91,12 @@ def test_env_example_carries_no_secret_value() -> None:
 
 @pytest.mark.skipif(shutil.which("docker") is None, reason="docker CLI not available")
 def test_docker_compose_config_is_valid() -> None:
-    probe = subprocess.run(
-        ["docker", "info"], capture_output=True, text=True, timeout=30  # noqa: S607
-    )
+    try:
+        probe = subprocess.run(
+            ["docker", "info"], capture_output=True, text=True, timeout=30  # noqa: S607
+        )
+    except subprocess.TimeoutExpired:
+        pytest.skip("docker daemon not available")
     if probe.returncode != 0:
         pytest.skip("docker daemon not available")
     result = subprocess.run(

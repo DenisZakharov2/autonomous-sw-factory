@@ -47,7 +47,7 @@ hermes -z "<prompt>" --in <run_dir> --usage-file <runtime>/usage.json \
    - write scope and `Allowed Files`;
    - the rule: never write `PASS`, never edit another role's artifacts.
 3. The child writes files and returns a short handoff: files, REQ, check command, exit code, open questions.
-4. Verify the files yourself (`factory verify`), then `factory submit`.
+4. Submit the files (`factory submit`), then verify them (`factory verify`).
 5. Gate: `factory gate approve` with `human:<id>` or `02-independent-verifier`.
 
 ## Notes

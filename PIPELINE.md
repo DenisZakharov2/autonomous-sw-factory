@@ -102,6 +102,7 @@
 pending -> in_progress -> review -> accepted
                          \-> pending (rework, attempts < 3)
                          \-> escalated (attempts >= 3)
+```
 
 ## 5. Расширение гейтов: `external_webhook` и `approval_ttl_seconds`
 
@@ -112,9 +113,7 @@ pending -> in_progress -> review -> accepted
 | `external_webhook` | `string\|null` | HTTP(S) URL, на который отправляется уведомление при решении гейта. Валидируется при `factory gate approve`: должен быть корректным URL со схемой `http`/`https`. |
 | `approval_ttl_seconds` | `integer\|null` | TTL одобрения в секундах. Должен быть неотрицательным целым. |
 
-Поля читаются из `stage.gate` в `factory/pipeline.yaml` при инициализации прогона (`factory init`) и записываются в каждую запись `gate_status`. Доктор проверяет парité со `state.schema.json $defs.gate`.
-
-```
+Поля читаются из `stage.gate` в `factory/pipeline.yaml` при инициализации прогона (`factory init`) и записываются в каждую запись `gate_status`. Доктор проверяет паритет со `state.schema.json $defs.gate`.
 
 Команды:
 

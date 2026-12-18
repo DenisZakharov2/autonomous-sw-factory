@@ -79,11 +79,9 @@ credential_proxy:
     - api.mistral.ai
     - generativelanguage.googleapis.com
     - api.tokenlab.amd.com
-    - a6api666.top
   keys:
     api.openai.com: OPENAI_API_KEY
     api.anthropic.com: ANTHROPIC_API_KEY
     api.mistral.ai: MISTRAL_API_KEY
     generativelanguage.googleapis.com: GEMINI_API_KEY
     api.tokenlab.amd.com: AMD_API_KEY
-    a6api666.top: A6API_API_KEY

@@ -20,7 +20,7 @@
 | `traceability` | Матрица `REQ → spec → task → test → acceptance` |
 | `runbook` | Регламент деплоя или эксплуатации с проверенными командами |
 | `rollback drill` | Фактический прогон отката с записанным выводом и RTO |
-|| `restore drill` | Фактическое тестовое восстановление Brownfield-бэкапа на стадии s_in |
+| `restore drill` | Фактическое тестовое восстановление Brownfield-бэкапа на стадии s_in |
 | `Untouchable Paths` | Glob-список путей, которые нельзя менять |
 | `SkillSpector` | Внешний сканер скиллов; вердикты `SAFE`/`CAUTION`/`DO_NOT_INSTALL` |
 | `quarantine` | Карантин скиллов до вердикта; fail-closed |
@@ -32,4 +32,4 @@
 | `Enterprise` | Все 22 роли |
 | `Brownfield` | Существующий git-репозиторий; обязателен backup/restore drill |
 | `PASS` | Вердикт верификатора; не ставится продюсером |
-| `RISK_ACCEPTANCE` | Событие человека о принятии риска с сроком и ответственным |
+| `RISK_ACCEPTANCE` | Событие человека о принятии риска со сроком и ответственным |

@@ -34,7 +34,7 @@ and `ev-*.log`.
 
 1. `factory next --run-id <id>`.
 2. Start an agent with the role card and work order; keep a fresh context.
-3. Agent writes artifacts and `deliverable.md`; parent runs `factory verify` and `factory submit`.
+3. Agent writes artifacts and `deliverable.md`; parent runs `factory submit` and `factory verify`.
 4. Human gates via `factory gate approve --approver human:<id>`.
 
 ## Notes

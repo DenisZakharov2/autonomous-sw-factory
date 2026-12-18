@@ -24,6 +24,7 @@ import contextlib
 import ctypes
 import errno
 import os
+import platform
 import re
 import signal
 import sys
@@ -429,8 +430,22 @@ def _remove_pid(pid_file: str) -> None:
         target.unlink()
 
 
+def _write_all(fd: int, data: bytes) -> None:
+    view = memoryview(data)
+    while view:
+        written = os.write(fd, view)
+        if written <= 0:
+            raise HelperError("short write while writing helper file")
+        view = view[written:]
+
+
 def _install_policy(operator: str) -> None:
     """Поставить polkit-правило: без пароля запускается только этот helper."""
+    if os.environ.get("PKEXEC_UID") and POLKIT_RULE_PATH.exists():
+        raise HelperError(
+            "refusing to overwrite an existing polkit policy via passwordless pkexec; "
+            "run install-policy with sudo instead"
+        )
     text = POLKIT_RULE_TEMPLATE % operator
     directory = POLKIT_RULE_PATH.parent
     if directory.is_symlink():
@@ -439,7 +454,7 @@ def _install_policy(operator: str) -> None:
     staging = POLKIT_RULE_PATH.with_name(f".{POLKIT_RULE_PATH.name}.tmp")
     fd = _open_nofollow(staging, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
     try:
-        os.write(fd, text.encode("utf-8"))
+        _write_all(fd, text.encode("utf-8"))
         os.fchown(fd, 0, 0)
         os.fchmod(fd, 0o644)
     finally:
@@ -622,9 +637,15 @@ def _stop(user: str, pid_file: str) -> None:
 
 def _validate_command(command: list[str]) -> Path:
     """Команда run-as: абсолютный root-owned бинарник под /usr или /opt."""
-    cmd_path = Path(command[0])
-    if not cmd_path.is_absolute():
+    raw_path = Path(command[0])
+    if not raw_path.is_absolute():
         raise HelperError(f"command must be an absolute path: {command[0]}")
+    if ".." in raw_path.parts:
+        raise HelperError(f"command path must not contain '..': {command[0]}")
+    try:
+        cmd_path = raw_path.resolve(strict=True)
+    except OSError as exc:
+        raise HelperError(f"command does not exist: {command[0]}") from exc
     if not _root_owned(cmd_path) or not _root_owned_chain(cmd_path.parent):
         raise HelperError(f"command {command[0]} is not root-owned or parent is writable by others")
     if cmd_path.parts[:2] not in COMMAND_PREFIXES:
@@ -634,7 +655,12 @@ def _validate_command(command: list[str]) -> Path:
 
 _PR_SET_NO_NEW_PRIVS = 38
 _PR_CAPBSET_DROP = 24
-_CAPSET_NR = 126
+_CAPSET_NR_BY_ARCH = {
+    "x86_64": 126,
+    "amd64": 126,
+    "aarch64": 91,
+    "arm64": 91,
+}
 _LINUX_CAPABILITY_VERSION_3 = 0x20080522
 
 
@@ -673,10 +699,14 @@ class _CapData(ctypes.Structure):
 
 def _clear_capabilities() -> None:
     """Обнулить effective/permitted/inheritable через capset. После смены uid."""
+    arch = platform.machine().lower()
+    capset_nr = _CAPSET_NR_BY_ARCH.get(arch)
+    if capset_nr is None:
+        raise HelperError(f"unsupported architecture for capset: {arch}")
     libc = ctypes.CDLL(None, use_errno=True)
     header = _CapHeader(_LINUX_CAPABILITY_VERSION_3, 0)
     data = (_CapData * 2)()
-    if libc.syscall(_CAPSET_NR, ctypes.byref(header), ctypes.byref(data)) != 0:
+    if libc.syscall(ctypes.c_long(capset_nr), ctypes.byref(header), ctypes.byref(data)) != 0:
         err = ctypes.get_errno()
         raise HelperError(f"capset failed: {os.strerror(err)}")
 
@@ -686,7 +716,7 @@ def _run_as(user: str, env_file: str, pid_file: str, command: list[str]) -> None
     env_path = _env_path(env_file, ENV_NAME_RE)
     pid_path = _env_path(pid_file, PID_NAME_RE)
     parsed = _parse_env_file(env_path)
-    _validate_command(command)
+    resolved_cmd = _validate_command(command)
 
     fd = _open_nofollow(pid_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
     try:
@@ -707,7 +737,7 @@ def _run_as(user: str, env_file: str, pid_file: str, command: list[str]) -> None
         raise HelperError("privilege drop failed")
     _clear_capabilities()
     try:
-        os.execvpe(command[0], command, _child_env(parsed, user))  # noqa: S606
+        os.execvpe(str(resolved_cmd), [str(resolved_cmd), *command[1:]], _child_env(parsed, user))  # noqa: S606
     except OSError as exc:
         print(f"factory-root-helper: cannot exec {command[0]}: {exc}", file=sys.stderr)
         os._exit(127)

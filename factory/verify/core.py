@@ -95,6 +95,10 @@ def verification_policy_errors(  # noqa: C901
         if event_type == "VERIFY":
             verdicts[subject] = (verdict, event)
             continue
+        if event_type in {"STAGE_RESET", "VETO"}:
+            # A stage reset or veto discards the judged work itself.  A risk
+            # acceptance may not resurrect a verdict from before the reset.
+            judgements.pop(subject, None)
         if event_type in {"STAGE_RESET", "TASK_RESET", "VETO", "REWORK"} or (
             event_type == "GATE_DECISION" and verdict in {"FAIL", "BLOCKED", "NEEDS_HUMAN"}
         ):

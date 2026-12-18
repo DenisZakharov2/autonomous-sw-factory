@@ -25,6 +25,22 @@ def test_install_policy_refuses_overwrite_via_pkexec(tmp_path, monkeypatch):
     assert rule.read_text(encoding="utf-8") == "original"
 
 
+def test_install_policy_refuses_dangling_symlink_via_pkexec(tmp_path, monkeypatch):
+    from factory.runtime import root_helper
+
+    rule = tmp_path / "49-factory-root-helper.rules"
+    try:
+        rule.symlink_to(tmp_path / "missing")
+    except OSError:
+        pytest.skip("symlinks unavailable")
+
+    monkeypatch.setattr(root_helper, "POLKIT_RULE_PATH", rule)
+    monkeypatch.setenv("PKEXEC_UID", "1000")
+
+    with pytest.raises(root_helper.HelperError, match="refusing to overwrite"):
+        root_helper._install_policy("anony")
+
+
 def test_install_policy_is_idempotent_over_identical_rule_via_pkexec(tmp_path, monkeypatch):
     from factory.runtime import root_helper
 

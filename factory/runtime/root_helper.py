@@ -442,7 +442,7 @@ def _write_all(fd: int, data: bytes) -> None:
 def _install_policy(operator: str) -> None:
     """Поставить polkit-правило: без пароля запускается только этот helper."""
     payload = (POLKIT_RULE_TEMPLATE % operator).encode("utf-8")
-    if os.environ.get("PKEXEC_UID") and POLKIT_RULE_PATH.exists():
+    if os.environ.get("PKEXEC_UID") and os.path.lexists(POLKIT_RULE_PATH):
         # `factory setup-executor` and the documented sudo bootstrap both run
         # install-policy.  Re-running over the very same safe rule is a no-op;
         # any other pre-existing file must never be replaced through

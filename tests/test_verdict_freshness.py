@@ -371,6 +371,40 @@ def test_accept_risk_names_the_verdict_it_overrides(architecture_run: Path, monk
     ]
 
 
+@pytest.mark.parametrize("reset_type", ["STAGE_RESET", "VETO"])
+def test_risk_acceptance_cannot_resurrect_a_verdict_from_before_a_reset(reset_type):
+    """A stage reset or veto discards the verdict it reset; a risk acceptance cannot cite it."""
+    verdict_event = {
+        "event_id": "verdict-1",
+        "event_type": "VERIFY",
+        "stage": "s4_build",
+        "task_id": None,
+        "verdict": {"status": "FAIL"},
+        "artifacts": [],
+    }
+    reset_event = {
+        "event_id": "reset-1",
+        "event_type": reset_type,
+        "stage": "s4_build",
+        "task_id": None,
+        "verdict": {"status": "RESET"},
+        "artifacts": [],
+    }
+    risk_event = {
+        "event_id": "risk-1",
+        "event_type": "RISK_ACCEPTANCE",
+        "stage": "s4_build",
+        "task_id": None,
+        "verdict": {"status": "ACCEPTED_RISK"},
+        "parent_event_id": "verdict-1",
+        "artifacts": [],
+    }
+    errors = verification_policy_errors(
+        {"verification_policy": "role"}, [verdict_event, reset_event, risk_event]
+    )
+    assert any("without a recorded verdict to override" in error for error in errors), errors
+
+
 def test_the_verifier_sees_a_risk_acceptance_without_a_verdict():
     """A risk acceptance that overrides nothing closes the stage on nothing."""
     errors = verification_policy_errors(

@@ -25,14 +25,21 @@ def _binding_errors(
     decided = {
         str(item.get("path")): str(item.get("sha256"))
         for item in decision_event.get("artifacts") or []
-        if isinstance(item, dict)
+        if isinstance(item, dict) and item.get("path")
+    }
+    verified = {
+        str(item.get("path")): str(item.get("sha256") or "")
+        for item in verdict_event.get("artifacts") or []
+        if isinstance(item, dict) and item.get("path")
     }
     errors: list[str] = []
-    for item in verdict_event.get("artifacts") or []:
-        if not isinstance(item, dict):
+    for path, decided_hash in decided.items():
+        if path not in verified:
+            errors.append(
+                f"{label}: {path} was accepted in the decision without being covered by the verdict"
+            )
             continue
-        path = str(item.get("path") or "")
-        if path in decided and decided[path] != str(item.get("sha256") or ""):
+        if decided_hash != verified[path]:
             errors.append(
                 f"{label}: the verdict is about older bytes; {path} changed "
                 "between the verification and the decision"
@@ -63,21 +70,35 @@ def verification_policy_errors(  # noqa: C901
     for stage in pipeline["stages"]:
         gate = stage["gate"]
         apprs = gate.get("approvers", [gate.get("approver", "human")])
-        # For backward compat, if "human" is in approvers, treat as human gate
-        if "human" in apprs:
+        if not apprs or apprs == ["human"]:
             approvers[stage["id"]] = "human"
         else:
-            approvers[stage["id"]] = str(apprs[0])
+            non_human = [str(a) for a in apprs if a != "human"]
+            approvers[stage["id"]] = non_human[0] if non_human else "human"
     errors: list[str] = []
-    # The newest verdict per subject.
+    # The newest verdict per subject, cleared whenever the judged work is
+    # reopened (reset, veto, rework, rejecting decision) so a stale PASS can
+    # never satisfy a later decision.
     verdicts: dict[tuple[str, str | None], tuple[str, dict[str, Any]]] = {}
+    # Every judgement event (verdict, rework or task reset), not cleared on a
+    # rejecting decision: a human risk acceptance must still be able to name
+    # the verdict it overrides after escalation.
+    judgements: dict[tuple[str, str | None], dict[str, Any]] = {}
     for event in events:
         event_type = str(event.get("event_type") or "")
         verdict = str((event.get("verdict") or {}).get("status") or "")
         stage = str(event.get("stage") or "")
         task = event.get("task_id")
+        subject = (stage, str(task) if task else None)
+        if event_type in {"VERIFY", "REWORK", "TASK_RESET"}:
+            judgements[subject] = event
         if event_type == "VERIFY":
-            verdicts[(stage, str(task) if task else None)] = (verdict, event)
+            verdicts[subject] = (verdict, event)
+            continue
+        if event_type in {"STAGE_RESET", "TASK_RESET", "VETO", "REWORK"} or (
+            event_type == "GATE_DECISION" and verdict in {"FAIL", "BLOCKED", "NEEDS_HUMAN"}
+        ):
+            verdicts.pop(subject, None)
             continue
         if event_type == "GATE_DECISION" and verdict == "PASS" and not task:
             if approvers.get(stage, "human") == "human":
@@ -96,18 +117,22 @@ def verification_policy_errors(  # noqa: C901
             # A human may close an escalated stage under an accepted risk, but
             # the journal has to say which verdict was overridden.  A risk
             # acceptance with nothing to stand against closes a role-gated
-            # stage without the verifier ever looking at it.
-            found = verdicts.get((stage, None))
-            if found is None:
+            # stage without the verifier ever looking at it.  Escalation is a
+            # rejecting decision after the verdict, so the judgement is looked
+            # up among all recorded verdicts, not only active ones.
+            found_judgement = judgements.get((stage, None))
+            if found_judgement is None:
                 errors.append(
                     f"stage {stage}: the risk acceptance closes the stage without a "
                     "recorded verdict to override"
                 )
                 continue
-            if str(event.get("parent_event_id") or "") != str(found[1].get("event_id") or ""):
+            if str(event.get("parent_event_id") or "") != str(
+                found_judgement.get("event_id") or ""
+            ):
                 errors.append(
                     f"stage {stage}: the risk acceptance does not name the verdict it "
-                    f"overrides (last verdict: {found[1].get('event_id')})"
+                    f"overrides (last verdict: {found_judgement.get('event_id')})"
                 )
         if event_type == "TASK_DONE" and task:
             found = verdicts.get((stage, str(task)))
@@ -398,26 +423,34 @@ def _run_root_acl_warnings() -> list[str]:
                 f"{run}: корень прогона доступен на запись всем "
                 f"({mode:04o}); в корне лежит control plane — chmod o-w {run}"
             )
-        completed = subprocess.run(
-            ["getfacl", "-p", "-c", "--", str(run)],  # noqa: S607
-            capture_output=True,
-            text=True,
-            check=False,
-        )
+        try:
+            completed = subprocess.run(
+                ["getfacl", "-p", "-c", "--", str(run)],  # noqa: S607
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=10,
+            )
+        except (OSError, subprocess.SubprocessError):
+            continue
         if completed.returncode != 0:
             continue
         for line in completed.stdout.splitlines():
-            fields = line.split("#", 1)[0].split(":")
-            if len(fields) != 3 or not fields[1]:
+            raw = line.split("#", 1)[0].strip()
+            if not raw:
                 continue
-            if fields[0] not in {"user", "default"}:
+            fields = raw.split(":")
+            is_default = len(fields) == 4 and fields[0] == "default" and fields[1] in {"user", "group"} and bool(fields[2])
+            is_named_user = len(fields) == 3 and fields[0] == "user" and bool(fields[1])
+            if not (is_default or is_named_user):
                 continue
-            if "w" not in fields[2]:
+            perms = fields[-1]
+            if "w" not in perms:
                 continue
-            where = "default-ACL" if fields[0] == "default" else "ACL"
+            where = "default-ACL" if is_default else "ACL"
             warnings.append(
                 f"{run}: на корне прогона есть {where} на запись "
-                f"({line.split('#')[0].strip()}); в корне лежит control plane"
+                f"({raw}); в корне лежит control plane"
             )
     return warnings
 

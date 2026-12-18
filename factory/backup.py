@@ -83,7 +83,13 @@ def _excluded(rel: str) -> bool:
     name = rel.rsplit("/", 1)[-1]
     if rel.startswith("runtime/agent/") or rel == "runtime/agent":
         return True
-    return name == ".env" or name.endswith(".pem") or name.endswith(".key") or name.startswith("id_")
+    return (
+        name == ".env"
+        or name.startswith(".env.")
+        or name == "auth.json"
+        or name.endswith((".pem", ".key", ".p12", ".pfx"))
+        or name.startswith("id_")
+    )
 
 
 def _collect(run_path: Path) -> list[Path]:
@@ -222,6 +228,10 @@ def verify_bundle(  # noqa: C901
     supplied = (base / SIGNATURE).read_text(encoding="utf-8").strip()
     if not hmac.compare_digest(expected, supplied):
         raise RunError("backup signature does not match its manifest and payload")
+    max_files = 20_000
+    max_member_bytes = 256 * 1024 * 1024
+    max_total_bytes = 2 * 1024 * 1024 * 1024
+    total_bytes = 0
     with tarfile.open(base / PAYLOAD, "r:gz") as tar:
         names: set[str] = set()
         for member in tar.getmembers():
@@ -232,11 +242,18 @@ def verify_bundle(  # noqa: C901
                 raise RunError(f"unsafe member type in backup payload: {name!r}")
             if name in names:
                 raise RunError(f"duplicate member in backup payload: {name!r}")
+            if member.size < 0 or member.size > max_member_bytes:
+                raise RunError(f"backup member exceeds size limit ({max_member_bytes} bytes): {name!r}")
+            total_bytes += member.size
+            if total_bytes > max_total_bytes:
+                raise RunError(f"backup payload exceeds total extracted size limit ({max_total_bytes} bytes)")
             names.add(name)
+            if len(names) > max_files:
+                raise RunError(f"backup payload exceeds member count limit ({max_files})")
     return manifest
 
 
-def restore_bundle(
+def restore_bundle(  # noqa: C901
     bundle: str | Path,
     *,
     root: str | Path | None = None,
@@ -274,16 +291,29 @@ def restore_bundle(
     payload = Path(bundle).expanduser().resolve() / PAYLOAD
     try:
         with tarfile.open(payload, "r:gz") as tar:
+            max_member_bytes = 256 * 1024 * 1024
+            max_total_bytes = 2 * 1024 * 1024 * 1024
+            extracted_bytes = 0
             for member in tar.getmembers():
-                if member.isdir():
-                    (target / member.name).mkdir(parents=True, exist_ok=True)
-                    continue
                 path = ensure_within(target / member.name, target)
+                if member.isdir():
+                    path.mkdir(parents=True, exist_ok=True)
+                    continue
                 path.parent.mkdir(parents=True, exist_ok=True)
                 source = tar.extractfile(member)
                 if source is None:
                     raise RunError(f"cannot read backup member: {member.name}")
-                path.write_bytes(source.read())
+                member_bytes = 0
+                with source, path.open("wb") as out:
+                    while True:
+                        chunk = source.read(65536)
+                        if not chunk:
+                            break
+                        member_bytes += len(chunk)
+                        extracted_bytes += len(chunk)
+                        if member_bytes > max_member_bytes or extracted_bytes > max_total_bytes:
+                            raise RunError(f"backup extraction exceeded size limit at {member.name!r}")
+                        out.write(chunk)
         errors = verify_chain(target / "blackbox.jsonl", target / "state.json")
         if errors:
             raise RunError("restored journal does not verify: " + "; ".join(errors[:3]))

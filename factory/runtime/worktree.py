@@ -29,6 +29,7 @@ from typing import Any
 from ..config import load_artifacts, load_pipeline, project_root
 from ..engine import _task_work_order, submit_work, task_claim
 from ..errors import FactoryError
+from ..paths import validate_task_id, write_bytes_nofollow
 from ..state import load_state
 from .base import ExecutionResult, Executor, RunContext, RuntimeFailure, safe_write_text
 from .loop import _context_limit_tokens, _estimate_prompt_tokens
@@ -86,10 +87,14 @@ def normalise_allowed(path: str) -> str:
         raw = raw[2:]
     if not raw or raw.startswith("/"):
         raise RuntimeFailure(f"Allowed Files entry must be run-relative: {path!r}")
+    is_dir = raw.endswith("/")
     parts = [part for part in raw.split("/") if part not in {"", "."}]
+    if not parts:
+        raise RuntimeFailure(f"Allowed Files entry must not be empty: {path!r}")
     if any(part == ".." for part in parts):
         raise RuntimeFailure(f"Allowed Files entry escapes the run: {path!r}")
-    return "/".join(parts)
+    normalised = "/".join(parts)
+    return f"{normalised}/" if is_dir else normalised
 
 
 def _entry_is_dir(entry: str) -> bool:
@@ -264,7 +269,10 @@ class WorktreeWorkspace:
         self.commit = _git(self.seed, "rev-parse", "HEAD").strip()
 
     def create(self, task_id: str) -> Path:
-        path = self.trees / task_id
+        validate_task_id(task_id)
+        path = (self.trees / task_id).resolve()
+        if not _is_within(path, self.trees.resolve()):
+            raise RuntimeFailure(f"worktree path escapes trees directory: {task_id!r}")
         path.parent.mkdir(parents=True, exist_ok=True)
         if path.exists():
             _force_rmtree(path)
@@ -325,8 +333,10 @@ class WorktreeWorkspace:
         checks: list[tuple[Path, bytes | None, bytes | None]] = []
         for relative in changed:
             normalised = normalise_allowed(relative)
-            target = (self.run_dir / normalised).resolve()
-            if not _is_within(target, self.run_dir):
+            raw_target = self.run_dir / normalised
+            _reject_symlink_chain(self.run_dir, raw_target)
+            target = raw_target.resolve()
+            if not _is_within(target, self.run_dir.resolve()):
                 raise RuntimeFailure(f"merge target escapes the run: {target}")
             base = self.base_bytes(normalised)
             current = target.read_bytes() if target.is_file() else None
@@ -345,11 +355,11 @@ class WorktreeWorkspace:
             rel_norm = normalise_allowed(relative)
             source = worktree / rel_norm
             _reject_symlink_chain(worktree, source)
-            _reject_symlink_chain(self.run_dir, target)
+            _reject_symlink_chain(self.run_dir, self.run_dir / rel_norm)
             backups.append((target, current))
             if source.is_file():
                 target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_bytes(source.read_bytes())
+                write_bytes_nofollow(target, source.read_bytes())
             elif target.exists():
                 target.unlink()
         return backups

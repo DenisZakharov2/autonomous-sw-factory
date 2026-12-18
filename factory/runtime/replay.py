@@ -113,9 +113,10 @@ class RecordingExecutor:
     def __init__(self, inner: Executor, cassette_path: str | Path) -> None:
         self.inner = inner
         self.name = f"record-{getattr(inner, 'name', type(inner).__name__)}"
-        self.cassette_path = Path(cassette_path).expanduser().resolve()
-        if self.cassette_path.is_symlink():
-            raise RuntimeFailure(f"replay cassette path is a symlink: {self.cassette_path}")
+        raw_cassette = Path(cassette_path).expanduser()
+        if raw_cassette.is_symlink():
+            raise RuntimeFailure(f"replay cassette path is a symlink: {raw_cassette}")
+        self.cassette_path = raw_cassette.resolve()
         self._steps: list[dict[str, Any]] = []
         # Snapshot + inner call + cassette rewrite are one critical section:
         # parallel tasks share this wrapper, and interleaved rewrites would
@@ -197,9 +198,10 @@ class ReplayExecutor:
     name = "replay"
 
     def __init__(self, cassette_path: str | Path) -> None:
-        self.cassette_path = Path(cassette_path).expanduser().resolve()
-        if self.cassette_path.is_symlink():
-            raise RuntimeFailure(f"replay cassette path is a symlink: {self.cassette_path}")
+        raw_cassette = Path(cassette_path).expanduser()
+        if raw_cassette.is_symlink():
+            raise RuntimeFailure(f"replay cassette path is a symlink: {raw_cassette}")
+        self.cassette_path = raw_cassette.resolve()
         if not self.cassette_path.is_file():
             raise RuntimeFailure(f"replay cassette does not exist: {self.cassette_path}")
         try:

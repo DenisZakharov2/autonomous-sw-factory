@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Any
 
 from .errors import ConfigError, RunError
-from .journal import canonical_json, read_events, verify_chain
+from .journal import canonical_json, read_events, run_lock, verify_chain
 from .paths import ensure_within, write_bytes_nofollow
 
 KEY_ENV = "FACTORY_JOURNAL_KEY"
@@ -150,12 +150,13 @@ def sign_run(
     target = store_path(run_dir.name, store)
     _refuse_store_inside_run(run_dir, store if store is not None else store_dir())
 
-    chain_errors = verify_chain(run_dir / "blackbox.jsonl", run_dir / "state.json")
-    if chain_errors:
-        raise RunError(
-            "refusing to sign a journal that does not verify: " + "; ".join(chain_errors[:3])
-        )
-    events = read_events(run_dir / "blackbox.jsonl")
+    with run_lock(run_dir):
+        chain_errors = verify_chain(run_dir / "blackbox.jsonl", run_dir / "state.json")
+        if chain_errors:
+            raise RunError(
+                "refusing to sign a journal that does not verify: " + "; ".join(chain_errors[:3])
+            )
+        events = read_events(run_dir / "blackbox.jsonl")
     head = events[-1]
     entry = {
         "run_id": run_dir.name,
@@ -232,7 +233,8 @@ def checkpoint_state(run_dir: Path, store: Path | None = None) -> dict[str, Any]
         "head_hash": head,
         "store": str(store_path(run_dir.name, store)),
     }
-    for index, entry in enumerate(checkpoints, 1):
+    for index in range(len(checkpoints), 0, -1):
+        entry = checkpoints[index - 1]
         if entry.get("head_hash") == head:
             result["status"] = "signed" if index == len(checkpoints) else "rolled_back"
             result["matched_checkpoint"] = index

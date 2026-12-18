@@ -2,13 +2,13 @@
 
 [![CI](https://github.com/DenisZakharov2/autonomous-sw-factory/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/DenisZakharov2/autonomous-sw-factory/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-1.0.47-blue.svg)](https://github.com/DenisZakharov2/autonomous-sw-factory/releases/tag/v1.0.47)
+[![Version](https://img.shields.io/badge/version-1.0.48-blue.svg)](https://github.com/DenisZakharov2/autonomous-sw-factory/releases/tag/v1.0.48)
 
 [English README](README.en.md) · [Лицензия](LICENSE) · [Пример прогона](examples/nano-todo/) · [Техническая документация](TECHNICAL_README.md) · [Быстрый старт](docs/quickstart.md) · [Backup и restore](docs/backup-restore.md)
 
 ---
 
-**Версия 1.0.47.**
+**Версия 1.0.48.**
 
 ## Что это такое простыми словами
 
@@ -62,7 +62,7 @@ graph LR
 
 ## Если проект уже существует — режим brownfield
 
-Если у вас есть уже работающий код, которого нужно доработать, используйте режим **brownfield**. Фабрика не перезаписывает существующий код с нуля — она делает бэкап, проверяет, что из бэкапа можно восстановить проект, аудитирует существующий код, и только потом вносит точечные изменения.
+Если у вас есть уже работающий код, который нужно доработать, используйте режим **brownfield**. Фабрика не перезаписывает существующий код с нуля — она делает бэкап, проверяет, что из бэкапа можно восстановить проект, аудитирует существующий код, и только потом вносит точечные изменения.
 
 Схема работы в режиме brownfield:
 

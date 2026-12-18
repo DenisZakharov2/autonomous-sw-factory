@@ -300,11 +300,15 @@ def home_mask_args(home: Path | None = None) -> list[str]:
                 raise RuntimeFailure(
                     f"cannot create the Hermes adapter directory {shared}: {exc}"
                 ) from exc
-        args.extend(["--bind", str(shared), str(shared)])
+        args.extend(["--tmpfs", str(shared)])
     for name in HERMES_HOME_READ_ONLY:
         install = hermes / name
+        if install.is_symlink():
+            raise RuntimeFailure(
+                f"refusing to pass a symlinked Hermes read-only directory through: {install}"
+            )
         if install.is_dir():
-            args.extend(["--ro-bind", str(install.resolve()), str(install)])
+            args.extend(["--ro-bind", str(install), str(install)])
     return args
 
 

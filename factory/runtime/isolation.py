@@ -79,13 +79,16 @@ class ExecutorUserError(RuntimeFailure):
     """Отдельный пользователь недоступен или настройка не завершена."""
 
 
-def _run(argv: list[str], *, input_text: str | None = None) -> subprocess.CompletedProcess[str]:
+def _run(
+    argv: list[str], *, input_text: str | None = None, timeout: float = 60.0
+) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         argv,
         capture_output=True,
         text=True,
         input=input_text,
         check=False,
+        timeout=timeout,
     )
 
 
@@ -192,7 +195,7 @@ def _grant_traverse(user: str, path: Path) -> None:
     """`--x` на каталоге, если мир его не видит: исполнитель проходит, но не читает."""
     if path.stat().st_mode & 0o001:
         return
-    _setfacl(["-m", f"u:{user}:--x", "-m", "m::--x", str(path)])
+    _setfacl(["-m", f"u:{user}:--x", str(path)])
 
 
 def ensure_traverse(user: str, path: Path) -> None:

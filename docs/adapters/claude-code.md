@@ -15,7 +15,7 @@
 1. `factory next --run-id <id>` in the terminal.
 2. Open one subagent per role with the role card and work order. Use a fresh context per role.
 3. The subagent writes only its artifacts and `deliverable.md`.
-4. Parent runs `factory verify`, then `factory submit`.
+4. Parent runs `factory submit`, then `factory verify`.
 5. Human gates: `factory gate approve --approver human:<id>`.
 6. Optional hook: run `factory doctor` on session start; run `factory log verify` before commit.
 

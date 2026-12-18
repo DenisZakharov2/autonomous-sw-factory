@@ -10,6 +10,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from ..artifacts import pattern_paths
 from ..config import project_root
 
 
@@ -28,7 +29,7 @@ def _recorded_run_path(path: Path, run_dir: Path) -> str:
         return path.as_posix()
 
 
-def work_order_submit_plan(
+def work_order_submit_plan(  # noqa: C901
     order: dict[str, Any], run_dir: Path, task: dict[str, Any] | None = None
 ) -> list[dict[str, str]]:
     """`[{"owner": ..., "path": ...}]` for every declared artifact that exists.
@@ -57,6 +58,16 @@ def work_order_submit_plan(
         owner = str(spec.get("owner") or "") or fallback_owner
         if owner.startswith("{"):
             owner = fallback_owner
+        if spec.get("per_pattern"):
+            for candidate in pattern_paths(run_dir, spec):
+                if not _is_populated(candidate):
+                    continue
+                recorded = _recorded_run_path(candidate, run_dir)
+                if recorded in seen:
+                    continue
+                seen.add(recorded)
+                plan.append({"owner": owner, "path": recorded})
+            continue
         if spec.get("root"):
             candidate = Path(raw) if Path(raw).is_absolute() else project_root() / raw
             recorded = str(spec.get("path") or raw)

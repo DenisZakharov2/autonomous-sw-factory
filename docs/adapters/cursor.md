@@ -15,7 +15,7 @@
 1. `factory next --run-id <id>` in the terminal.
 2. Open one Cursor chat per role. Paste the role card path, work order, template and write scope.
 3. The chat writes artifacts; close it; open a fresh chat for the next role.
-4. Parent runs `factory verify`, `factory submit`, `factory gate approve`.
+4. Parent runs `factory submit`, `factory verify`, `factory gate approve`.
 5. Copy the handoff into `tasks/<task_id>/deliverable.md`; do not rely on chat history.
 
 ## Degradations

@@ -358,10 +358,16 @@ def test_run_as_command_must_live_under_usr_or_opt(monkeypatch):
     monkeypatch.setattr(root_helper, "_root_owned", lambda path: True)  # noqa: ARG005
     monkeypatch.setattr(root_helper, "_root_owned_chain", lambda path: True)  # noqa: ARG005
     assert root_helper._validate_command(["/usr/bin/bwrap", "--version"]) == Path("/usr/bin/bwrap")
-    assert root_helper._validate_command(["/opt/factory/bin/tool"]) == Path("/opt/factory/bin/tool")
+    # Validation resolves the path before checking the prefix; /opt exists on
+    # the host and the ownership predicates are mocked above.
+    assert root_helper._validate_command(["/opt"]) == Path("/opt")
+    with pytest.raises(HelperError, match="must not contain"):
+        root_helper._validate_command(["/usr/../etc/passwd"])
+    with pytest.raises(HelperError, match="does not exist"):
+        root_helper._validate_command(["/opt/factory/bin/tool"])
     with pytest.raises(HelperError, match="/usr/ or /opt/"):
-        root_helper._validate_command(["/bin/true"])
-    with pytest.raises(HelperError, match="/usr/ or /opt/"):
+        root_helper._validate_command(["/etc/passwd"])
+    with pytest.raises(HelperError, match="does not exist"):
         root_helper._validate_command(["/home/operator/.local/bin/hermes"])
     with pytest.raises(HelperError, match="absolute"):
         root_helper._validate_command(["bwrap"])

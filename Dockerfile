@@ -17,7 +17,7 @@ WORKDIR /app
 
 # Explicit source copy (never COPY . .): the build context is filtered by
 # .dockerignore as well, but the image must not depend on it alone.
-COPY pyproject.toml VERSION README.md ./
+COPY pyproject.toml VERSION README.md LICENSE ./
 COPY factory ./factory
 
 RUN pip install --no-cache-dir ".[xlsx]" \

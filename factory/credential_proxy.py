@@ -409,6 +409,10 @@ class _Handler(BaseHTTPRequestHandler):
     server_version = "factory-credential-proxy"
     sys_version = ""
 
+    def setup(self) -> None:
+        self.request.settimeout(TIMEOUT_S)
+        super().setup()
+
     def log_message(self, format: str, *args: Any) -> None:  # noqa: ARG002
         return
 
@@ -444,6 +448,12 @@ class _Handler(BaseHTTPRequestHandler):
             return
         if host not in settings.allowlist:
             self._fail(403, f"host {host!r} is not in the credential proxy allowlist")
+            return
+        if host != settings.upstream_host:
+            self._fail(
+                403,
+                f"host {host!r} does not match configured upstream {settings.upstream_host!r}",
+            )
             return
         path = _normalize_path(parts.path or "/")
         if path is None:
@@ -511,9 +521,9 @@ class _Handler(BaseHTTPRequestHandler):
             forwarded.append((name, value))
         forwarded.append(("Connection", "close"))
 
-        if host == "api.anthropic.com":
+        if settings.upstream_host == "api.anthropic.com":
             forwarded.append(("x-api-key", settings.real_key))
-        elif host == "generativelanguage.googleapis.com":
+        elif settings.upstream_host == "generativelanguage.googleapis.com":
             forwarded.append(("x-goog-api-key", settings.real_key))
         else:
             forwarded.append(("Authorization", f"Bearer {settings.real_key}"))

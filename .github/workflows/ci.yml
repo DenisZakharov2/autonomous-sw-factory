@@ -60,19 +60,15 @@ jobs:
         run: sudo apt-get update -qq && sudo apt-get install -y bubblewrap
       - name: Doctor
         run: factory doctor
-      - name: Tests
-        # A test that hangs must fail with its own traceback instead of taking
-        # the job down: a job cancelled by GitHub uploads no logs, and the
-        # run that hangs on a loaded machine tells nobody where it hung.
-        run: pytest -q --timeout=180
-      - name: Coverage (Linux)
+      - name: Tests & Coverage (Linux)
         if: runner.os == 'Linux'
         run: pytest -q --timeout=180 --cov=factory --cov-report=term-missing --cov-fail-under=80
-      - name: Coverage (non-Linux)
+      - name: Tests & Coverage (non-Linux)
         if: runner.os != 'Linux'
         run: pytest -q --timeout=180 --cov=factory --cov-report=term-missing
 
   lint:
+    timeout-minutes: 15
     # Static checks run once, on one platform: they read the source, not the
     # machine.  The strict mypy scope starts with four clean modules and grows
     # as the others are cleaned; the config lives in `pyproject.toml`.
@@ -94,6 +90,7 @@ jobs:
 
   eval:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     env:
       FACTORY_APPROVAL_KEY: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
     steps:
@@ -102,8 +99,6 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
       - name: Install
         run: |
           python -m pip install --upgrade pip
@@ -149,6 +144,7 @@ jobs:
         run: python -m unittest discover -s examples/nano-todo/product/tests -v
 
   integration:
+    timeout-minutes: 25
     # The trust boundary is a property of the machine, not of the Python
     # functions: real bwrap, real POSIX ACL, a separate uid, the root helper.
     # The unit tests can only show that the code asks for the right thing.
@@ -181,10 +177,11 @@ jobs:
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
       - name: Install the root helper
         run: |
-          python -c "from pathlib import Path; from factory.runtime.root_helper import render_helper_script; Path('/tmp/factory-root-helper').write_text(render_helper_script())"
-          sudo install -D -m 0755 -o root -g root /tmp/factory-root-helper \
+          TMP_HELPER=$(mktemp)
+          python -c "import sys; from pathlib import Path; from factory.runtime.root_helper import render_helper_script; Path(sys.argv[1]).write_text(render_helper_script())" "$TMP_HELPER"
+          sudo install -D -m 0755 -o root -g root "$TMP_HELPER" \
             /usr/local/libexec/factory-root-helper
-          rm -f /tmp/factory-root-helper
+          rm -f "$TMP_HELPER"
       - name: Set up the executor user
         run: |
           # The helper installs its own polkit rule, but it needs root for
@@ -211,7 +208,8 @@ jobs:
 
   build:
     runs-on: ubuntu-latest
-    needs: [test, eval, lint]
+    timeout-minutes: 15
+    needs: [test, eval, lint, integration]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

@@ -1533,7 +1533,6 @@ def raw_get(base, path, host=None, *, send_host=True):
 def test_static_serves_exactly_the_shipped_files(served):
     base, _root, _run = served
     expected_types = {
-        "index.html": "text/html",
         "app.js": "application/javascript",
         "styles.css": "text/css",
     }
@@ -1542,6 +1541,12 @@ def test_static_serves_exactly_the_shipped_files(served):
         assert status == 200, name
         assert headers["Content-Type"].startswith(content_type), name
         assert body == (ROOT / "factory" / "ui" / "static" / name).read_bytes(), name
+    # The page itself is only served through `/` so CSP and the fresh nonce
+    # are always applied.
+    status, headers, body = get(base, "/static/index.html")
+    assert status == 404
+    assert headers["Content-Type"].startswith("application/json")
+    assert json.loads(body)["error"]
 
 
 def test_static_traversal_and_unknown_names_are_404(served):

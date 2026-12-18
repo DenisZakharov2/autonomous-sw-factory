@@ -347,6 +347,16 @@ def _check_gate_approver(stage: dict[str, Any], approver: str) -> None:
     raise RunError(f"gate {gate_id} must be decided by one of {approvers}, got {approver!r}")
 
 
+def _reset_gate_cycle(gate: dict[str, Any]) -> None:
+    """Reset a gate's decision cycle while preserving cumulative attempts."""
+    gate["status"] = "pending"
+    gate["approvals"] = []
+    gate["rejections"] = []
+    gate["decided_by"] = None
+    gate["decided_at"] = None
+    gate["evidence"] = []
+
+
 def gate_approve(  # noqa: C901
     run_id: str,
     *,
@@ -407,11 +417,23 @@ def gate_approve(  # noqa: C901
             # records it with their own approval; a co-approver may only
             # countersign a PASS that is already journaled and fresh — a
             # countersignature cannot substitute for the witness.
+            # Pre-check gate state and policies before writing any VERIFY event
+            # so a failed precondition never leaves blackbox.jsonl ahead of state.json.
+            pre_gate = stage_gate(state, stage)
+            _validate_gate_external_webhook(pre_gate)
+            _validate_gate_approval_ttl(pre_gate)
+            if pre_gate["status"] == "approved":
+                raise RunError(f"gate {gate_id} already approved")
+            if pre_gate["status"] != "rejected" and any(
+                a["approver"] == approver for a in pre_gate["approvals"]
+            ):
+                raise RunError(f"{approver} already approved this gate")
             if approver == VERIFIER:
                 verify_event = _record_verification_locked(
                     run_dir, state, registry, stage_id=stage["id"], task_id=None,
                     evidence=[f"gate {gate_id} approval"],
                 )
+                save_state(run_dir, state)
             else:
                 events = read_events(run_dir / "blackbox.jsonl")
                 latest = _latest_verify(events, stage_id=stage["id"], task_id=None)
@@ -498,6 +520,7 @@ def gate_approve(  # noqa: C901
                 state["restore_drill_passed"] = True
             set_current_stage(state, pipeline)
             
+            prepared_plan = _prepare_plan(run_dir, state) if stage["id"] == "s3_plan" else None
             model = _model_for("00-orchestrator" if approver.startswith("human:") else approver, "tier-3-frontier")
             role = "00-orchestrator" if approver.startswith("human:") else approver
             event = record_event(
@@ -521,8 +544,8 @@ def gate_approve(  # noqa: C901
             # The plan becomes tasks only when the gate actually closes:
             # a partial approval must not import tasks for a stage that
             # is still in review.
-            if stage["id"] == "s3_plan":
-                _import_plan_state(run_dir, state, _prepare_plan(run_dir, state))
+            if prepared_plan is not None:
+                _import_plan_state(run_dir, state, prepared_plan)
         else:  # noqa: RET505
             # Partial approval - gate stays pending
             gate["status"] = "pending"
@@ -577,6 +600,10 @@ def gate_reject(  # noqa: RET503
         state = load_state(run_dir)
         registry = load_artifacts(state["mode"])
         _require_current(state, pipeline, stage)
+        # Multi-approver logic for reject: validate gate status before writing any journal event
+        gate = stage_gate(state, stage)
+        if gate["status"] == "approved":
+            raise RunError(f"gate {gate_id} already approved")
         if verification_policy(state) == "role" and stage_declares_verification(
             registry, stage
         ):
@@ -588,18 +615,8 @@ def gate_reject(  # noqa: RET503
                     run_dir, state, registry, stage_id=stage["id"], task_id=None,
                     evidence=evidence or ["gate rejected"],
                 )
+                save_state(run_dir, state)
         entries = _stage_entries(run_dir, stage, pipeline, registry, state)
-        
-        # Multi-approver logic for reject
-        gate = stage_gate(state, stage)
-        
-        # An approved gate is final.  A rejected gate is not: the reject itself
-        # reopens the stage for rework, so a later reject of the reworked work
-        # is a new failed decision, not an illegal second decision about the
-        # same bytes.  Every rejection is recorded and counts towards
-        # max_attempts, which is what escalates the stage.
-        if gate["status"] == "approved":
-            raise RunError(f"gate {gate_id} already approved")
 
         # Add rejection (reject immediately overrides any partial approvals)
         gate["rejections"].append({
@@ -610,6 +627,7 @@ def gate_reject(  # noqa: RET503
         })
         
         # Reject immediately - overrides any partial approvals
+        gate["approvals"] = []
         gate["status"] = "rejected"
         gate["decided_by"] = approver
         gate["decided_at"] = utc_now()
@@ -829,6 +847,8 @@ def task_reset(
 ) -> dict[str, Any]:
     if not approver.startswith("human:"):
         raise RunError("task reset requires a human approver (human:<id>)")
+    if not reason.strip():
+        raise RunError("a reset reason is required")
     validate_task_id(task_id)
     jti = _verify_approval_token(run_id, task_id, approver, approval_token, "task-reset")
     run_dir = safe_run_dir(run_id, root)
@@ -923,7 +943,7 @@ def veto(
             elif stage["id"] == "s_in":
                 state["restore_drill_passed"] = False
             gate = stage_gate(state, stage)
-            gate["status"] = "pending"
+            _reset_gate_cycle(gate)
             action = f"Veto {code} by {role}: stage reopened for rework"
         set_current_stage(state, pipeline)
         model = _model_for(role)

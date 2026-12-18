@@ -283,7 +283,7 @@ def _stage_work_order(
     )
     declares_witness = (
         policy == "role"
-        and approver == VERIFIER
+        and (VERIFIER in approvers or (approvers and approvers != ["human"]))
         and stage_declares_verification(registry, stage)
     )
 

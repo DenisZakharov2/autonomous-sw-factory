@@ -60,9 +60,8 @@ CSP_TEMPLATE = (
 # files, and /static/ serves nothing else.  The filename comes from the URL,
 # so anything outside the allowlist -- traversal segments, encoded dots,
 # absolute paths, plain source filenames -- is a 404, never a file read.
-STATIC_FILES = frozenset({"index.html", "app.js", "styles.css"})
+STATIC_FILES = frozenset({"app.js", "styles.css"})
 STATIC_CONTENT_TYPES = {
-    "index.html": "text/html",
     "app.js": "application/javascript",
     "styles.css": "text/css",
 }
@@ -266,10 +265,10 @@ class DashboardHandler(BaseHTTPRequestHandler):
     def _page(self) -> None:
         try:
             body = page_bytes()
-        except (OSError, ModuleNotFoundError) as exc:  # a broken install, not a run
+        except (OSError, ModuleNotFoundError):  # a broken install, not a run
             self._send(
                 HTTPStatus.INTERNAL_SERVER_ERROR,
-                f"dashboard page is missing from the package: {exc}".encode(),
+                b"dashboard page is missing from the package",
                 content_type="text/plain; charset=utf-8",
             )
             return
@@ -303,9 +302,9 @@ class DashboardHandler(BaseHTTPRequestHandler):
     def _runs(self) -> None:
         try:
             payload = data.list_runs(self.runs_dir)
-        except FactoryError as exc:
+        except FactoryError:
             return self._json(
-                HTTPStatus.INTERNAL_SERVER_ERROR, {"error": str(exc), "runs_root": str(self.runs_dir)}
+                HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "failed to load runs"}
             )
         etag = payload["revision"]
         if self._not_modified(etag):
@@ -316,9 +315,9 @@ class DashboardHandler(BaseHTTPRequestHandler):
     def _portfolio(self) -> None:
         try:
             payload = data.portfolio_summary(self.runs_dir)
-        except FactoryError as exc:
+        except FactoryError:
             return self._json(
-                HTTPStatus.INTERNAL_SERVER_ERROR, {"error": str(exc), "runs_root": str(self.runs_dir)}
+                HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "failed to load runs"}
             )
         etag = payload["revision"]
         if self._not_modified(etag):
@@ -439,12 +438,12 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     self.wfile.flush()
                     last_beat = now
                 time.sleep(SSE_POLL_INTERVAL_S)
-        except (BrokenPipeError, ConnectionResetError):
+        except OSError:
             return None  # the client went away; nothing to log on a local console
         except FactoryError as exc:
             # The stream is already open, so the error can only ride as an
             # SSE comment; the client's next poll reports it as JSON too.
-            with contextlib.suppress(BrokenPipeError, ConnectionResetError):
+            with contextlib.suppress(OSError):
                 self._sse_comment(f"error: {exc}")
 
     def _sse_frame(self, event: dict[str, Any]) -> None:

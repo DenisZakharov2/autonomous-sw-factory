@@ -15,7 +15,7 @@ blackbox_logging: "required"
 # Роль `02-independent-verifier`: Independent Verifier & Adversarial Auditor (`factory/roles/02-independent-verifier.md`)
 
 ## 1. Назначение (Purpose)
-Осуществляет независимую приёмку всех артефактов и кода на стадиях `s_in` и `s0_vision–s9_learn` по закону `Producer != Verifier`. Запускает `factory/verify.py`, проводит минимум 3 adversarial-проверки на пробой и единственная во всей Фабрике присваивает статус `PASS` и метку `[ПРОВЕРЕНО]`.
+Осуществляет независимую приёмку всех артефактов и кода на стадиях `s_in`, `s00_intake` и `s0_vision–s9_learn` по закону `Producer != Verifier`. Запускает `factory verify`, проводит минимум 3 adversarial-проверки на пробой и единственная во всей Фабрике присваивает статус `PASS` и метку `[ПРОВЕРЕНО]`.
 
 ## 2. Входы (Inputs)
 * Отчёт исполнителя `runs/<run_id>/tasks/<task_id>/deliverable.md`, целевые артефакты стадии, `spec.md`, `spec-human.md`, `traceability.json`.

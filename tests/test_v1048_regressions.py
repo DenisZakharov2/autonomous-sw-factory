@@ -25,6 +25,19 @@ def test_install_policy_refuses_overwrite_via_pkexec(tmp_path, monkeypatch):
     assert rule.read_text(encoding="utf-8") == "original"
 
 
+def test_install_policy_is_idempotent_over_identical_rule_via_pkexec(tmp_path, monkeypatch):
+    from factory.runtime import root_helper
+
+    rule = tmp_path / "49-factory-root-helper.rules"
+    expected = root_helper.POLKIT_RULE_TEMPLATE % "anony"
+    rule.write_text(expected, encoding="utf-8")
+    monkeypatch.setattr(root_helper, "POLKIT_RULE_PATH", rule)
+    monkeypatch.setenv("PKEXEC_UID", "1000")
+
+    root_helper._install_policy("anony")
+    assert rule.read_text(encoding="utf-8") == expected
+
+
 def test_quarantine_hash_rejects_pycache(tmp_path):
     skill = tmp_path / "skill"
     skill.mkdir()

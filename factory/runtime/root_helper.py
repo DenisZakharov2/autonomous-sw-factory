@@ -441,12 +441,28 @@ def _write_all(fd: int, data: bytes) -> None:
 
 def _install_policy(operator: str) -> None:
     """Поставить polkit-правило: без пароля запускается только этот helper."""
+    payload = (POLKIT_RULE_TEMPLATE % operator).encode("utf-8")
     if os.environ.get("PKEXEC_UID") and POLKIT_RULE_PATH.exists():
+        # `factory setup-executor` and the documented sudo bootstrap both run
+        # install-policy.  Re-running over the very same safe rule is a no-op;
+        # any other pre-existing file must never be replaced through
+        # passwordless pkexec.
+        if POLKIT_RULE_PATH.is_symlink():
+            raise HelperError(
+                "refusing to overwrite an existing polkit policy via passwordless "
+                "pkexec; run install-policy with sudo instead"
+            )
+        fd = _open_nofollow(POLKIT_RULE_PATH, os.O_RDONLY)
+        try:
+            existing = os.read(fd, len(payload) + 1)
+        finally:
+            os.close(fd)
+        if existing == payload:
+            return
         raise HelperError(
             "refusing to overwrite an existing polkit policy via passwordless pkexec; "
             "run install-policy with sudo instead"
         )
-    text = POLKIT_RULE_TEMPLATE % operator
     directory = POLKIT_RULE_PATH.parent
     if directory.is_symlink():
         raise HelperError(f"refusing a symlinked {directory}")
@@ -454,7 +470,7 @@ def _install_policy(operator: str) -> None:
     staging = POLKIT_RULE_PATH.with_name(f".{POLKIT_RULE_PATH.name}.tmp")
     fd = _open_nofollow(staging, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
     try:
-        _write_all(fd, text.encode("utf-8"))
+        _write_all(fd, payload)
         os.fchown(fd, 0, 0)
         os.fchmod(fd, 0o644)
     finally:

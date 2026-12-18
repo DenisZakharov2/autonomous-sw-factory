@@ -82,7 +82,7 @@
 
 | Проверка | Результат |
 |---|---|
-| Локальный pytest | **845 passed, 1 skipped, 0 failed** (собрано 846; скип — probe-зависимый тест границы в окружении без рабочего `--unshare-net`), 2026-12-18 |
+| Локальный pytest | **846 passed, 1 skipped, 0 failed** (собрано 847; скип — probe-зависимый тест границы в окружении без рабочего `--unshare-net`), 2026-12-18 |
 | Pytest из распакованного sdist | не перепроверялся после v1.0.33 |
 | Ruff | `ruff check factory/ tests/` — чисто |
 | Doctor | в CI — `DOCTOR OK`; локально — только `root-helper hash mismatch` (установлен helper прошлой версии, требуется переустановка `factory setup-executor` с `sudo`) |

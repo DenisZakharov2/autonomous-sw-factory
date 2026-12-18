@@ -396,8 +396,6 @@ def replay_report(  # noqa: C901
     cfg = config()
 
     checks = verification_checks(report_path)
-    if not checks:
-        return result
 
     planned: list[tuple[Any, list[str]]] = []
     seen: set[tuple[str, ...]] = set()
@@ -489,7 +487,12 @@ def replay_report(  # noqa: C901
                 f"that exited {exit_code}; a failing check cannot be the evidence for PASS"
             )
             continue
-        if cfg["output"] == "strict" and check.output:
+        if cfg["output"] == "strict":
+            if not check.output:
+                result.errors.append(
+                    f"verification check {check.number} ({command}): report has no command output to compare"
+                )
+                continue
             mismatch = _output_mismatch(check.output, output)
             if mismatch is not None:
                 result.errors.append(

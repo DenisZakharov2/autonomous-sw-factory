@@ -144,7 +144,9 @@ def validate_pipeline(pipeline: dict[str, Any] | None = None, registry: dict[str
             errors.append(f"{stage['id']}: exit criteria are empty")
     for stage in stages:
         for artifact_id in stage["artifacts"]:
-            spec = registry["artifacts"][artifact_id]
+            spec = registry["artifacts"].get(artifact_id)
+            if spec is None:
+                continue
             owner = str(spec.get("owner", ""))
             if owner.startswith("{") and owner.endswith("}"):
                 continue
@@ -178,7 +180,9 @@ def validate_pipeline(pipeline: dict[str, Any] | None = None, registry: dict[str
                 errors.append(f"mode {mode}: stage {stage['id']} has no active role")
                 continue
             for artifact_id in stage["artifacts"]:
-                spec = registry["artifacts"][artifact_id]
+                spec = registry["artifacts"].get(artifact_id)
+                if spec is None:
+                    continue
                 owner = effective_owner(pipeline, mode, artifact_id, str(spec.get("owner", "")))
                 if owner.startswith("{"):
                     continue

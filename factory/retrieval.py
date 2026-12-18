@@ -223,7 +223,8 @@ def retrieve(
     """Возвращает до k релевантных чанков с путями, строками и скором."""
     data = _load(index_dir)
     if Path(data.get("root", "")).resolve() != PACKAGE_ROOT.parent.resolve():
-        data = build_index(PACKAGE_ROOT.parent, index_dir=index_dir)
+        build_index(PACKAGE_ROOT.parent, index_dir=index_dir)
+        data = _load(index_dir)
     chunks = data["chunks"]
     df = data.get("df", {})
     avgdl = data.get("avgdl", 0.0)

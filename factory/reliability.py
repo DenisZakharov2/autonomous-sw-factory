@@ -162,10 +162,16 @@ def _deliverable_check(run_dir: Path, state: dict[str, Any]) -> dict[str, str]:
         deliverable = run_dir / "tasks" / str(task["task_id"]) / "deliverable.md"
         if not deliverable.is_file():
             problems.append(f"{task['task_id']}: deliverable.md missing")
-        elif not re.search(r"exit_code\s*[:=]?\s*-?\d+", deliverable.read_text(encoding="utf-8")):
+        elif not re.search(
+            r"(?:exit_code|код\s+возврата)\s*[:=]?\s*`?-?\d+`?",
+            deliverable.read_text(encoding="utf-8"),
+            re.IGNORECASE,
+        ):
             problems.append(f"{task['task_id']}: deliverable.md has no exit_code")
     if problems:
         return _check("deliverable_complete", "FAIL", "; ".join(problems[:3]))
+    if review:
+        return _check("deliverable_complete", "PASS", f"{len(review)} build deliverable(s) verified")
     if in_progress:
         return _check(
             "deliverable_complete",

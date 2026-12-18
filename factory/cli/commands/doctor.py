@@ -48,6 +48,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:  # noqa: C901
                 if message not in errors:
                     errors.append(message)
         report["errors"] = errors
+        report["warnings"] = warnings
     failed = bool(errors) or (strict and bool(warnings))
     if args.json:
         _print_json({**report, "strict": strict, "ok": not failed})

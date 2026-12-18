@@ -788,7 +788,7 @@ def run_case(
     if executor_user:
         from .runtime.sandbox import sandbox_env
 
-        with executor_user_scope(executor_user, case["id"], run_dir, sandbox_env()):
+        with executor_user_scope(executor_user, run_id, run_dir, sandbox_env()):
             return _run_with_scope()
     return _run_with_scope()
 

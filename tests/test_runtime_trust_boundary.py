@@ -448,7 +448,7 @@ def test_home_mask_args_cover_every_secret_path(tmp_path):
             expected.extend(["--tmpfs", str(target)])
     for name in HERMES_HOME_PASSTHROUGH:
         target = tmp_path / ".hermes" / name
-        expected.extend(["--bind", str(target), str(target)])
+        expected.extend(["--tmpfs", str(target)])
 
     assert args == expected
     for name in HERMES_HOME_PASSTHROUGH:
@@ -497,7 +497,10 @@ def test_the_hermes_home_is_a_tmpfs_except_the_adapter_directories(run, home_dir
         run, writable, ["sh", "-c", f"printf adapter > {hermes}/cache/probe.txt"], staged
     )
     assert write.returncode == 0, write.stderr
-    assert (hermes / "cache" / "probe.txt").read_text() == "adapter"
+    # The adapter directories are ephemeral tmpfs overlays: a compromised
+    # executor must not be able to persist a payload into the operator's
+    # ~/.hermes across runs.
+    assert not (hermes / "cache" / "probe.txt").exists()
     cleanup(prepared, run_dir=run)
 
 

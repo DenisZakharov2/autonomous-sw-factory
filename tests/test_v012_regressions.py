@@ -500,8 +500,12 @@ def test_quarantine_rejects_symlinks(tmp_path):
 
 
 def test_doctor_ignores_a_foreign_project_version(tmp_path, monkeypatch):
+    import factory.verify.core as verify_core
     from factory import cli
 
+    # This test is about the foreign project's VERSION/LICENSE, not about
+    # whether the host has a matching root-helper installed.
+    monkeypatch.setattr(verify_core, "_executor_boundary_errors", lambda: [])
     (tmp_path / "VERSION").write_text("9.9.9\n", encoding="utf-8")
     (tmp_path / "LICENSE").write_text("proprietary\n", encoding="utf-8")
     monkeypatch.chdir(tmp_path)

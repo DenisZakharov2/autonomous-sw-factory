@@ -253,7 +253,7 @@ def verify_bundle(  # noqa: C901
     return manifest
 
 
-def restore_bundle(
+def restore_bundle(  # noqa: C901
     bundle: str | Path,
     *,
     root: str | Path | None = None,

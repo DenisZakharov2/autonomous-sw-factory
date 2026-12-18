@@ -28,8 +28,8 @@ from typing import Any
 
 from ..config import load_artifacts, load_pipeline, project_root
 from ..engine import _task_work_order, submit_work, task_claim
-from ..paths import validate_task_id, write_bytes_nofollow
 from ..errors import FactoryError
+from ..paths import validate_task_id, write_bytes_nofollow
 from ..state import load_state
 from .base import ExecutionResult, Executor, RunContext, RuntimeFailure, safe_write_text
 from .loop import _context_limit_tokens, _estimate_prompt_tokens

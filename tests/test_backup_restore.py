@@ -92,13 +92,21 @@ def test_backup_excludes_secrets_and_symlinks(runs, monkeypatch, tmp_path):
     secret = tmp_path / "outside-secret"
     secret.write_text("do not copy", encoding="utf-8")
     (run / ".env").write_text("SECRET=1", encoding="utf-8")
+    (run / ".env.local").write_text("SECRET=2", encoding="utf-8")
+    (run / "auth.json").write_text("{}", encoding="utf-8")
     (run / "artifacts" / "key.pem").write_text("private", encoding="utf-8")
+    (run / "artifacts" / "cert.p12").write_bytes(b"private")
+    (run / "artifacts" / "cert.pfx").write_bytes(b"private")
     (run / "id_rsa").write_text("private", encoding="utf-8")
     (run / "artifacts" / "link").symlink_to(secret)
     bundle = _bundle(runs, monkeypatch, tmp_path / "secrets.factory-backup")
     with tarfile.open(bundle / PAYLOAD, "r:gz") as tar:
-        names = {member.name for member in tar.getmembers()}
-    assert not any(name.endswith((".env", ".pem", "id_rsa", "link")) for name in names)
+        names = {member.name.rsplit("/", 1)[-1] for member in tar.getmembers()}
+    forbidden = {
+        ".env", ".env.local", "auth.json", "key.pem", "cert.p12", "cert.pfx",
+        "id_rsa", "link",
+    }
+    assert not (names & forbidden)
 
 
 def test_backup_refuses_a_key_inside_the_run(runs, monkeypatch):

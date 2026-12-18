@@ -29,7 +29,7 @@ def _recorded_run_path(path: Path, run_dir: Path) -> str:
         return path.as_posix()
 
 
-def work_order_submit_plan(
+def work_order_submit_plan(  # noqa: C901
     order: dict[str, Any], run_dir: Path, task: dict[str, Any] | None = None
 ) -> list[dict[str, str]]:
     """`[{"owner": ..., "path": ...}]` for every declared artifact that exists.

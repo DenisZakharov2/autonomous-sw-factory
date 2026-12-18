@@ -167,7 +167,7 @@ def _write_all(fd: int, payload: bytes) -> None:
         view = view[written:]
 
 
-def _normalise_artifacts(run_dir: Path, artifacts: Iterable[str | dict[str, Any]]) -> list[dict[str, Any]]:
+def _normalise_artifacts(run_dir: Path, artifacts: Iterable[str | dict[str, Any]]) -> list[dict[str, Any]]:  # noqa: C901
     result: list[dict[str, Any]] = []
     for item in artifacts:
         if isinstance(item, dict):

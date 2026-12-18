@@ -76,20 +76,29 @@ def verification_policy_errors(  # noqa: C901
             non_human = [str(a) for a in apprs if a != "human"]
             approvers[stage["id"]] = non_human[0] if non_human else "human"
     errors: list[str] = []
-    # The newest verdict per subject.
+    # The newest verdict per subject, cleared whenever the judged work is
+    # reopened (reset, veto, rework, rejecting decision) so a stale PASS can
+    # never satisfy a later decision.
     verdicts: dict[tuple[str, str | None], tuple[str, dict[str, Any]]] = {}
+    # Every judgement event (verdict, rework or task reset), not cleared on a
+    # rejecting decision: a human risk acceptance must still be able to name
+    # the verdict it overrides after escalation.
+    judgements: dict[tuple[str, str | None], dict[str, Any]] = {}
     for event in events:
         event_type = str(event.get("event_type") or "")
         verdict = str((event.get("verdict") or {}).get("status") or "")
         stage = str(event.get("stage") or "")
         task = event.get("task_id")
+        subject = (stage, str(task) if task else None)
+        if event_type in {"VERIFY", "REWORK", "TASK_RESET"}:
+            judgements[subject] = event
         if event_type == "VERIFY":
-            verdicts[(stage, str(task) if task else None)] = (verdict, event)
+            verdicts[subject] = (verdict, event)
             continue
         if event_type in {"STAGE_RESET", "TASK_RESET", "VETO", "REWORK"} or (
             event_type == "GATE_DECISION" and verdict in {"FAIL", "BLOCKED", "NEEDS_HUMAN"}
         ):
-            verdicts.pop((stage, str(task) if task else None), None)
+            verdicts.pop(subject, None)
             continue
         if event_type == "GATE_DECISION" and verdict == "PASS" and not task:
             if approvers.get(stage, "human") == "human":
@@ -108,18 +117,22 @@ def verification_policy_errors(  # noqa: C901
             # A human may close an escalated stage under an accepted risk, but
             # the journal has to say which verdict was overridden.  A risk
             # acceptance with nothing to stand against closes a role-gated
-            # stage without the verifier ever looking at it.
-            found = verdicts.get((stage, None))
-            if found is None:
+            # stage without the verifier ever looking at it.  Escalation is a
+            # rejecting decision after the verdict, so the judgement is looked
+            # up among all recorded verdicts, not only active ones.
+            found_judgement = judgements.get((stage, None))
+            if found_judgement is None:
                 errors.append(
                     f"stage {stage}: the risk acceptance closes the stage without a "
                     "recorded verdict to override"
                 )
                 continue
-            if str(event.get("parent_event_id") or "") != str(found[1].get("event_id") or ""):
+            if str(event.get("parent_event_id") or "") != str(
+                found_judgement.get("event_id") or ""
+            ):
                 errors.append(
                     f"stage {stage}: the risk acceptance does not name the verdict it "
-                    f"overrides (last verdict: {found[1].get('event_id')})"
+                    f"overrides (last verdict: {found_judgement.get('event_id')})"
                 )
         if event_type == "TASK_DONE" and task:
             found = verdicts.get((stage, str(task)))

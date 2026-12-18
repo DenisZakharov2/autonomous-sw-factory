@@ -7,6 +7,7 @@ directories portable across filesystems.
 """
 from __future__ import annotations
 
+import contextlib
 import errno
 import os
 import re
@@ -178,10 +179,8 @@ def write_bytes_nofollow(path: Path, data: bytes, *, append: bool = False) -> No
                             raise JournalError(f"refusing to rename {path}: {exc}") from exc
                     finally:
                         if not renamed:
-                            try:
+                            with contextlib.suppress(OSError):
                                 os.unlink(tmp_name, dir_fd=current_fd)
-                            except OSError:
-                                pass
             else:
                 # Directory component: open with O_NOFOLLOW|O_DIRECTORY
                 try:

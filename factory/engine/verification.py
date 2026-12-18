@@ -146,7 +146,7 @@ def verification_is_stale(  # noqa: C901
         elif str(event.get("stage") or "") != stage_id or event.get("task_id"):
             continue
         event_type = str(event.get("event_type") or "")
-        if event_type == "VETO":
+        if event_type in {"VETO", "REWORK", "STAGE_RESET", "TASK_RESET"}:
             return True
         if event_type == "GATE_DECISION" and (event.get("verdict") or {}).get("status") in {
             "FAIL", "BLOCKED", "NEEDS_HUMAN"
@@ -444,7 +444,7 @@ def _latest_judgement(
     bytes?" answerable from the journal alone.
     """
     for event in reversed(events):
-        if event.get("event_type") not in {"VERIFY", "REWORK"}:
+        if event.get("event_type") not in {"VERIFY", "REWORK", "TASK_RESET"}:
             continue
         if in_verdict_scope(event, stage_id=stage_id, task_id=task_id):
             return event

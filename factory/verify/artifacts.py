@@ -86,7 +86,9 @@ def artifact_integrity_errors(  # noqa: C901
 
     errors: list[str] = []
     root_paths = [
-        str(spec["path"]) for spec in load_artifacts()["artifacts"].values() if spec.get("root")
+        str(spec["path"])
+        for spec in load_artifacts(state.get("mode"))["artifacts"].values()
+        if spec.get("root")
     ]
     groups: list[tuple[str, list[dict[str, Any]]]] = []
     for stage, status in state["stage_status"].items():
@@ -119,33 +121,36 @@ def artifact_integrity_errors(  # noqa: C901
     # file left behind by a rejected task still fails against its accepted
     # predecessor.
     checked = {id(entry) for _, entries in groups for entry in entries}
+    bound_paths = {
+        str(entry.get("path", ""))
+        for _, entries in groups
+        for entry in entries
+        if isinstance(entry, dict) and entry.get("path")
+    }
     latest: dict[str, dict[str, Any]] = {}
+    rerecords: dict[str, list[dict[str, Any]]] = {}
+    # Single chronological pass: whichever of a checked record or ARTIFACT_RERECORD
+    # appeared later in the journal binds the path.
     for event in events:
         artifacts = event.get("artifacts") or []
         if not isinstance(artifacts, list):
             continue
+        if event.get("event_type") == "ARTIFACT_RERECORD":
+            label = f"re-record {event.get('stage')}"
+            if event.get("task_id"):
+                label += f"/{event.get('task_id')}"
+            for item in artifacts:
+                if not isinstance(item, dict):
+                    continue
+                path = str(item.get("path", ""))
+                if path not in bound_paths:
+                    continue
+                latest[path] = item
+                rerecords.setdefault(label, []).append(item)
+            continue
         for item in artifacts:
             if id(item) in checked:
                 latest[str(item.get("path", ""))] = item
-
-    # A re-record is an owner's explicit act, so it wins over the hash a gate
-    # or a task bound earlier — but only for paths that something accepted or
-    # submitted is bound to.  Everything written after it is tampering again.
-    rerecords: dict[str, list[dict[str, Any]]] = {}
-    for event in events:
-        if event.get("event_type") != "ARTIFACT_RERECORD":
-            continue
-        label = f"re-record {event.get('stage')}"
-        if event.get("task_id"):
-            label += f"/{event.get('task_id')}"
-        for item in event.get("artifacts") or []:
-            if not isinstance(item, dict):
-                continue
-            path = str(item.get("path", ""))
-            if path not in latest:
-                continue
-            latest[path] = item
-            rerecords.setdefault(label, []).append(item)
 
     for label, entries in groups:
         errors.extend(_check_recorded_artifacts(run_dir, entries, label, root_paths, latest))

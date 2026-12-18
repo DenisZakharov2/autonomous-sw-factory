@@ -10,6 +10,8 @@ from __future__ import annotations
 import errno
 import os
 import re
+import secrets
+import threading
 from pathlib import Path
 
 from .errors import JournalError, RunError
@@ -99,7 +101,7 @@ def write_bytes_nofollow(path: Path, data: bytes, *, append: bool = False) -> No
                 f.write(data)
         else:
             # Write to temp then replace
-            tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+            tmp = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.{secrets.token_hex(4)}.tmp")
             with tmp.open("wb") as f:
                 f.write(data)
             os.replace(tmp, path)
@@ -107,15 +109,14 @@ def write_bytes_nofollow(path: Path, data: bytes, *, append: bool = False) -> No
 
     # Resolve the run root: the directory containing the path must be within
     # the run directory. We open the run root with O_DIRECTORY|O_NOFOLLOW.
-    run_root = _run_root_for_path(path)
+    abs_path = Path(os.path.abspath(path))
+    run_root = _run_root_for_path(abs_path)
     run_root_fd = os.open(run_root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    current_fd = run_root_fd
     try:
-        # Walk each component relative to run_root
-        rel_path = path.relative_to(run_root)
+        # Walk each component relative to run_root without pre-resolving leaf symlinks
+        rel_path = abs_path.relative_to(run_root)
         components = rel_path.parts
-
-        # Current directory fd, starting from run_root
-        current_fd = run_root_fd
 
         for i, component in enumerate(components):
             is_last = (i == len(components) - 1)
@@ -151,7 +152,7 @@ def write_bytes_nofollow(path: Path, data: bytes, *, append: bool = False) -> No
                             raise JournalError(f"refusing to write {path}: {exc}") from exc
 
                     # Now create temp file with O_NOFOLLOW|O_CREAT|O_EXCL in same dir
-                    tmp_name = f".{path.name}.{os.getpid()}.tmp"
+                    tmp_name = f".{component}.{os.getpid()}.{threading.get_ident()}.{secrets.token_hex(4)}.tmp"
                     flags = os.O_WRONLY | os.O_NOFOLLOW | os.O_CREAT | os.O_EXCL
                     try:
                         tmp_fd = os.open(tmp_name, flags, 0o644, dir_fd=current_fd)
@@ -161,17 +162,26 @@ def write_bytes_nofollow(path: Path, data: bytes, *, append: bool = False) -> No
                         if exc.errno == errno.EEXIST:
                             raise JournalError(f"temp file already exists (race?): {path}") from exc
                         raise JournalError(f"refusing to write {path}: {exc}") from exc
+                    renamed = False
                     try:
-                        _write_all(tmp_fd, data)
-                        os.fsync(tmp_fd)
-                    finally:
-                        os.close(tmp_fd)
+                        try:
+                            _write_all(tmp_fd, data)
+                            os.fsync(tmp_fd)
+                        finally:
+                            os.close(tmp_fd)
 
-                    # Atomic rename in the same directory
-                    try:
-                        os.rename(tmp_name, path.name, src_dir_fd=current_fd, dst_dir_fd=current_fd)
-                    except OSError as exc:
-                        raise JournalError(f"refusing to rename {path}: {exc}") from exc
+                        # Atomic rename in the same directory
+                        try:
+                            os.rename(tmp_name, component, src_dir_fd=current_fd, dst_dir_fd=current_fd)
+                            renamed = True
+                        except OSError as exc:
+                            raise JournalError(f"refusing to rename {path}: {exc}") from exc
+                    finally:
+                        if not renamed:
+                            try:
+                                os.unlink(tmp_name, dir_fd=current_fd)
+                            except OSError:
+                                pass
             else:
                 # Directory component: open with O_NOFOLLOW|O_DIRECTORY
                 try:
@@ -187,23 +197,25 @@ def write_bytes_nofollow(path: Path, data: bytes, *, append: bool = False) -> No
                     os.close(current_fd)
                 current_fd = next_fd
     finally:
+        if current_fd != run_root_fd:
+            os.close(current_fd)
         os.close(run_root_fd)
 
 
 def _run_root_for_path(path: Path) -> Path:
-    """Find the run root directory for a given path.
+    """Find the run root directory for a given path without resolving leaf symlinks.
 
     Assumes the path is inside a run directory (runs/<run_id>/...).
     """
-    resolved = path.resolve()
-    for parent in resolved.parents:
+    abs_path = Path(os.path.abspath(path))
+    for parent in abs_path.parents:
         if parent.name == "runs":
             # Parent of 'runs' is the runs root; the run dir is the child
             continue
         if parent.parent.name == "runs":
             return parent
     # Fallback: assume the grandparent is runs root
-    return resolved.parent.parent
+    return abs_path.parent.parent
 
 
 def safe_write_text(path: Path, text: str) -> None:

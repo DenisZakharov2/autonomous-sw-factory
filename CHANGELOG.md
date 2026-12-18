@@ -4,6 +4,33 @@ All notable changes are recorded here. From `1.0.0` the project follows Semantic
 
 ---
 
+## [1.0.48] — 2026-12-18
+
+Исправления по независимому аудиту v1.0.47 (8 атомарных патчей `autonomous-sw-factory-v1.0.47-security-patches`): критические баги ядра, уязвимости безопасности/изоляции, дефекты рантайма и ошибки CI/документации.
+
+### Исправлено
+
+- **Файловые пути (`factory/paths.py`):** закрытие directory FD при ошибках, потокобезопасные имена временных файлов, `unlink` при ошибке записи, отказ от раннего `.resolve()` до `O_NOFOLLOW`.
+- **Движок (`engine/gates.py`, `engine/core.py`):** устранена десинхронизация `blackbox.jsonl`/`state.json`, очистка частичных апрувов при `veto()` и `gate_reject()`, валидация пустого `reason` в `task_reset()`, переоткрытие задач промежуточных стадий в `_reset_rework_chain()`, исправлен сплит `<br>`.
+- **Верификация (`verify/core.py`, `verify/artifacts.py`, `engine/verification.py`):** смешанные гейты `["02-independent-verifier", "human"]`, полная привязка артефактов в `_binding_errors()` (решение обязано покрывать каждый принятый путь), сброс устаревших вердиктов после reset/veto/rework/reject, парсер 4-польных `default:` ACL в `getfacl`, хронологический порядок `ARTIFACT_RERECORD`; risk acceptance после эскалации по-прежнему называет переопределённый вердикт.
+- **Безопасность (`runtime/worktree.py`, `quarantine.py`, `backup.py`, `journal.py`):** валидация `task_id`, сохранение `/` у директорий и проверка симлинков до `.resolve()` при merge; запрет `__pycache__`, защита `.quarantine` и fail-closed дефолты; лимиты decompression bomb и потоковая распаковка бандлов; path-traversal проверка dict-артефактов и фикс пустого `{}` `state.json`.
+- **Изоляция (`runtime/root_helper.py`, `runtime/sandbox.py`, `runtime/isolation.py`, `credential_proxy.py`):** запрет перезаписи polkit-правила через беспарольный `pkexec`; разрешение пути до проверки `COMMAND_PREFIXES`; поддержка `aarch64` (`SYS_capset = 91`); `_write_all`; `--tmpfs` для `~/.hermes/{cache,logs,installs}` и проверка симлинков `HERMES_HOME_READ_ONLY`; проверка `host == upstream_host` и `settimeout`; удаление деструктивного `-m m::--x` из `setfacl` и таймаут `subprocess.run`.
+- **UI (`ui/server.py`, `ui/static/app.js`):** удалён `index.html` из `STATIC_FILES` (закрыт обход CSP/nonce через `/static/index.html` → 404), экранирование `esc()` в `innerHTML`-интерполяциях, санитизация HTTP 500, обработка `OSError` в SSE.
+- **Рантайм и CLI:** краш `TypeError` в `retrieval.py`; поддержка русского `Код возврата` в `reliability.py`; сабмит `per_pattern`-артефактов в `runtime/submit.py`; проверка симлинков до `.resolve()` в `replay.py`; `run_id` вместо `case["id"]` в `eval.py`; `run_lock` и обратный поиск в `checkpoint.py`; fail-closed `host_verify.py`; `KeyError` в `pipeline.py`; удаление жёстко заданного `"anony"` в `setup_executor.py`; чистка `warnings` в `doctor.py --strict-lock`.
+- **CI и документация:** убран дублирующий прогон `pytest` и неиспользуемый Rust из `.github/workflows/ci.yml`, добавлены `timeout-minutes`, `mktemp`, `integration` в `build.needs`; `LICENSE` добавлен в `Dockerfile`; удалён сторонний upstream `a6api666.top` из `factory/budget.yaml`; исправлены ссылка на `factory verify` в карточке верификатора, незакрытый code fence в `PIPELINE.md`, опечатки смешанных алфавитов и перевёрнутый порядок `verify`/`submit` в гайдах адаптеров.
+
+### Тесты
+
+- Обновлены тесты под новые безопасные контракты: `/static/index.html` → 404; `--tmpfs` для `~/.hermes/{cache,logs,installs}` (эфемерность, без persist на хосте); строгая валидация пути команды root-helper (`..`, несуществующий путь, префикс `/usr`/`/opt`); `doctor` для чужого проекта изолирован от состояния установленного root-helper.
+
+### Проверено
+
+- `python3 -m compileall -q factory/`, `node --check factory/ui/static/app.js`, `ruff check factory/ tests/`, `mypy` — чисто.
+- Полный локальный `pytest -q --timeout=180` — **845 passed, 1 skipped, 0 failed** (собрано 846; скип — probe-зависимый тест границы в окружении без рабочего `--unshare-net`), 2026-12-18.
+- `factory doctor` в CI/на чистой машине — `DOCTOR OK`; на машине с ранее установленным root-helper требуется переустановка helper'а (`factory setup-executor` с `sudo install`), чтобы снять hash mismatch.
+
+---
+
 ## [1.0.47] — 2026-12-17
 
 Исправления поверх v1.0.46 после проверки в целевой среде: sandbox bwrap больше не ломается на маске сокетов (`--ro-bind / /` заменён на отдельные ro-bind системных директорий), credential proxy allowlist дополнен `a6api666.top`, тест `test_sandbox_wraps_with_a_narrow_view` обновлён под новый формат маунтов. Дополнительно установлен `factory-root-helper` в `/usr/local/libexec` (polkit) — `factory doctor` → DOCTOR OK.

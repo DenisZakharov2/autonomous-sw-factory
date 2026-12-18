@@ -1,10 +1,10 @@
 # PROJECT_STATUS — снимок состояния проекта
 
-**Дата снимка:** 2026-12-17  \
-**Версия:** 1.0.47 (в main после мержа PR #30)  \
-**Коммит `main`:** `a755175` (`feat: observability - spans, structured logging extras, UI /health (v1.0.44) (#21)`)  \
-**Последний релиз:** [v1.0.46](https://github.com/DenisZakharov2/autonomous-sw-factory/releases/tag/v1.0.46)  \
-**Состояние репозитория:** v1.0.47 — исправления code review v1.0.45 (Critical C-1, P0 multi-approver и veto, High) плюс исправления sandbox bwrap и credential proxy allowlist. Ветка `fix/critical-p0-high` смержена и удалена.
+**Дата снимка:** 2026-12-18  \
+**Версия:** 1.0.48 (ветка `fix/security-and-core-audit`, PR готовится)  \
+**Коммит `main`:** `7083a43` (v1.0.47, merge PR #29)  \
+**Последний релиз:** [v1.0.47](https://github.com/DenisZakharov2/autonomous-sw-factory/releases/tag/v1.0.47)  \
+**Состояние репозитория:** v1.0.48 — 8 атомарных патчей независимого аудита v1.0.47 (пути, движок, верификация, безопасность worktree/quarantine/backup/journal, изоляция, UI, рантайм, CI/доки); удалён сторонний upstream `a6api666.top`.
 
 > Это снимок «как есть» на указанную дату. Плановый документ — `HANDOFF.md`, история изменений — `CHANGELOG.md`.
 
@@ -47,6 +47,7 @@
 
 | Версия | Что вошло |
 |---|---|
+| **1.0.48** | 8 атомарных патчей аудита v1.0.47: пути/движок/верификация/изоляция/UI/рантайм/CI/доки; удалён сторонний `a6api666.top`; тесты обновлены под безопасные контракты |
 | **1.0.47** | Исправления поверх v1.0.46: sandbox bwrap (ro-bind системных директорий вместо read-only корня), credential proxy allowlist `a6api666.top`, `factory-root-helper` установлен (polkit), тест маунтов обновлён |
 | **1.0.46** | Исправления code review: UI traversal+Host, multi-approver/PARTIAL, veto, JTI, root-helper, credential proxy + OpenCode, witness-граница, capability probe и fail-closed replay |
 | **1.0.45** | Hosted runtime: `Dockerfile` + `docker-compose.yml` (UI loopback-only, CLI за профилем `cli`), `docs/hosted-runtime.md`, 7 тестов |
@@ -81,10 +82,10 @@
 
 | Проверка | Результат |
 |---|---|
-| Локальный pytest | **806 passed, 29 skipped, 0 failed** (собрано 835; скипы — replay-тесты в VM без рабочего `--unshare-net`), 2026-12-17 |
+| Локальный pytest | **845 passed, 1 skipped, 0 failed** (собрано 846; скип — probe-зависимый тест границы в окружении без рабочего `--unshare-net`), 2026-12-18 |
 | Pytest из распакованного sdist | не перепроверялся после v1.0.33 |
 | Ruff | `ruff check factory/ tests/` — чисто |
-| Doctor | `factory doctor` → `DOCTOR OK` |
+| Doctor | в CI — `DOCTOR OK`; локально — только `root-helper hash mismatch` (установлен helper прошлой версии, требуется переустановка `factory setup-executor` с `sudo`) |
 | CI на PR #10 | run [47379334769](https://github.com/DenisZakharov2/autonomous-sw-factory/actions/runs/47379334769) — success, 13/13 |
 | CI на `main` | run [47380964842](https://github.com/DenisZakharov2/autonomous-sw-factory/actions/runs/47380964842) — success, 13/13 |
 | Открытые PR | 0 |

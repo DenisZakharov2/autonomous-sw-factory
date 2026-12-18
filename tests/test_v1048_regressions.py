@@ -30,12 +30,14 @@ def test_install_policy_is_idempotent_over_identical_rule_via_pkexec(tmp_path, m
 
     rule = tmp_path / "49-factory-root-helper.rules"
     expected = root_helper.POLKIT_RULE_TEMPLATE % "anony"
-    rule.write_text(expected, encoding="utf-8")
+    # Write exact bytes: on Windows text mode would turn \n into \r\n, while
+    # the helper compares the installed policy byte-for-byte.
+    rule.write_bytes(expected.encode("utf-8"))
     monkeypatch.setattr(root_helper, "POLKIT_RULE_PATH", rule)
     monkeypatch.setenv("PKEXEC_UID", "1000")
 
     root_helper._install_policy("anony")
-    assert rule.read_text(encoding="utf-8") == expected
+    assert rule.read_bytes() == expected.encode("utf-8")
 
 
 def test_quarantine_hash_rejects_pycache(tmp_path):

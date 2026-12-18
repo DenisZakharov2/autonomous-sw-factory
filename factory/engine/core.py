@@ -169,7 +169,9 @@ def _reset_rework_chain(
         gate["decided_by"] = None
         gate["decided_at"] = None
         gate["evidence"] = []
-    _reopen_stage_tasks(state, target_id)
+    for stage in pipeline["stages"]:
+        if target["order"] <= stage["order"] <= from_stage["order"]:
+            _reopen_stage_tasks(state, stage["id"])
 
 
 def _validate_plan_graph(tasks: list[dict[str, Any]], mode_roles: list[str]) -> None:  # noqa: C901
@@ -233,7 +235,7 @@ def _prepare_plan(run_dir: Path, state: dict[str, Any]) -> list[dict[str, Any]]:
                 "reqs": re.findall(r"REQ-[A-Z0-9-]+", cells[2]),
                 "deps": re.findall(r"TASK-[A-Z0-9-]+", cells[3]),
                 "allowed_files": [
-                    item.strip().strip("`") for item in re.split(r"[,<]", cells[4]) if item.strip()
+                    item.strip().strip("`") for item in re.split(r",|<br\s*/?>", cells[4], flags=re.IGNORECASE) if item.strip()
                 ],
                 "status": "pending",
                 "attempts": 0,

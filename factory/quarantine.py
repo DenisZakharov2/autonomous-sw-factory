@@ -37,7 +37,7 @@ REJECT_AND_PURGE = "REJECT_AND_PURGE"
 # before a scan is spent, with a message that says what to fix. Locks with
 # any other historical format no longer validate — rewrite the approver to
 # one of the two forms above.
-APPROVED_BY_RE = re.compile(r"^(human:[a-zA-Z0-9_-]+|auto:skillspector)$")
+APPROVED_BY_RE = re.compile(r"\A(human:[a-zA-Z0-9_-]+|auto:skillspector)\Z")
 
 
 def validate_approved_by(approved_by: str) -> str:
@@ -157,7 +157,9 @@ def hash_skill_dir(path: Path) -> str:
     for item in path.rglob("*"):
         if item.is_symlink():
             raise QuarantineError(f"symlink forbidden in skill directory: {item}")
-        if item.is_file() and "__pycache__" not in item.parts:
+        if "__pycache__" in item.parts:
+            raise QuarantineError(f"__pycache__ is forbidden in skill directory: {item}")
+        if item.is_file():
             files.append(item)
     files.sort(key=lambda item: item.relative_to(path).as_posix())
     if not files:
@@ -266,8 +268,8 @@ def verify_lock(path: Path, skills_root: Path | None = None) -> list[str]:
         )
         safe_ok = (
             rec == "SAFE"
-            and scanner.get("severity", "LOW") == "LOW"
-            and float(scanner.get("coverage_percent", 100.0)) >= 95.0
+            and scanner.get("severity", "CRITICAL") == "LOW"
+            and float(scanner.get("coverage_percent", 0.0)) >= 95.0
         )
         if not scanner.get("is_complete") or not (safe_ok or human_ok):
             errors.append(f"{entry.get('name')}: not approved by a complete SAFE scan")
@@ -286,13 +288,15 @@ def remove_lock_entry(path: Path, name: str) -> None:
 
 
 def purge_quarantined_skill(skill_dir: Path) -> bool:
-    """Delete a rejected skill only when it lives inside the quarantine area."""
-    parts = set(skill_dir.resolve().parts)
-    if ".quarantine" not in parts:
+    """Delete a rejected skill only when it is a strict child of a .quarantine dir."""
+    if skill_dir.is_symlink():
+        return False
+    resolved = skill_dir.resolve()
+    if resolved.name == ".quarantine" or ".quarantine" not in resolved.parent.parts:
         return False
     import shutil
 
-    shutil.rmtree(skill_dir, ignore_errors=True)
+    shutil.rmtree(resolved, ignore_errors=True)
     return True
 
 

@@ -175,6 +175,15 @@ def _normalise_artifacts(run_dir: Path, artifacts: Iterable[str | dict[str, Any]
             if not path:
                 raise JournalError("artifact object must contain path")
             if "sha256" in item and "bytes" in item:
+                candidate = Path(path)
+                if not candidate.is_absolute():
+                    candidate = run_dir / candidate
+                if ".." in Path(path).parts:
+                    raise JournalError(f"artifact path must not contain '..': {path!r}")
+                try:
+                    ensure_within(candidate, run_dir)
+                except Exception as exc:
+                    raise JournalError(str(exc)) from exc
                 entry = {"path": path, "sha256": str(item["sha256"]), "bytes": int(item["bytes"])}
                 if item.get("old_sha256"):
                     entry["old_sha256"] = str(item["old_sha256"])
@@ -518,16 +527,21 @@ def verify_chain(log_path: Path, state_path: Path | None = None) -> list[str]:  
             errors.append(f"{label}: hash mismatch")
         prev_hash = str(recorded)
     if state_path is not None and state_path.exists():
+        state_loaded = False
+        state: Any = None
         try:
             state = json.loads(state_path.read_text(encoding="utf-8"))
+            state_loaded = True
         except json.JSONDecodeError as exc:
             errors.append(f"state.json: invalid JSON: {exc}")
-            state = {}
-        if state:
-            if state.get("last_event_hash") != prev_hash:
-                errors.append("state.json: last_event_hash does not match the journal head")
-            if state.get("event_count") != len(events):
-                errors.append("state.json: event_count does not match the journal length")
+        if state_loaded:
+            if not isinstance(state, dict):
+                errors.append("state.json: must be a JSON object")
+            else:
+                if state.get("last_event_hash") != prev_hash:
+                    errors.append("state.json: last_event_hash does not match the journal head")
+                if state.get("event_count") != len(events):
+                    errors.append("state.json: event_count does not match the journal length")
     return errors
 
 

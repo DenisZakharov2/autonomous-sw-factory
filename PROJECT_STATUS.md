@@ -1,10 +1,10 @@
 # PROJECT_STATUS — снимок состояния проекта
 
 **Дата снимка:** 2026-12-18  \
-**Версия:** 1.0.48 (ветка `fix/security-and-core-audit`, PR готовится)  \
-**Коммит `main`:** `7083a43` (v1.0.47, merge PR #29)  \
-**Последний релиз:** [v1.0.47](https://github.com/DenisZakharov2/autonomous-sw-factory/releases/tag/v1.0.47)  \
-**Состояние репозитория:** v1.0.48 — 8 атомарных патчей независимого аудита v1.0.47 (пути, движок, верификация, безопасность worktree/quarantine/backup/journal, изоляция, UI, рантайм, CI/доки); удалён сторонний upstream `a6api666.top`.
+**Версия:** 1.0.49 (ветка `fix/v1049-edge-cases`, PR готовится)  \
+**Коммит `main`:** `aeb3239` (v1.0.48 + исправление brownfield-схемы, merge PR #32)  \
+**Последний релиз:** [v1.0.48](https://github.com/DenisZakharov2/autonomous-sw-factory/releases/tag/v1.0.48)  \
+**Состояние репозитория:** v1.0.49 — закрыты два edge case после v1.0.48: `RISK_ACCEPTANCE` не может ссылаться на вердикт, отменённый `STAGE_RESET`/`VETO`; `_install_policy` отклоняет битый симлинк через `lexists`.
 
 > Это снимок «как есть» на указанную дату. Плановый документ — `HANDOFF.md`, история изменений — `CHANGELOG.md`.
 
@@ -47,6 +47,7 @@
 
 | Версия | Что вошло |
 |---|---|
+| **1.0.49** | Edge cases после v1.0.48: очистка `judgements` при `STAGE_RESET`/`VETO`; `_install_policy` отклоняет dangling-симлинк; 3 регрессионных теста |
 | **1.0.48** | 8 атомарных патчей аудита v1.0.47: пути/движок/верификация/изоляция/UI/рантайм/CI/доки; удалён сторонний `a6api666.top`; тесты обновлены под безопасные контракты |
 | **1.0.47** | Исправления поверх v1.0.46: sandbox bwrap (ro-bind системных директорий вместо read-only корня), credential proxy allowlist `a6api666.top`, `factory-root-helper` установлен (polkit), тест маунтов обновлён |
 | **1.0.46** | Исправления code review: UI traversal+Host, multi-approver/PARTIAL, veto, JTI, root-helper, credential proxy + OpenCode, witness-граница, capability probe и fail-closed replay |
@@ -82,7 +83,7 @@
 
 | Проверка | Результат |
 |---|---|
-| Локальный pytest | **846 passed, 1 skipped, 0 failed** (собрано 847; скип — probe-зависимый тест границы в окружении без рабочего `--unshare-net`), 2026-12-18 |
+| Локальный pytest | **849 passed, 1 skipped, 0 failed** (собрано 850; скип — probe-зависимый тест границы в окружении без рабочего `--unshare-net`), 2026-12-18 |
 | Pytest из распакованного sdist | не перепроверялся после v1.0.33 |
 | Ruff | `ruff check factory/ tests/` — чисто |
 | Doctor | в CI — `DOCTOR OK`; локально — только `root-helper hash mismatch` (установлен helper прошлой версии, требуется переустановка `factory setup-executor` с `sudo`) |

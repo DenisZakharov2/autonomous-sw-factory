@@ -4,6 +4,26 @@ All notable changes are recorded here. From `1.0.0` the project follows Semantic
 
 ---
 
+## [1.0.49] — 2026-12-18
+
+Два edge case, закрытых после релиза v1.0.48.
+
+### Исправлено
+
+- **Верификация (`factory/verify/core.py`):** `judgements` очищается при `STAGE_RESET` и `VETO`, поэтому `RISK_ACCEPTANCE` больше не может сослаться на вердикт, отменённый сбросом стадии или вето. При отклоняющем `GATE_DECISION` история сохраняется: эскалация по-прежнему может назвать переопределённый вердикт.
+- **Root-helper (`factory/runtime/root_helper.py`):** проверка `PKEXEC_UID` использует `os.path.lexists`, поэтому битый (dangling) симлинк на polkit-правило больше не обходит защиту от перезаписи. Поведение остаётся fail-closed.
+
+### Тесты
+
+- Добавлены регрессии для `RISK_ACCEPTANCE` после `STAGE_RESET` и `VETO`, а также для битого симлинка в `_install_policy`.
+
+### Проверено
+
+- `python3 -m compileall -q factory/`, `node --check factory/ui/static/app.js`, `ruff check factory/ tests/`, `mypy` — чисто.
+- Полный локальный `pytest -q --timeout=180` — **849 passed, 1 skipped, 0 failed** (собрано 850; скип — probe-зависимый тест границы в окружении без рабочего `--unshare-net`), 2026-12-18.
+
+---
+
 ## [1.0.48] — 2026-12-18
 
 Исправления по независимому аудиту v1.0.47 (8 атомарных патчей `autonomous-sw-factory-v1.0.47-security-patches`): критические баги ядра, уязвимости безопасности/изоляции, дефекты рантайма и ошибки CI/документации.

@@ -318,7 +318,7 @@ function renderPortfolioSummary(data) {
   const blocked = rows.filter((r) => r.status === "blocked").length;
   const complete = rows.filter((r) => r.status === "complete").length;
   const chip = (label, value, cls) =>
-    `<span class="pf-chip"><span class="muted">${label}</span> <b>${value}</b></span>`;
+    `<span class="pf-chip"><span class="muted">${esc(label)}</span> <b>${esc(value)}</b></span>`;
   box.hidden = false;
   box.innerHTML =
     chip("всего", summary.total_runs ?? rows.length) +
@@ -544,7 +544,7 @@ function renderTasks(data) {
         <td class="mono wrap" style="max-width:150px">${esc(task.owner)}</td>
         <td class="reqs">${(task.reqs || []).map((r) => `<span class="tag">${esc(r)}</span>`).join("")}</td>
         <td><span class="badge ${st.cls}"><span class="ico">${st.ico}</span><span>${esc(st.label)}</span></span></td>
-        <td class="mono num">${task.attempts}</td>
+        <td class="mono num">${esc(task.attempts)}</td>
         <td class="mono muted">${task.lease ? esc(String(task.lease).slice(0, 16)) : "—"}</td>
         <td class="wrap">${reasons || '<span class="muted">—</span>'}</td>
         <td class="wrap" style="max-width:260px"><span class="tags">${shown}${more}</span>${files.length ? `<span class="muted" title="${esc(files.join("\n"))}">ⓘ</span>` : ""}</td></tr>`;
@@ -606,7 +606,7 @@ function renderMetrics(data) {
   const minutes = (value) => (value == null ? "не измерено" : `${Number(value).toFixed(1)} мин`);
   const usd = (value) => (value == null ? "не измерено" : `$${Number(value).toFixed(2)}`);
   const reasons = (metrics.top_reject_reasons || []).slice(0, 3)
-    .map((row) => `${esc(row.reason_code)} × ${row.count}`).join("<br>") || "нет отказов";
+    .map((row) => `${esc(row.reason_code)} × ${esc(row.count)}`).join("<br>") || "нет отказов";
   const cells = [
     ["первый проход", pct(metrics.first_pass_rate)],
     ["переделки", pct(metrics.rework_rate)],
@@ -688,7 +688,7 @@ function renderTimeseries(data) {
 
   // Build tabs
   const tabsHtml = metrics.map(m => `
-    <button class="btn${m === currentMetric ? " primary" : ""}" data-ts-metric="${m}" style="flex:1">${metricLabels[m] || m}</button>
+    <button class="btn${m === currentMetric ? " primary" : ""}" data-ts-metric="${esc(m)}" style="flex:1">${esc(metricLabels[m] || m)}</button>
   `).join("");
 
   // Build bucket selector
@@ -1782,7 +1782,7 @@ function renderCompareTimeseries(data) {
   const total = series[0].points.length + series[1].points.length;
 
   const tabsHtml = metrics.map(m => `
-    <button class="btn${m === currentMetric ? " primary" : ""}" data-cmp-ts-metric="${m}" style="flex:1">${TS_METRIC_LABELS[m] || m}</button>
+    <button class="btn${m === currentMetric ? " primary" : ""}" data-cmp-ts-metric="${esc(m)}" style="flex:1">${esc(TS_METRIC_LABELS[m] || m)}</button>
   `).join("");
   const buckets = ["stage", "event", "minute"];
   const bucketHtml = buckets.map(b => `

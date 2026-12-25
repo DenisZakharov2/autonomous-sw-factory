@@ -304,7 +304,7 @@ def test_gate_reject_and_reset_cycle(nano_run):
     token2 = make_approval_token(
         key=b"a" * 32,
         run_id="run-01",
-        subject="gate_s00",
+        subject="s00_intake",
         approver="human:reviewer",
         action="reset",
     )
@@ -334,7 +334,7 @@ def test_gate_reject_and_reset_cycle(nano_run):
     token4 = make_approval_token(
         key=b"a" * 32,
         run_id="run-01",
-        subject="gate_s00",
+        subject="s00_intake",
         approver="human:reviewer",
         action="reset",
     )

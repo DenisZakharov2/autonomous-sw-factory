@@ -683,7 +683,11 @@ def _declared_test_writable_errors(
     if not rows:
         return []
     allowed: dict[str, list[str]] = {
-        cells[0]: [item.strip().strip("`") for item in re.split(r"[,<]", cells[4]) if item.strip()]
+        cells[0]: [
+            item.strip().strip("`")
+            for item in re.split(r",|<br\s*/?>", cells[4], flags=re.IGNORECASE)
+            if item.strip()
+        ]
         for cells in rows
     }
     errors: list[str] = []
@@ -716,7 +720,7 @@ def validate_plan(run_dir: Path) -> list[str]:
     covered = extract_req_ids(plan.read_text(encoding="utf-8"))
     errors = [f"plan.md does not cover {req}" for req in sorted(reqs - covered)]
     for cells in plan_rows(run_dir):
-        for entry in re.split(r"[,<]", cells[4]):
+        for entry in re.split(r",|<br\s*/?>", cells[4], flags=re.IGNORECASE):
             entry = entry.strip().strip("`")
             if not entry:
                 continue

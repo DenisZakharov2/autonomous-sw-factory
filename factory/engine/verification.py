@@ -215,7 +215,7 @@ def _record_verification_locked(
             stage_spec = find_stage(load_pipeline(), stage_id)
         except RunError:
             stage_spec = {}
-        accepts_code = any(
+        accepts_code = stage_id == "s5_acceptance" or any(
             str(item) in {"product_src", "product_tests"}
             for item in stage_spec.get("artifacts") or []
         )
@@ -487,6 +487,15 @@ def _verdict_is_fresh(
         # against.  A producer that changed the work without submitting it is
         # caught by the artifact hashes instead.
         return True
+    try:
+        mode = str(load_state(run_dir).get("mode") or "") or None
+    except Exception:
+        mode = None
+    root_paths = [
+        str(spec["path"])
+        for spec in load_artifacts(mode)["artifacts"].values()
+        if spec.get("root")
+    ]
     relative = _relative(run_dir, report_path)
     recorded_report = ""
     moved = False
@@ -497,7 +506,7 @@ def _verdict_is_fresh(
         if path == relative:
             recorded_report = str(item.get("sha256") or "")
             continue
-        target = resolve_recorded_path(run_dir, path)
+        target = resolve_recorded_path(run_dir, path, root_paths=root_paths)
         try:
             current = sha256_dir(target) if path.endswith("/") else sha256_file(target)
         except (OSError, ConfigError):

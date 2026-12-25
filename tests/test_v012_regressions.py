@@ -348,7 +348,7 @@ def test_stage_reset_unblocks_and_preserves_attempts(nano_run, monkeypatch):
         token = _approval_token(key, "run-01", "gate_s00", "human:denis", "reject")
         gate_reject("run-01", gate_id="gate_s00", approver="human:denis",
                     evidence=[f"reject {attempt}"], root=run.parent, approval_token=token)
-    token = _approval_token(key, "run-01", "gate_s00", "human:denis", "reset")
+    token = _approval_token(key, "run-01", "s00_intake", "human:denis", "reset")
     stage_reset("run-01", stage_id="s00_intake", approver="human:denis",
                 reason="Retry with a better brief", root=run.parent, approval_token=token)
     state = load_state(run)

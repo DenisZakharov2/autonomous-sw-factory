@@ -217,6 +217,28 @@ def _merge_plugin(pipeline: dict[str, Any], plugin: dict[str, Any]) -> None:
                 stage["roles"].append(role_id)
 
 
+def plugin_role_cards(root: Path | None = None) -> dict[str, Path]:
+    """Map plugin role_id -> card Path for all valid discovered plugins."""
+    cards: dict[str, Path] = {}
+    for plugin in discover_plugins(root):
+        for role in plugin["roles"]:
+            cards[str(role["id"])] = Path(role["card"])
+    return cards
+
+
+def resolve_role_card(role_id: str, *, root: Path | None = None) -> Path | None:
+    """Resolve a role card path across builtin roles and installed plugins."""
+    from .config import PACKAGE_ROOT
+
+    builtin = PACKAGE_ROOT / "roles" / f"{role_id}.md"
+    if builtin.is_file():
+        return builtin
+    try:
+        return plugin_role_cards(root).get(role_id)
+    except ConfigError:
+        return None
+
+
 def apply_plugins(pipeline: dict[str, Any], root: Path | None = None) -> dict[str, Any]:
     """Merge every discovered plugin into the pipeline dict (in place)."""
     plugins = discover_plugins(root)

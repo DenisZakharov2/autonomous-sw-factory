@@ -139,37 +139,33 @@ def validate_against_schema(instance: Any, schema_name: str, label: str) -> None
 # The validated pipeline and the validated artifact registry, keyed by the
 # file's identity, the plugins fingerprint and the mode.
 _PIPELINE_CACHE: OrderedDict[Any, dict[str, Any]] = OrderedDict()
-_ARTIFACTS_CACHE: OrderedDict[tuple[tuple[str, int, int], str | None], dict[str, Any]] = (
-    OrderedDict()
-)
+_ARTIFACTS_CACHE: OrderedDict[Any, dict[str, Any]] = OrderedDict()
 
 
 def _normalize_gate(gate: dict[str, Any]) -> dict[str, Any]:
     """Normalize gate configuration to support both old and new formats.
-    
+
     Old format: {"id": "...", "approver": "human", "blocking": true, "evidence": [...]}
     New format: {"id": "...", "approvers": [...], "required_approvals": 2, "blocking": true, "evidence": [...]}
     """
     gate_id = gate["id"]
     if "approvers" in gate:
-        # New format
         approvers = gate["approvers"]
         required = gate.get("required_approvals", len(approvers))
-        return {
-            "id": gate_id,
-            "approvers": approvers,
-            "required_approvals": required,
-            "blocking": gate["blocking"],
-            "evidence": gate["evidence"],
-        }
-    # Old format (backward compatibility)
-    return {
+    else:
+        approvers = [gate["approver"]]
+        required = 1
+    normalized: dict[str, Any] = {
         "id": gate_id,
-        "approvers": [gate["approver"]],
-        "required_approvals": 1,
+        "approvers": approvers,
+        "required_approvals": required,
         "blocking": gate["blocking"],
         "evidence": gate["evidence"],
     }
+    for optional in ("external_webhook", "approval_ttl_seconds"):
+        if optional in gate:
+            normalized[optional] = gate[optional]
+    return normalized
 
 
 def load_pipeline() -> dict[str, Any]:
@@ -195,7 +191,17 @@ def load_pipeline() -> dict[str, Any]:
 
 def load_artifacts(mode: str | None = None) -> dict[str, Any]:  # noqa: C901
     path = PACKAGE_ROOT / "artifacts.yaml"
-    cache_key = (_file_key(path), mode)
+    if mode is not None:
+        from .plugins import plugins_fingerprint
+
+        cache_key: Any = (
+            _file_key(path),
+            mode,
+            _file_key(PACKAGE_ROOT / "pipeline.yaml"),
+            plugins_fingerprint(),
+        )
+    else:
+        cache_key = (_file_key(path), None)
     cached = _ARTIFACTS_CACHE.get(cache_key)
     if cached is not None:
         return copy.deepcopy(cached)

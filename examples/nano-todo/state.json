@@ -3,6 +3,7 @@
   "run_id": "nano-todo",
   "mode": "nano",
   "verification_policy": "role",
+  "autonomy_level": "strict",
   "current_stage": null,
   "stage_status": {
     "s_in": "accepted",
@@ -30,17 +31,19 @@
         {
           "approver": "system",
           "action": "approve",
-          "at": "2026-12-02T20:55:47Z",
+          "at": "2026-12-25T12:39:10Z",
           "jti": null
         }
       ],
       "rejections": [],
       "decided_by": "system:greenfield",
-      "decided_at": "2026-12-02T20:55:47Z",
+      "decided_at": "2026-12-25T12:39:10Z",
       "evidence": [
         "greenfield mode: s_in not applicable"
       ],
-      "attempts": 0
+      "attempts": 0,
+      "external_webhook": null,
+      "approval_ttl_seconds": null
     },
     "gate_s00": {
       "status": "approved",
@@ -52,17 +55,19 @@
         {
           "approver": "human:example",
           "action": "approve",
-          "at": "2026-12-02T20:55:48Z",
-          "jti": "Y3goJNb2Opz7YtM8EbbQRg"
+          "at": "2026-12-25T12:39:12Z",
+          "jti": "Nvm7qswKHWe4682-1nUNNg"
         }
       ],
       "rejections": [],
       "decided_by": "human:example",
-      "decided_at": "2026-12-02T20:55:48Z",
+      "decided_at": "2026-12-25T12:39:12Z",
       "evidence": [
         "interview accepted"
       ],
-      "attempts": 0
+      "attempts": 0,
+      "external_webhook": null,
+      "approval_ttl_seconds": null
     },
     "gate_s0": {
       "status": "approved",
@@ -74,17 +79,19 @@
         {
           "approver": "human:example",
           "action": "approve",
-          "at": "2026-12-02T20:55:48Z",
-          "jti": "3ZDYtWlLlt-knFepe1RL5g"
+          "at": "2026-12-25T12:39:12Z",
+          "jti": "AHmngyEW3yyCSyJSOCtn3Q"
         }
       ],
       "rejections": [],
       "decided_by": "human:example",
-      "decided_at": "2026-12-02T20:55:48Z",
+      "decided_at": "2026-12-25T12:39:12Z",
       "evidence": [
         "vision accepted"
       ],
-      "attempts": 0
+      "attempts": 0,
+      "external_webhook": null,
+      "approval_ttl_seconds": null
     },
     "gate_s1": {
       "status": "approved",
@@ -96,17 +103,19 @@
         {
           "approver": "human:example",
           "action": "approve",
-          "at": "2026-12-02T20:55:48Z",
-          "jti": "O2065M-G3MAvuDPYl3813g"
+          "at": "2026-12-25T12:39:13Z",
+          "jti": "RVFvWy3g_rEYv-0wBoac3Q"
         }
       ],
       "rejections": [],
       "decided_by": "human:example",
-      "decided_at": "2026-12-02T20:55:48Z",
+      "decided_at": "2026-12-25T12:39:13Z",
       "evidence": [
         "spec-human approved"
       ],
-      "attempts": 0
+      "attempts": 0,
+      "external_webhook": null,
+      "approval_ttl_seconds": null
     },
     "gate_s15": {
       "status": "approved",
@@ -118,18 +127,20 @@
         {
           "approver": "02-independent-verifier",
           "action": "approve",
-          "at": "2026-12-02T20:55:48Z",
+          "at": "2026-12-25T12:39:14Z",
           "jti": null
         }
       ],
       "rejections": [],
       "decided_by": "02-independent-verifier",
-      "decided_at": "2026-12-02T20:55:48Z",
+      "decided_at": "2026-12-25T12:39:14Z",
       "evidence": [
         "no external skills",
         "VERIFY EVT-000010"
       ],
-      "attempts": 0
+      "attempts": 0,
+      "external_webhook": null,
+      "approval_ttl_seconds": null
     },
     "gate_s2": {
       "status": "approved",
@@ -141,18 +152,20 @@
         {
           "approver": "02-independent-verifier",
           "action": "approve",
-          "at": "2026-12-02T20:55:48Z",
+          "at": "2026-12-25T12:39:16Z",
           "jti": null
         }
       ],
       "rejections": [],
       "decided_by": "02-independent-verifier",
-      "decided_at": "2026-12-02T20:55:48Z",
+      "decided_at": "2026-12-25T12:39:16Z",
       "evidence": [
         "architecture frozen",
         "VERIFY EVT-000014"
       ],
-      "attempts": 0
+      "attempts": 0,
+      "external_webhook": null,
+      "approval_ttl_seconds": null
     },
     "gate_s3": {
       "status": "approved",
@@ -164,18 +177,20 @@
         {
           "approver": "02-independent-verifier",
           "action": "approve",
-          "at": "2026-12-02T20:55:49Z",
+          "at": "2026-12-25T12:39:17Z",
           "jti": null
         }
       ],
       "rejections": [],
       "decided_by": "02-independent-verifier",
-      "decided_at": "2026-12-02T20:55:49Z",
+      "decided_at": "2026-12-25T12:39:17Z",
       "evidence": [
         "plan imported",
         "VERIFY EVT-000018"
       ],
-      "attempts": 0
+      "attempts": 0,
+      "external_webhook": null,
+      "approval_ttl_seconds": null
     },
     "gate_s4": {
       "status": "approved",
@@ -187,18 +202,20 @@
         {
           "approver": "02-independent-verifier",
           "action": "approve",
-          "at": "2026-12-02T20:55:50Z",
+          "at": "2026-12-25T12:39:22Z",
           "jti": null
         }
       ],
       "rejections": [],
       "decided_by": "02-independent-verifier",
-      "decided_at": "2026-12-02T20:55:50Z",
+      "decided_at": "2026-12-25T12:39:22Z",
       "evidence": [
         "all tasks accepted",
         "VERIFY EVT-000032"
       ],
-      "attempts": 0
+      "attempts": 0,
+      "external_webhook": null,
+      "approval_ttl_seconds": null
     },
     "gate_s5": {
       "status": "approved",
@@ -210,18 +227,20 @@
         {
           "approver": "02-independent-verifier",
           "action": "approve",
-          "at": "2026-12-02T20:55:50Z",
+          "at": "2026-12-25T12:39:23Z",
           "jti": null
         }
       ],
       "rejections": [],
       "decided_by": "02-independent-verifier",
-      "decided_at": "2026-12-02T20:55:50Z",
+      "decided_at": "2026-12-25T12:39:23Z",
       "evidence": [
         "100% PASS",
         "VERIFY EVT-000036"
       ],
-      "attempts": 0
+      "attempts": 0,
+      "external_webhook": null,
+      "approval_ttl_seconds": null
     },
     "gate_s6": {
       "status": "approved",
@@ -233,18 +252,20 @@
         {
           "approver": "02-independent-verifier",
           "action": "approve",
-          "at": "2026-12-02T20:55:50Z",
+          "at": "2026-12-25T12:39:23Z",
           "jti": null
         }
       ],
       "rejections": [],
       "decided_by": "02-independent-verifier",
-      "decided_at": "2026-12-02T20:55:50Z",
+      "decided_at": "2026-12-25T12:39:23Z",
       "evidence": [
         "no Critical/High",
         "VERIFY EVT-000040"
       ],
-      "attempts": 0
+      "attempts": 0,
+      "external_webhook": null,
+      "approval_ttl_seconds": null
     },
     "gate_s7": {
       "status": "approved",
@@ -256,17 +277,19 @@
         {
           "approver": "human:example",
           "action": "approve",
-          "at": "2026-12-02T20:55:51Z",
-          "jti": "CILPFA1rdAj9n_mjXMF75g"
+          "at": "2026-12-25T12:39:23Z",
+          "jti": "7rWY8uHczvhmUppC6jgIGg"
         }
       ],
       "rejections": [],
       "decided_by": "human:example",
-      "decided_at": "2026-12-02T20:55:51Z",
+      "decided_at": "2026-12-25T12:39:23Z",
       "evidence": [
         "rollback drill passed"
       ],
-      "attempts": 0
+      "attempts": 0,
+      "external_webhook": null,
+      "approval_ttl_seconds": null
     },
     "gate_s8": {
       "status": "approved",
@@ -278,18 +301,20 @@
         {
           "approver": "02-independent-verifier",
           "action": "approve",
-          "at": "2026-12-02T20:55:51Z",
+          "at": "2026-12-25T12:39:24Z",
           "jti": null
         }
       ],
       "rejections": [],
       "decided_by": "02-independent-verifier",
-      "decided_at": "2026-12-02T20:55:51Z",
+      "decided_at": "2026-12-25T12:39:24Z",
       "evidence": [
         "commands verified",
         "VERIFY EVT-000046"
       ],
-      "attempts": 0
+      "attempts": 0,
+      "external_webhook": null,
+      "approval_ttl_seconds": null
     },
     "gate_s9": {
       "status": "approved",
@@ -301,17 +326,19 @@
         {
           "approver": "human:example",
           "action": "approve",
-          "at": "2026-12-02T20:55:51Z",
-          "jti": "KPTf1twqfaWgyNEKVpdfpQ"
+          "at": "2026-12-25T12:39:24Z",
+          "jti": "CjpG0VLwsB3G21T_4izqzg"
         }
       ],
       "rejections": [],
       "decided_by": "human:example",
-      "decided_at": "2026-12-02T20:55:51Z",
+      "decided_at": "2026-12-25T12:39:24Z",
       "evidence": [
         "patch queued for human review"
       ],
-      "attempts": 0
+      "attempts": 0,
+      "external_webhook": null,
+      "approval_ttl_seconds": null
     }
   },
   "tasks": {
@@ -362,8 +389,8 @@
   "veto_counters": {},
   "human_spec_approved": true,
   "restore_drill_passed": true,
-  "last_event_hash": "be08a8bc46132ba6756de294a5214a0b09b7a399d902df1dc392d61b32a512dc",
+  "last_event_hash": "ec4315cd41943bda17d26ab113cb9df28a3485f9a85c31a99be176cd6a274ca7",
   "event_count": 49,
-  "created_at": "2026-12-02T20:55:47Z",
-  "updated_at": "2026-12-02T20:55:51Z"
+  "created_at": "2026-12-25T12:39:10Z",
+  "updated_at": "2026-12-25T12:39:24Z"
 }

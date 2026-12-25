@@ -28,7 +28,7 @@ from ..config import PACKAGE_ROOT, load_artifacts, load_budget, load_pipeline
 from ..errors import RunError, VerificationError
 from ..journal import read_events, record_event, run_lock, utc_now
 from ..paths import run_dir as safe_run_dir
-from ..paths import validate_task_id
+from ..paths import validate_task_id, write_bytes_nofollow
 from ..pipeline import effective_roles
 from ..policies import evaluate_policies
 from ..state import (
@@ -76,17 +76,23 @@ def _jti_store_path() -> Path:
     return checkpoint_store_dir() / JTI_STORE_NAME
 
 
-def _load_jti_store() -> set[str]:
-    """Load the set of spent JTIs from the checkpoint store.
+def _read_jti_store() -> dict[str, int]:
+    """Load the spent JTIs with their expiry timestamps from the store.
 
     Fail-closed: a missing store means nothing was ever spent, but a store
     that exists and cannot be read or parsed means replay protection has
     lost its memory.  Treating that as "nothing spent" would silently
     re-enable every token ever minted, so it is an error, not an empty set.
+    Expired entries are dropped: approval tokens live at most 24 hours, so
+    their JTI never needs to be remembered longer than that.
     """
     path = _jti_store_path()
-    if not path.is_file():
-        return set()
+    if path.is_symlink():
+        raise RunError(
+            f"approval token store is unavailable: {path} is a symlink"
+        )
+    if not path.exists():
+        return {}
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (json.JSONDecodeError, OSError) as exc:
@@ -98,53 +104,43 @@ def _load_jti_store() -> set[str]:
         raise RunError(
             f"approval token store is unavailable: {path} does not hold a spent_jtis list"
         )
-    return set(spent)
+    raw_expiry = data.get("expires_at") if isinstance(data, dict) else None
+    expiry = raw_expiry if isinstance(raw_expiry, dict) else {}
+    now = int(time.time())
+    active: dict[str, int] = {}
+    for jti in spent:
+        exp = expiry.get(jti)
+        if isinstance(exp, int) and not isinstance(exp, bool):
+            if exp > now:
+                active[jti] = exp
+        else:
+            # Legacy stores have no expiry metadata; keep their entries for
+            # one bounded token-lifetime window rather than forever.
+            active[jti] = now + MAX_APPROVAL_TTL_S
+    return active
 
 
-def _write_jti_store(path: Path, jtis: set[str]) -> None:
-    """Atomically replace the JTI store: unique temp file, fsync, rename.
+def _load_jti_store() -> set[str]:
+    """Return the set of spent, not-yet-expired JTIs."""
+    return set(_read_jti_store())
 
-    The temp name carries the pid and random bytes: a fixed name would let
-    two writers truncate each other's temp file, and a rename without fsync
-    could lose the spend in a power cut while the journal kept the decision
-    it authorised.
+
+def _write_jti_store(path: Path, jtis: dict[str, int]) -> None:
+    """Atomically replace the JTI store without following symlinks.
+
+    `write_bytes_nofollow` writes a unique temp file with O_NOFOLLOW|O_EXCL,
+    fsyncs it and renames it over the target, so a symlink at either the
+    store path or a path component is refused instead of followed.
     """
-    path.parent.mkdir(parents=True, exist_ok=True)
-    data = {"spent_jtis": sorted(jtis)}
+    data = {"spent_jtis": sorted(jtis), "expires_at": dict(sorted(jtis.items()))}
     content = (json.dumps(data, indent=2, ensure_ascii=False, sort_keys=True) + "\n").encode("utf-8")
-    tmp = path.with_name(f".{path.name}.{os.getpid()}.{secrets.token_hex(4)}.tmp")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    try:
-        view = memoryview(content)
-        while view:
-            written = os.write(fd, view)
-            if written <= 0:
-                raise RunError(f"approval token store write made no progress: {tmp}")
-            view = view[written:]
-        os.fsync(fd)
-    finally:
-        os.close(fd)
-    try:
-        os.replace(tmp, path)
-    except OSError:
-        tmp.unlink(missing_ok=True)
-        raise
-    if hasattr(os, "O_DIRECTORY"):
-        try:
-            dir_fd = os.open(path.parent, os.O_RDONLY)
-        except OSError:
-            return
-        try:
-            os.fsync(dir_fd)
-        except OSError:
-            pass
-        finally:
-            os.close(dir_fd)
+    write_bytes_nofollow(path, content)
 
 
 def _save_jti_store(jtis: set[str]) -> None:
-    """Save the set of spent JTIs to the checkpoint store atomically."""
-    _write_jti_store(_jti_store_path(), jtis)
+    """Save a set of spent JTIs with a bounded lifetime."""
+    now = int(time.time()) + MAX_APPROVAL_TTL_S
+    _write_jti_store(_jti_store_path(), {jti: now for jti in jtis})
 
 
 @contextmanager
@@ -196,12 +192,14 @@ def _spend_jti(jti: str) -> None:
     preconditions does not burn the operator's token.
     """
     with _jti_store_lock():
-        jtis = _load_jti_store()
+        jtis = _read_jti_store()
         if jti in jtis:
             raise RunError(
                 f"approval token replay detected: jti {jti} has already been used"
             )
-        jtis.add(jti)
+        # A token cannot outlive MAX_APPROVAL_TTL_S from issuance, so the
+        # spend timestamp plus that window is a safe upper bound for pruning.
+        jtis[jti] = int(time.time()) + MAX_APPROVAL_TTL_S
         _write_jti_store(_jti_store_path(), jtis)
 
 
@@ -389,9 +387,21 @@ def gate_approve(  # noqa: C901
         errors = verify_run(run_dir, stage["id"], require_gate=False)
         if errors:
             raise VerificationError("gate preconditions failed:\n- " + "\n- ".join(errors))
-        if verification_policy(state) == "role" and stage_declares_verification(
-            registry, stage
+        # Pre-check gate state before writing any VERIFY event so a failed
+        # precondition never leaves blackbox.jsonl ahead of state.json.
+        pre_gate = stage_gate(state, stage)
+        _validate_gate_external_webhook(pre_gate)
+        _validate_gate_approval_ttl(pre_gate)
+        if pre_gate["status"] == "approved":
+            raise RunError(f"gate {gate_id} already approved")
+        if pre_gate["status"] != "rejected" and any(
+            a["approver"] == approver for a in pre_gate["approvals"]
         ):
+            raise RunError(f"{approver} already approved this gate")
+        needs_role_verification = verification_policy(state) == "role" and (
+            stage_declares_verification(registry, stage)
+        )
+        if needs_role_verification:
             path, report_errors, verdict, reason = verification_report(
                 run_dir, registry, stage_id=stage["id"]
             )
@@ -412,22 +422,20 @@ def gate_approve(  # noqa: C901
                     "submission: the verifier has to look at the current "
                     "artifacts again before this gate can close"
                 )
+        # Operator policies are evaluated before any VERIFY or GATE_DECISION
+        # event is journaled: a required policy failure raises VerificationError
+        # without leaving an orphaned VERIFY PASS in blackbox.jsonl.
+        policy_result = evaluate_policies(run_dir, gate_id, registry=registry)
+        if not policy_result.ok:
+            raise VerificationError(
+                "gate policies failed:\n- " + "\n- ".join(policy_result.failures)
+            )
+        if needs_role_verification:
             # The verdict is recorded before the gate decision, so the journal
             # always reads producer → VERIFY → GATE_DECISION.  The verifier
             # records it with their own approval; a co-approver may only
             # countersign a PASS that is already journaled and fresh — a
             # countersignature cannot substitute for the witness.
-            # Pre-check gate state and policies before writing any VERIFY event
-            # so a failed precondition never leaves blackbox.jsonl ahead of state.json.
-            pre_gate = stage_gate(state, stage)
-            _validate_gate_external_webhook(pre_gate)
-            _validate_gate_approval_ttl(pre_gate)
-            if pre_gate["status"] == "approved":
-                raise RunError(f"gate {gate_id} already approved")
-            if pre_gate["status"] != "rejected" and any(
-                a["approver"] == approver for a in pre_gate["approvals"]
-            ):
-                raise RunError(f"{approver} already approved this gate")
             if approver == VERIFIER:
                 verify_event = _record_verification_locked(
                     run_dir, state, registry, stage_id=stage["id"], task_id=None,
@@ -454,15 +462,6 @@ def gate_approve(  # noqa: C901
                     )
                 verify_event = latest
             evidence = list(evidence) + [f"VERIFY {verify_event['event_id']}"]
-        # Operator policies are evaluated after all built-in gates and before
-        # the decision is recorded.  A required failure is a VerificationError,
-        # not a journaled FAIL: the gate never closes and the stage stays in
-        # review for rework.  Optional failures are recorded as evidence only.
-        policy_result = evaluate_policies(run_dir, gate_id, registry=registry)
-        if not policy_result.ok:
-            raise VerificationError(
-                "gate policies failed:\n- " + "\n- ".join(policy_result.failures)
-            )
         evidence = list(evidence) + policy_result.evidence
         entries = _stage_entries(run_dir, stage, pipeline, registry, state)
        
@@ -785,8 +784,9 @@ def stage_reset(
     run_dir = safe_run_dir(run_id, root)
     pipeline = load_pipeline()
     stage = find_stage(pipeline, stage_id)
-    gate_id = stage["gate"]["id"]
-    jti = _verify_approval_token(run_id, gate_id, approver, approval_token, "reset")
+    # Match `factory approval-token --action reset --stage <stage_id>`,
+    # which binds the HMAC token subject to `stage_id`, not `gate_id`.
+    jti = _verify_approval_token(run_id, stage["id"], approver, approval_token, "reset")
     with run_lock(run_dir):
         state = load_state(run_dir)
         _require_current(state, pipeline, stage)

@@ -452,28 +452,63 @@ def _sanitized_eval_env() -> dict[str, str]:
 
 
 def _product_tests(run_dir: Path, spec: dict[str, Any] | None) -> dict[str, Any]:
+    """Run the case's product tests inside the bubblewrap sandbox.
+
+    The command executes product code from the run, so it gets the same
+    no-network sandbox as host replay and the sanitized env (no
+    FACTORY_APPROVAL_KEY, no provider keys).  On Linux a missing or broken
+    bwrap fails the run; on other platforms there is no bwrap at all and the
+    host-replay policy skips the isolation, not the test.
+    """
     if not spec:
         return {"ran": False, "ok": True, "command": [], "tests": None, "exit_code": None}
+    from .host_verify import run_command as _sandboxed_command
+    from .host_verify import sandbox_status
+    from .runtime.sandbox import sandbox_available
+
     command = [sys.executable if item == "{python}" else item for item in spec["command"]]
     timeout = int(spec.get("timeout_seconds", 120))
-    env = _sanitized_eval_env()
-    try:
-        completed = _run_command(command, run_dir, timeout, env)
-    except (OSError, subprocess.TimeoutExpired) as exc:
+    usable, detail = sandbox_status()
+    if usable:
+        exit_code, output, problem = _sandboxed_command(command, run_dir, timeout)
+        if problem is not None:
+            return {
+                "ran": True,
+                "ok": False,
+                "command": command,
+                "tests": None,
+                "exit_code": None,
+                "error": f"product tests could not run: {problem}",
+            }
+    elif sys.platform == "linux" or sandbox_available():
         return {
             "ran": True,
             "ok": False,
             "command": command,
             "tests": None,
             "exit_code": None,
-            "error": f"product tests could not run: {exc}",
+            "error": f"product tests require the bubblewrap sandbox: {detail}",
         }
-    output = (completed.stdout or "") + (completed.stderr or "")
+    else:
+        env = _sanitized_eval_env()
+        try:
+            completed = _run_command(command, run_dir, timeout, env)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            return {
+                "ran": True,
+                "ok": False,
+                "command": command,
+                "tests": None,
+                "exit_code": None,
+                "error": f"product tests could not run: {exc}",
+            }
+        exit_code = completed.returncode
+        output = (completed.stdout or "") + (completed.stderr or "")
     tests = _parse_test_count(output)
     minimum = int(spec.get("min_tests", 0))
     error = None
-    if completed.returncode != 0:
-        error = f"product tests exited {completed.returncode}"
+    if exit_code != 0:
+        error = f"product tests exited {exit_code}"
     elif tests is None:
         error = "product tests printed no test count"
     elif tests < minimum:
@@ -484,7 +519,7 @@ def _product_tests(run_dir: Path, spec: dict[str, Any] | None) -> dict[str, Any]
         "command": command,
         "tests": tests,
         "min_tests": minimum,
-        "exit_code": completed.returncode,
+        "exit_code": exit_code,
         "error": error,
         "output_tail": output[-1500:],
     }

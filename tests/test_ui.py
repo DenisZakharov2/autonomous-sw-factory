@@ -1446,6 +1446,37 @@ def test_events_stream_resumes_with_last_event_id(served):
     assert json.loads(frame["data"])["event_type"] == "SECOND"
 
 
+def test_events_stream_refuses_when_the_connection_cap_is_reached(tmp_path):
+    from factory.ui import server as ui_server
+
+    init_run("run-01", "nano", root=tmp_path)
+    data.clear_cache()
+    httpd = make_server(runs_dir=tmp_path, port=0)
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    base = f"http://127.0.0.1:{httpd.server_address[1]}"
+    try:
+        with httpd.sse_lock:
+            httpd.sse_active = ui_server.SSE_MAX_CONNECTIONS
+        status, _headers, body = get(base, "/api/runs/run-01/events/stream?from_seq=0")
+        assert status == 503
+        assert "too many" in json.loads(body)["error"]
+
+        with httpd.sse_lock:
+            httpd.sse_active = 0
+        request = urllib.request.Request(  # noqa: S310
+            base + "/api/runs/run-01/events/stream?from_seq=0"
+        )
+        with urllib.request.urlopen(request, timeout=10) as response:  # noqa: S310
+            assert response.headers["Content-Type"].startswith("text/event-stream")
+            read_sse_frame(response)
+            assert httpd.sse_active == 1
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+        data.clear_cache()
+
+
 def test_run_view_opens_an_event_stream_and_keeps_polling_as_the_data_path():
     text = page_text()
     assert "EventSource" in text

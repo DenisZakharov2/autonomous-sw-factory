@@ -171,6 +171,30 @@ def test_home_mask_args_refuses_symlinked_read_only_dir(tmp_path):
         home_mask_args(tmp_path, include_hermes=True)
 
 
+def test_system_roots_cover_nix_var_and_srv():
+    from factory.runtime.sandbox import SYSTEM_ROOTS
+
+    assert {"/nix", "/var", "/srv"} <= set(SYSTEM_ROOTS)
+
+
+def test_socket_masks_dedupe_symlinked_aliases(tmp_path):
+    import os
+
+    from factory.runtime.sandbox import _mask_paths
+
+    real = tmp_path / "run"
+    real.mkdir()
+    sock = real / "docker.sock"
+    sock.write_text("x", encoding="utf-8")
+    alias = tmp_path / "var-run"
+    try:
+        alias.symlink_to(real, target_is_directory=True)
+    except OSError:
+        pytest.skip("symlinks unavailable")
+
+    assert _mask_paths([alias / "docker.sock", sock]) == [os.path.realpath(sock)]
+
+
 def test_retrieval_reloads_index_after_rebuild(tmp_path, monkeypatch):
     import factory.retrieval as retrieval
 

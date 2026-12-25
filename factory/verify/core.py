@@ -611,9 +611,11 @@ def doctor_report() -> dict[str, Any]:
             "secret_home_paths": list(SECRET_HOME_DIRS),
             "env_allowed": sorted(ENV_ALLOWED),
             "env_allowed_prefixes": list(ENV_ALLOWED_PREFIXES),
-            "hermes_home": HERMES_HOME_DIR,
-            "hermes_passthrough": list(HERMES_HOME_PASSTHROUGH),
-            "hermes_read_only": list(HERMES_HOME_READ_ONLY),
+            "hermes": {
+                "home": HERMES_HOME_DIR,
+                "passthrough": list(HERMES_HOME_PASSTHROUGH),
+                "read_only": list(HERMES_HOME_READ_ONLY),
+            },
         },
         "host_verify": {
             "available": available,

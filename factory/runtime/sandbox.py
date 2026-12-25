@@ -202,6 +202,13 @@ HERMES_HOME_READ_ONLY = ("hermes-agent", "tools")
 # executor rewrite the code that judges it.
 PACKAGE_DIR = Path(__file__).resolve().parents[1]
 
+# Host system trees mounted read-only in the sandbox so compilers, interpreters
+# and service data stay resolvable.  `/run` is not one of them: socket masks
+# overlay it and a read-only bind there blocks those mounts.  `/nix`, `/var`
+# and `/srv` belong here too — a short list made Nix toolchains and service
+# paths unreachable.
+SYSTEM_ROOTS = ("/usr", "/bin", "/sbin", "/lib", "/lib64", "/etc", "/opt", "/nix", "/var", "/srv")
+
 
 def sandbox_available(backend: str = BACKEND) -> bool:
     """Is the bwrap binary installed?  Presence is not usability — see
@@ -325,33 +332,36 @@ def home_mask_args(  # noqa: C901
         elif xdg_extra.is_file() or xdg_extra.is_symlink():
             args.extend(["--ro-bind", "/dev/null", str(xdg_extra)])
 
-    if not include_hermes:
-        return args
+    if include_hermes:
+        hermes = home / HERMES_HOME_DIR
+        if hermes.is_dir():
+            for name in HERMES_HOME_PASSTHROUGH:
+                shared = hermes / name
+                if shared.is_symlink():
+                    raise RuntimeFailure(
+                        f"refusing to pass a symlinked Hermes adapter directory through: {shared}"
+                    )
+                if not shared.is_dir():
+                    try:
+                        shared.mkdir(mode=0o700, parents=True)
+                    except OSError as exc:
+                        raise RuntimeFailure(
+                            f"cannot create the Hermes adapter directory {shared}: {exc}"
+                        ) from exc
+                args.extend(["--tmpfs", str(shared)])
+    # Code, not credentials: the Hermes checkout and the interpreters it
+    # manages stay resolvable even when the rest of `~/.hermes` is masked —
+    # otherwise every Python that lives there fails execvp inside the sandbox.
     hermes = home / HERMES_HOME_DIR
-    if not hermes.is_dir():
-        return args
-    for name in HERMES_HOME_PASSTHROUGH:
-        shared = hermes / name
-        if shared.is_symlink():
-            raise RuntimeFailure(
-                f"refusing to pass a symlinked Hermes adapter directory through: {shared}"
-            )
-        if not shared.is_dir():
-            try:
-                shared.mkdir(mode=0o700, parents=True)
-            except OSError as exc:
+    if hermes.is_dir():
+        for name in HERMES_HOME_READ_ONLY:
+            install = hermes / name
+            if install.is_symlink():
                 raise RuntimeFailure(
-                    f"cannot create the Hermes adapter directory {shared}: {exc}"
-                ) from exc
-        args.extend(["--tmpfs", str(shared)])
-    for name in HERMES_HOME_READ_ONLY:
-        install = hermes / name
-        if install.is_symlink():
-            raise RuntimeFailure(
-                f"refusing to pass a symlinked Hermes read-only directory through: {install}"
-            )
-        if install.is_dir():
-            args.extend(["--ro-bind", str(install), str(install)])
+                    f"refusing to pass a symlinked Hermes read-only directory through: {install}"
+                )
+            if install.is_dir():
+                args.extend(["--ro-bind", str(install), str(install)])
     return args
 
 
@@ -360,6 +370,25 @@ def _runtime_dir() -> Path:
     if raw:
         return Path(raw)
     return Path(f"/run/user/{os.getuid()}")
+
+
+def _mask_paths(paths: Iterable[Path]) -> list[str]:
+    """Existing paths as canonical, deduplicated mount destinations.
+
+    `/var/run` is a symlink to `/run`: masking both would create the second
+    mount point through a symlink and fail once `/var` is bound read-only.
+    """
+    seen: set[str] = set()
+    masked: list[str] = []
+    for path in paths:
+        if not os.path.lexists(path):
+            continue
+        canonical = os.path.realpath(path)
+        if canonical in seen:
+            continue
+        seen.add(canonical)
+        masked.append(canonical)
+    return masked
 
 
 def socket_mask_args() -> list[str]:
@@ -390,9 +419,8 @@ def socket_mask_args() -> list[str]:
         runtime / "ssh-agent.socket",
     ]
     args: list[str] = []
-    for socket in sockets:
-        if os.path.lexists(socket):
-            args.extend(["--ro-bind", "/dev/null", str(socket)])
+    for socket in _mask_paths(sockets):
+        args.extend(["--ro-bind", "/dev/null", socket])
     for directory in (runtime / "gnupg", runtime / "keyring"):
         if directory.is_dir():
             args.extend(["--tmpfs", str(directory)])
@@ -564,7 +592,7 @@ def sandbox_command(  # noqa: C901
     if not network:
         args.append("--unshare-net")
     if executor_user:
-        for system_dir in ("/usr", "/bin", "/sbin", "/lib", "/lib64", "/etc", "/opt"):
+        for system_dir in SYSTEM_ROOTS:
             if os.path.isdir(system_dir):
                 args.extend(["--ro-bind", system_dir, system_dir])
     else:
@@ -573,10 +601,10 @@ def sandbox_command(  # noqa: C901
         # bwrap fails to create the mount point on a read-only filesystem.
         # Mount each system directory read-only instead, leaving the rest of
         # the tree writable so socket masks and secret-path overrides apply.
-        # `/var` and `/run` are excluded: `/var/run` is a symlink to `/run`,
-        # and making `/run` read-only blocks overlay-mounting `/dev/null` over
-        # sockets inside it (docker.sock, dbus, etc.).
-        for system_dir in ("/usr", "/bin", "/sbin", "/lib", "/lib64", "/etc", "/opt"):
+        # `/run` is excluded: it is where bwrap creates the socket mount points
+        # itself, and making it read-only blocks overlay-mounting `/dev/null`
+        # over sockets inside it (docker.sock, dbus, etc.).
+        for system_dir in SYSTEM_ROOTS:
             if os.path.isdir(system_dir):
                 args.extend(["--ro-bind", system_dir, system_dir])
         # The operator's home holds the venv (pytest, factory CLI, etc.) that

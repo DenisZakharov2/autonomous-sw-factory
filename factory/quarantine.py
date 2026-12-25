@@ -185,6 +185,7 @@ def make_lock_entry(
     model_invocable: bool,
     result: ScanResult,
     approved_by: str,
+    scanner_name: str = "skillspector",
 ) -> dict[str, Any]:
     validate_approved_by(approved_by)
     return {
@@ -196,7 +197,7 @@ def make_lock_entry(
         "license": license,
         "model_invocable": bool(model_invocable),
         "scanner": {
-            "name": "skillspector",
+            "name": scanner_name,
             "version": result.scanner_version,
             "severity": result.severity,
             "recommendation": result.recommendation,
@@ -245,7 +246,9 @@ def add_lock_entry(path: Path, entry: dict[str, Any]) -> dict[str, Any]:
         return data
 
 
-def verify_lock(path: Path, skills_root: Path | None = None) -> list[str]:
+def verify_lock(
+    path: Path, skills_root: Path | None = None, *, min_coverage: float = 95.0
+) -> list[str]:
     errors: list[str] = []
     try:
         data = load_lock(path)
@@ -279,12 +282,12 @@ def verify_lock(path: Path, skills_root: Path | None = None) -> list[str]:
             rec == "CAUTION"
             and str(entry.get("approved_by", "")).startswith("human:")
             and scanner.get("severity", "CRITICAL") in {"LOW", "MEDIUM"}
-            and float(scanner.get("coverage_percent", 0.0)) >= 95.0
+            and float(scanner.get("coverage_percent", 0.0)) >= min_coverage
         )
         safe_ok = (
             rec == "SAFE"
             and scanner.get("severity", "CRITICAL") == "LOW"
-            and float(scanner.get("coverage_percent", 0.0)) >= 95.0
+            and float(scanner.get("coverage_percent", 0.0)) >= min_coverage
         )
         if not scanner.get("is_complete") or not (safe_ok or human_ok):
             errors.append(f"{entry.get('name')}: not approved by a complete SAFE scan")
@@ -350,6 +353,7 @@ def quarantine_skill(
         entry = make_lock_entry(
             name=effective_name, pack=pack, commit=commit, path=str(relative), skill_dir=skill_dir,
             license=license, model_invocable=True, result=result, approved_by=approved_by,
+            scanner_name=scanner,
         )
         add_lock_entry(lock_path, entry)
     elif action == REJECT_AND_PURGE:

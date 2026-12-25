@@ -23,6 +23,26 @@ PROTECTED_FILES = (
     "runtime/usage.jsonl",
 )
 
+# The verifier's witness dirs and the eval checks tree: a step that rewrites
+# a file inside them is tampering just like a rewrite of a root control file.
+# `tasks/*/verification` is added per existing task directory.
+PROTECTED_DIRS = ("checks", "artifacts/verification")
+
+
+def _protected_paths(run_dir: Path) -> list[str]:
+    names = list(PROTECTED_FILES)
+    dirs = [run_dir / relative for relative in PROTECTED_DIRS]
+    tasks = run_dir / "tasks"
+    if tasks.is_dir():
+        dirs.extend(task / "verification" for task in sorted(tasks.iterdir()) if task.is_dir())
+    for root in dirs:
+        if root.is_symlink() or not root.is_dir():
+            continue
+        for path in sorted(root.rglob("*")):
+            if path.is_file() and not path.is_symlink():
+                names.append(path.relative_to(run_dir).as_posix())
+    return names
+
 
 @dataclass(frozen=True)
 class Fingerprint:
@@ -34,7 +54,7 @@ class Fingerprint:
     def capture(cls, run_dir: Path) -> Fingerprint:
         run_dir = run_dir.resolve()
         files: dict[str, str | None] = {}
-        for name in PROTECTED_FILES:
+        for name in _protected_paths(run_dir):
             path = run_dir / name
             files[name] = sha256_file(path) if path.is_file() else None
         entries: set[str] = set()
@@ -60,6 +80,8 @@ class Fingerprint:
                 problems.append(f"executor deleted protected file {name}")
             else:
                 problems.append(f"executor modified protected file {name}")
+        for name in sorted(set(later.files) - set(self.files)):
+            problems.append(f"executor created protected file {name}")
         for name in sorted(later.entries - self.entries):
             problems.append(f"executor wrote outside the run directory: {name}")
         for name in sorted(self.entries - later.entries):

@@ -22,7 +22,11 @@ from ..common import _runs_root
 
 def cmd_quarantine(args: argparse.Namespace) -> int:
     if args.quarantine_command == "verify-lock":
-        errors = verify_lock(Path(args.lock), Path(args.skills_root) if args.skills_root else None)
+        errors = verify_lock(
+            Path(args.lock),
+            Path(args.skills_root) if args.skills_root else None,
+            min_coverage=args.min_coverage,
+        )
         if errors:
             print("LOCK VERIFICATION FAILED:")
             for error in errors:

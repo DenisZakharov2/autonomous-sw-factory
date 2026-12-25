@@ -71,14 +71,12 @@ def cmd_doctor(args: argparse.Namespace) -> int:  # noqa: C901
                 "  env allowed prefixes: "
                 + ", ".join(f"{prefix}*" for prefix in masks["env_allowed_prefixes"])
             )
-            print(
-                f"  ~/{masks['hermes_home']} pass-through: "
-                + ", ".join(masks["hermes_passthrough"])
-            )
-            print(
-                f"  ~/{masks['hermes_home']} read-only: "
-                + ", ".join(masks["hermes_read_only"])
-            )
+            hermes_masks = masks.get("hermes") or {}
+            home = hermes_masks.get("home", "")
+            if hermes_masks.get("passthrough"):
+                print(f"  ~/{home} pass-through: " + ", ".join(hermes_masks["passthrough"]))
+            if hermes_masks.get("read_only"):
+                print(f"  ~/{home} read-only: " + ", ".join(hermes_masks["read_only"]))
         verify = report.get("host_verify")
         if verify:
             if verify["available"]:

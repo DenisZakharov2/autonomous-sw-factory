@@ -24,7 +24,19 @@ def cmd_run(args: argparse.Namespace) -> int:  # noqa: C901
     if not run_dir.is_dir():
         if args.no_init:
             raise FactoryError(f"run {args.run_id!r} does not exist; run `factory init` first")
-        init_run(args.run_id, args.mode, root=root, idea=args.idea)
+        overrides: dict[str, str] = {}
+        if getattr(args, "src_dir", None):
+            overrides["product_src"] = str(args.src_dir)
+        if getattr(args, "tests_dir", None):
+            overrides["product_tests"] = str(args.tests_dir)
+        init_run(
+            args.run_id,
+            args.mode,
+            root=root,
+            idea=args.idea,
+            autonomy_level=getattr(args, "autonomy_level", "strict"),
+            artifact_paths=overrides or None,
+        )
     executor = _build_executor(args)
     if not args.json:
         print(f"RUN {args.run_id} executor={args.executor} max_steps={args.max_steps}")
@@ -118,6 +130,20 @@ def register(sub: argparse._SubParsersAction) -> None:
     parser.add_argument("--runs-root")
     parser.add_argument("--no-init", action="store_true", help="refuse to create a missing run")
     parser.add_argument("--idea", help="product idea written to runs/<id>/idea.md when the run is created")
+    parser.add_argument(
+        "--src-dir",
+        help="run-relative path for product_src when creating a new run",
+    )
+    parser.add_argument(
+        "--tests-dir",
+        help="run-relative path for product_tests when creating a new run",
+    )
+    parser.add_argument(
+        "--autonomy-level",
+        default="strict",
+        choices=["strict", "balanced", "aggressive"],
+        help="attempt-limit multiplier when creating a new run",
+    )
     parser.add_argument("--json", action="store_true")
     parser.add_argument("--budget-tokens", type=int, help="override the mode token budget for this run")
     parser.add_argument("--budget-minutes", type=float, help="override the mode minute budget")

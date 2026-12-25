@@ -711,7 +711,8 @@ def run_case(
     expected = bundle["expected"]
     run_id = _case_run_id(case["id"], stamp)
     run_dir = safe_run_dir(run_id, runs_root)
-    registry = load_artifacts(case["mode"])
+    case_artifact_paths = case.get("artifact_paths") or None
+    registry = load_artifacts(case["mode"], artifact_paths=case_artifact_paths)
     mode_budget = load_pipeline()["modes"][case["mode"]].get("budget")
     budget = _budget_for(case, mode_budget)
     for key, value in (budget_override or {}).items():
@@ -722,7 +723,14 @@ def run_case(
 
     def _run_with_scope() -> dict[str, Any]:
         with _factory_root(run_dir):
-            init_run(run_id, case["mode"], root=runs_root, idea=bundle["idea"], force=run_dir.exists())
+            init_run(
+                run_id,
+                case["mode"],
+                root=runs_root,
+                idea=bundle["idea"],
+                force=run_dir.exists(),
+                artifact_paths=case_artifact_paths,
+            )
             constraints = bundle.get("constraints")
             if constraints:
                 (run_dir / CONSTRAINTS_NAME).write_text(constraints, encoding="utf-8")

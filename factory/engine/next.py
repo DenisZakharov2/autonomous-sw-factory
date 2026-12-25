@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from ..config import load_artifacts, load_pipeline, validate_against_schema
+from ..config import load_pipeline, load_run_artifacts, validate_against_schema
 from ..errors import RunError
 from ..paths import run_dir as safe_run_dir
 from ..pipeline import effective_roles
@@ -65,7 +65,7 @@ def _next_action(run_id: str, *, root: str | Path | None = None) -> dict[str, An
     run_dir = safe_run_dir(run_id, root)
     state = load_state(run_dir)
     pipeline = load_pipeline()
-    registry = load_artifacts(state["mode"])
+    registry = load_run_artifacts(run_dir, state)
     stage = current_stage(state, pipeline)
     if stage is None:
         return {

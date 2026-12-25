@@ -83,14 +83,19 @@ def test_unknown_mode_rejected():
         mode_roles(load_pipeline(), "turbo")
 
 
-def test_brownfield_remaps_code_artifacts_to_the_seeded_tree():
-    # A brownfield run starts from an existing repository, so the greenfield
-    # `product/src` layout would be empty.  Only the mode remaps it; other
-    # modes and every other artifact keep the registry path.
+def test_brownfield_has_no_hardcoded_framework_paths_and_supports_per_run_overrides():
+    # Brownfield must be framework-agnostic at the pipeline level; each run
+    # supplies its own repository code roots via per-run artifact_paths.
     default = load_artifacts()["artifacts"]
     brownfield = load_artifacts("brownfield")["artifacts"]
     assert default["product_src"]["path"] == "product/src/"
-    assert brownfield["product_src"]["path"] == "app/src-tauri/src"
-    assert brownfield["product_tests"]["path"] == "app/src-tauri/tests"
-    assert brownfield["spec"]["path"] == default["spec"]["path"]
+    assert "src-tauri" not in brownfield["product_src"]["path"]
+    assert "src-tauri" not in brownfield["product_tests"]["path"]
+    custom = load_artifacts(
+        "brownfield",
+        artifact_paths={"product_src": "pkg/src", "product_tests": "pkg/tests"},
+    )["artifacts"]
+    assert custom["product_src"]["path"] == "pkg/src"
+    assert custom["product_tests"]["path"] == "pkg/tests"
+    assert custom["spec"]["path"] == default["spec"]["path"]
     assert load_artifacts("standard")["artifacts"]["product_src"]["path"] == "product/src/"

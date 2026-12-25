@@ -24,7 +24,7 @@ from .artifacts import (
     validate_json_artifact,
     validate_markdown,
 )
-from .config import load_artifacts, load_pipeline, validate_against_schema
+from .config import load_pipeline, load_run_artifacts, validate_against_schema
 from .journal import read_events, utc_now, verify_chain
 from .paths import run_dir as safe_run_dir
 from .state import current_stage, load_state
@@ -198,7 +198,7 @@ def reliability_check(run_id: str, *, root: str | Path | None = None) -> dict[st
     run_dir = safe_run_dir(run_id, root)
     state = load_state(run_dir)
     pipeline = load_pipeline()
-    registry = load_artifacts(state["mode"])
+    registry = load_run_artifacts(run_dir, state)
     stage = current_stage(state, pipeline)
     log_path = run_dir / "blackbox.jsonl"
 

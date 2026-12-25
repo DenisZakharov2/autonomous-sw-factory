@@ -16,6 +16,7 @@ from ..state import (
     load_state,
     new_state,
     save_state,
+    validate_artifact_paths,
     validate_autonomy_level,
 )
 from .common import _model_for
@@ -37,14 +38,17 @@ def init_run(
     force: bool = False,
     idea: str | None = None,
     autonomy_level: str = "strict",
+    artifact_paths: dict[str, str] | None = None,
 ) -> tuple[Path, dict[str, Any], dict[str, Any]]:
     validate_run_id(run_id)
     pipeline = load_pipeline()
     if mode not in pipeline["modes"]:
         raise RunError(f"unknown mode {mode!r}; choose from {sorted(pipeline['modes'])}")
     # Validate before any directory is created or archived: an illegal
-    # combination (aggressive outside nano) must leave no half-run behind.
+    # combination (aggressive outside nano) or bad path override must leave no
+    # half-run behind.
     validate_autonomy_level(mode, autonomy_level)
+    validated_paths = validate_artifact_paths(artifact_paths)
     base = runs_root(root)
     target = safe_run_dir(run_id, base)
     if target.exists() and any(target.iterdir()):
@@ -52,11 +56,15 @@ def init_run(
             raise RunError(f"run {run_id!r} already exists; use --force to archive it")
         _archive_existing(target)
     target.mkdir(parents=True, exist_ok=True)
-    for sub in [
+    subdirs = [
         "backups", "artifacts", "artifacts/adr", "artifacts/screens", "artifacts/patches",
-        "artifacts/verification", "tasks", "product/src", "product/docs", "product/tests",
-        "product/migrations", "runtime", "runtime/agent", "runtime/evidence",
-    ]:
+        "artifacts/verification", "tasks", "runtime", "runtime/agent", "runtime/evidence",
+    ]
+    # Brownfield runs operate on an existing repository tree; never pollute it
+    # with empty greenfield `product/` scaffolding.
+    if mode != "brownfield":
+        subdirs.extend(["product/src", "product/docs", "product/tests", "product/migrations"])
+    for sub in subdirs:
         (target / sub).mkdir(parents=True, exist_ok=True)
     # Create usage.jsonl as a regular file so ro-bind works from the first step.
     (target / "runtime" / "usage.jsonl").write_text("", encoding="utf-8")
@@ -64,7 +72,13 @@ def init_run(
         (target / "idea.md").write_text(idea.strip() + "\n", encoding="utf-8")
     model = _model_for("00-orchestrator", "tier-3-frontier")
     with run_lock(target):
-        state = new_state(run_id, mode, pipeline, autonomy_level=autonomy_level)
+        state = new_state(
+            run_id,
+            mode,
+            pipeline,
+            autonomy_level=autonomy_level,
+            artifact_paths=validated_paths or None,
+        )
         event = record_event(
             target,
             state,

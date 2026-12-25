@@ -82,12 +82,10 @@ modes:
   brownfield:
     description: "Standard team plus a mandatory backup/restore drill before any write."
     roles: ["00-orchestrator", "01-smart-interviewer", "02-independent-verifier", "03-product-owner", "04-team-lead", "05-business-analyst", "06-system-analyst", "08-software-architect", "12-fullstack-developer", "14-qa-engineer", "16-security-engineer", "19-devops-engineer"]
-    budget: { tokens: 9100000, minutes: 60, usd: 30 }
-    # Brownfield works in the seeded tree, not in the greenfield `product/`
-    # layout.  Only the two code artifacts move; docs stay factory-owned.
-    artifact_paths:
-      product_src: "app/src-tauri/src"
-      product_tests: "app/src-tauri/tests"
+    budget: { tokens: 9100000, minutes: 120, usd: 30 }
+    # Brownfield code roots are per-run (frozen in state.json via
+    # `factory init --src-dir ... --tests-dir ...`), never hardcoded to one
+    # framework or repository layout.
     artifact_owners:
       ux_flows: "08-software-architect"
       screens: "08-software-architect"

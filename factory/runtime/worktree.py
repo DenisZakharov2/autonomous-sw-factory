@@ -26,7 +26,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from ..config import load_artifacts, load_pipeline, project_root
+from ..config import load_pipeline, load_run_artifacts, project_root
 from ..engine import _task_work_order, submit_work, task_claim
 from ..errors import FactoryError
 from ..paths import validate_task_id, write_bytes_nofollow
@@ -452,7 +452,7 @@ def run_parallel_tasks(  # noqa: C901
     run_dir = run_dir.resolve()
     pipeline = load_pipeline()
     state = load_state(run_dir)
-    registry = load_artifacts(str(state["mode"]))
+    registry = load_run_artifacts(run_dir, state)
     workspace = WorktreeWorkspace(run_dir)
     workspace.prepare()
     by_id = {str(task["task_id"]): task for task in tasks}

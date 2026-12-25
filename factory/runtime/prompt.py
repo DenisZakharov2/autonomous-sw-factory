@@ -100,15 +100,15 @@ def build_prompt(  # noqa: C901
     workspace: Path | None = None,
     staging: Path | None = None,
 ) -> str:
-    from ..config import load_artifacts
     from ..config import load_pipeline as _pipeline
+    from ..config import load_run_artifacts
 
     workspace = Path(workspace) if workspace is not None else run_dir
     staging = Path(staging) if staging is not None else None
 
     pipeline = _pipeline()
     state = load_state(run_dir)
-    registry = load_artifacts(str(state["mode"]))
+    registry = load_run_artifacts(run_dir, state)
     role = str(role or order.get("next_role") or (order.get("roles") or [""])[0] or "")
     stage_id = order.get("stage")
     stage = find_stage(pipeline, stage_id) if stage_id else None
@@ -446,7 +446,8 @@ def build_prompt(  # noqa: C901
         "запиши файлы и заверши ход. Каждый лишний инструментальный вызов удорожает шаг."
     )
     lines.append("- Пиши артефакты на русском языке, в стиле шаблонов.")
-    lines.append("- После `s5_acceptance` тесты продукта заморожены: не меняй `product/tests/`.")
+    tests_dir = str((registry.get("artifacts") or {}).get("product_tests", {}).get("path") or "product/tests/")
+    lines.append(f"- После `s5_acceptance` тесты продукта заморожены: не меняй `{tests_dir}`.")
     lines.append("- Не запускай сетевые установки и не подключай новые зависимости без разрешения.")
     lines.append(
         "- Не запускай команды `factory ...` (submit, verify, gate, task): это делает рантайм. "

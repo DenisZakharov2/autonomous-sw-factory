@@ -376,8 +376,8 @@ def test_budget_command_reports_engine_limits(tmp_path):
         cli("budget", "--run-id", "demo-brownfield", runs_root=tmp_path).stdout
     )
     assert brownfield["mode"] == "brownfield"
-    # 44.2 measured minutes and 7 269 116 tokens, both + 25 % and rounded up.
-    assert brownfield["mode_budget"]["minutes"] == 60
+    # Operational minute ceiling aligned with standard; token cap stays 9.1M.
+    assert brownfield["mode_budget"]["minutes"] == 120
     assert brownfield["mode_budget"]["tokens"] == 9_100_000
 
 

@@ -14,7 +14,7 @@ import json
 import math
 import re
 import subprocess
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -199,16 +199,18 @@ def _bm25_scores(
 ) -> list[float]:
     N = len(chunks)
     scores = [0.0] * N
+    # Per-chunk term frequencies для O(1) lookup вместо O(T) на .count()
+    chunk_tfs = [Counter(ch["tokens"]) for ch in chunks]
     for qt in query_tokens:
         nqi = df.get(qt, 0)
         if nqi == 0:
             continue
         idf = math.log((N - nqi + 0.5) / (nqi + 0.5) + 1.0)
-        for i, ch in enumerate(chunks):
-            tf = ch["tokens"].count(qt)
+        for i in range(N):
+            tf = chunk_tfs[i].get(qt, 0)
             if tf == 0:
                 continue
-            dl = doc_lens[i] if i < len(doc_lens) else len(ch["tokens"])
+            dl = doc_lens[i] if i < len(doc_lens) else len(chunks[i]["tokens"])
             denom = tf + k1 * (1 - b + b * dl / avgdl) if avgdl else tf
             scores[i] += idf * (tf * (k1 + 1)) / denom
     return scores

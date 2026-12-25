@@ -394,6 +394,23 @@ def test_sandbox_env_is_an_allowlist():
     }
 
 
+def test_sandbox_env_keeps_windows_system_variables(monkeypatch):
+    """Python <=3.10 on Windows aborts at startup without SYSTEMROOT."""
+    import os as os_module
+
+    from factory.runtime import sandbox as sandbox_module
+
+    monkeypatch.setattr(os_module, "name", "nt")
+    env = sandbox_module.sandbox_env(
+        {
+            "SYSTEMROOT": "C:\\Windows",
+            "USERPROFILE": "C:\\Users\\op",
+            "OPENAI_API_KEY": "***",
+        }
+    )
+    assert env == {"SYSTEMROOT": "C:\\Windows", "USERPROFILE": "C:\\Users\\op"}
+
+
 @SANDBOX
 def test_the_operator_secret_directories_are_empty_inside_the_sandbox(run, home_dir, monkeypatch):
     """Read-only is not private: in the default mode the executor is the operator."""
@@ -422,8 +439,11 @@ def test_the_operator_secret_directories_are_empty_inside_the_sandbox(run, home_
     cleanup(prepared, run_dir=run)
 
 
-def test_home_mask_args_cover_every_secret_path(tmp_path):
+def test_home_mask_args_cover_every_secret_path(tmp_path, monkeypatch):
     """A secret directory gets a tmpfs, a credential file gets /dev/null."""
+    # The host's XDG_CONFIG_HOME adds an extra mask; pin the fixture home so
+    # the expected list is the only thing that decides the result.
+    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
     from factory.runtime.sandbox import (
         HERMES_HOME_PASSTHROUGH,
         SECRET_HOME_DIRS,

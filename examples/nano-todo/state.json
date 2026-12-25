@@ -31,13 +31,13 @@
         {
           "approver": "system",
           "action": "approve",
-          "at": "2026-12-25T12:39:10Z",
+          "at": "2026-12-25T14:53:29Z",
           "jti": null
         }
       ],
       "rejections": [],
       "decided_by": "system:greenfield",
-      "decided_at": "2026-12-25T12:39:10Z",
+      "decided_at": "2026-12-25T14:53:29Z",
       "evidence": [
         "greenfield mode: s_in not applicable"
       ],
@@ -55,13 +55,13 @@
         {
           "approver": "human:example",
           "action": "approve",
-          "at": "2026-12-25T12:39:12Z",
-          "jti": "Nvm7qswKHWe4682-1nUNNg"
+          "at": "2026-12-25T14:53:29Z",
+          "jti": "TcUJws2pYBb1cU_cvxmHwA"
         }
       ],
       "rejections": [],
       "decided_by": "human:example",
-      "decided_at": "2026-12-25T12:39:12Z",
+      "decided_at": "2026-12-25T14:53:29Z",
       "evidence": [
         "interview accepted"
       ],
@@ -79,13 +79,13 @@
         {
           "approver": "human:example",
           "action": "approve",
-          "at": "2026-12-25T12:39:12Z",
-          "jti": "AHmngyEW3yyCSyJSOCtn3Q"
+          "at": "2026-12-25T14:53:29Z",
+          "jti": "jx6Ms1IYD2I_mcD8E7g6qg"
         }
       ],
       "rejections": [],
       "decided_by": "human:example",
-      "decided_at": "2026-12-25T12:39:12Z",
+      "decided_at": "2026-12-25T14:53:29Z",
       "evidence": [
         "vision accepted"
       ],
@@ -103,13 +103,13 @@
         {
           "approver": "human:example",
           "action": "approve",
-          "at": "2026-12-25T12:39:13Z",
-          "jti": "RVFvWy3g_rEYv-0wBoac3Q"
+          "at": "2026-12-25T14:53:30Z",
+          "jti": "XCe9zTp2Rm6SssoTNBiARA"
         }
       ],
       "rejections": [],
       "decided_by": "human:example",
-      "decided_at": "2026-12-25T12:39:13Z",
+      "decided_at": "2026-12-25T14:53:30Z",
       "evidence": [
         "spec-human approved"
       ],
@@ -127,13 +127,13 @@
         {
           "approver": "02-independent-verifier",
           "action": "approve",
-          "at": "2026-12-25T12:39:14Z",
+          "at": "2026-12-25T14:53:30Z",
           "jti": null
         }
       ],
       "rejections": [],
       "decided_by": "02-independent-verifier",
-      "decided_at": "2026-12-25T12:39:14Z",
+      "decided_at": "2026-12-25T14:53:30Z",
       "evidence": [
         "no external skills",
         "VERIFY EVT-000010"
@@ -152,13 +152,13 @@
         {
           "approver": "02-independent-verifier",
           "action": "approve",
-          "at": "2026-12-25T12:39:16Z",
+          "at": "2026-12-25T14:53:30Z",
           "jti": null
         }
       ],
       "rejections": [],
       "decided_by": "02-independent-verifier",
-      "decided_at": "2026-12-25T12:39:16Z",
+      "decided_at": "2026-12-25T14:53:30Z",
       "evidence": [
         "architecture frozen",
         "VERIFY EVT-000014"
@@ -177,13 +177,13 @@
         {
           "approver": "02-independent-verifier",
           "action": "approve",
-          "at": "2026-12-25T12:39:17Z",
+          "at": "2026-12-25T14:53:30Z",
           "jti": null
         }
       ],
       "rejections": [],
       "decided_by": "02-independent-verifier",
-      "decided_at": "2026-12-25T12:39:17Z",
+      "decided_at": "2026-12-25T14:53:30Z",
       "evidence": [
         "plan imported",
         "VERIFY EVT-000018"
@@ -202,13 +202,13 @@
         {
           "approver": "02-independent-verifier",
           "action": "approve",
-          "at": "2026-12-25T12:39:22Z",
+          "at": "2026-12-25T14:53:32Z",
           "jti": null
         }
       ],
       "rejections": [],
       "decided_by": "02-independent-verifier",
-      "decided_at": "2026-12-25T12:39:22Z",
+      "decided_at": "2026-12-25T14:53:32Z",
       "evidence": [
         "all tasks accepted",
         "VERIFY EVT-000032"
@@ -227,13 +227,13 @@
         {
           "approver": "02-independent-verifier",
           "action": "approve",
-          "at": "2026-12-25T12:39:23Z",
+          "at": "2026-12-25T14:53:33Z",
           "jti": null
         }
       ],
       "rejections": [],
       "decided_by": "02-independent-verifier",
-      "decided_at": "2026-12-25T12:39:23Z",
+      "decided_at": "2026-12-25T14:53:33Z",
       "evidence": [
         "100% PASS",
         "VERIFY EVT-000036"
@@ -252,13 +252,13 @@
         {
           "approver": "02-independent-verifier",
           "action": "approve",
-          "at": "2026-12-25T12:39:23Z",
+          "at": "2026-12-25T14:53:33Z",
           "jti": null
         }
       ],
       "rejections": [],
       "decided_by": "02-independent-verifier",
-      "decided_at": "2026-12-25T12:39:23Z",
+      "decided_at": "2026-12-25T14:53:33Z",
       "evidence": [
         "no Critical/High",
         "VERIFY EVT-000040"
@@ -277,13 +277,13 @@
         {
           "approver": "human:example",
           "action": "approve",
-          "at": "2026-12-25T12:39:23Z",
-          "jti": "7rWY8uHczvhmUppC6jgIGg"
+          "at": "2026-12-25T14:53:34Z",
+          "jti": "tzH41CF4u7IcszMCl1lJiQ"
         }
       ],
       "rejections": [],
       "decided_by": "human:example",
-      "decided_at": "2026-12-25T12:39:23Z",
+      "decided_at": "2026-12-25T14:53:34Z",
       "evidence": [
         "rollback drill passed"
       ],
@@ -301,13 +301,13 @@
         {
           "approver": "02-independent-verifier",
           "action": "approve",
-          "at": "2026-12-25T12:39:24Z",
+          "at": "2026-12-25T14:53:34Z",
           "jti": null
         }
       ],
       "rejections": [],
       "decided_by": "02-independent-verifier",
-      "decided_at": "2026-12-25T12:39:24Z",
+      "decided_at": "2026-12-25T14:53:34Z",
       "evidence": [
         "commands verified",
         "VERIFY EVT-000046"
@@ -326,13 +326,13 @@
         {
           "approver": "human:example",
           "action": "approve",
-          "at": "2026-12-25T12:39:24Z",
-          "jti": "CjpG0VLwsB3G21T_4izqzg"
+          "at": "2026-12-25T14:53:34Z",
+          "jti": "Q2VOG0dZvC6Pk1IgT5SXnQ"
         }
       ],
       "rejections": [],
       "decided_by": "human:example",
-      "decided_at": "2026-12-25T12:39:24Z",
+      "decided_at": "2026-12-25T14:53:34Z",
       "evidence": [
         "patch queued for human review"
       ],
@@ -389,8 +389,8 @@
   "veto_counters": {},
   "human_spec_approved": true,
   "restore_drill_passed": true,
-  "last_event_hash": "ec4315cd41943bda17d26ab113cb9df28a3485f9a85c31a99be176cd6a274ca7",
+  "last_event_hash": "d1fe9f53bf31e076fdc66c52e8ca4ed0ba968f1586915d542310542da41e7672",
   "event_count": 49,
-  "created_at": "2026-12-25T12:39:10Z",
-  "updated_at": "2026-12-25T12:39:24Z"
+  "created_at": "2026-12-25T14:53:29Z",
+  "updated_at": "2026-12-25T14:53:34Z"
 }

@@ -2,13 +2,23 @@
   "schema_version": "1.0.0",
   "id": "brownfield-proxy-mini",
   "mode": "brownfield",
-  "title": "Brownfield: config rule warnings in the real proxy-for-ubuntu",
+  "title": "Brownfield: config rule warnings in a compact sample repository",
   "artifact_paths": {
-    "product_src": "app/src-tauri/src",
-    "product_tests": "app/src-tauri/tests"
+    "product_src": "src",
+    "product_tests": "tests"
   },
-  "tags": ["brownfield", "rust", "real-product", "config"],
+  "tags": [
+    "brownfield",
+    "python",
+    "synthetic",
+    "config"
+  ],
   "max_steps": 240,
   "max_cycles": 30,
-  "thresholds": {"steps_growth": 0, "events_fall": 0, "tokens_growth": 0.1, "usd_growth": 0.1}
+  "thresholds": {
+    "steps_growth": 0,
+    "events_fall": 0,
+    "tokens_growth": 0.1,
+    "usd_growth": 0.1
+  }
 }

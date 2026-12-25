@@ -148,11 +148,11 @@ def test_product_roots_come_from_the_mode_registry(tmp_path):
     green.mkdir(parents=True)
     (green / "todo.py").write_text("NAME = 'todo'\n", encoding="utf-8")
     assert _product_has_files(run)
-    brownfield = {"artifacts": {"product_src": {"path": "app/src-tauri/src/"}}}
+    brownfield = {"artifacts": {"product_src": {"path": "src/"}}}
     assert not _product_has_files(run, brownfield)
-    seeded = run / "app" / "src-tauri" / "src"
+    seeded = run / "src"
     seeded.mkdir(parents=True)
-    (seeded / "main.rs").write_text("fn main() {}\n", encoding="utf-8")
+    (seeded / "main.py").write_text("print('ok')\n", encoding="utf-8")
     assert _product_has_files(run, brownfield)
 
 

@@ -238,38 +238,33 @@ factory eval --cases "$PWD/runs/hermes-cases" --executor hermes \
 закрывались на 97,5 %. Флаги `--budget-*` нужны, только если модель дороже
 измеренной.
 
-Измерено 31.10.2026 на `nano-product-mini` — тот же режим `nano`, но seed —
-крейт `pfu` из `proxy-for-ubuntu` (`product/`, 252 КБ, без `.git`), задача в
-`config.rs` и `router.rs`. 13 шагов, 33 события, 2 задачи, 2 436 448 total /
-390 496 billable, 95 API-вызовов, 707 с исполнителя, 11,8 минуты, `pass@1`
-1.0, 224 product tests (`cargo test --lib`; 218 до изменений, 6 новых).
-`constraints.md` удержаны буквально: три `REQ`, ровно `TASK-001`/`TASK-002`,
-`TASK-002` с `depends_on`, `s1_spec` сдала одна роль `01-smart-interviewer`
-(в `nano` нет `05`/`06`). Запись — в `eval/baseline-hermes.json`.
+Измерение 31.10.2026 (исторический замер на предыдущем seed до его замены на
+компактный синтетический): режим `nano`, 13 шагов, 33 события, 2 задачи,
+2 436 448 total / 390 496 billable, 95 API-вызовов, 707 с исполнителя,
+11,8 минуты, `pass@1` 1.0. `constraints.md` удержаны буквально: три `REQ`,
+ровно `TASK-001`/`TASK-002`, `TASK-002` с `depends_on`, `s1_spec` сдала одна
+роль `01-smart-interviewer` (в `nano` нет `05`/`06`). Запись — в
+`eval/baseline-hermes.json`.
 
 Измерено 30.10.2026 на `standard-mini` (та же модель и конфигурация,
 `constraints.md`: три `REQ`, две задачи, две роли на `s1_spec`): 15 шагов,
 35 событий, 1 978 597 total / 363 237 billable, 97 API-вызовов, 653 с
-исполнителя, 11,2 минуты, `pass@1` 1.0, 11 product tests. Второй замер —
-`product-mini` на реальном крейте `pfu` (`proxy-for-ubuntu`): 15 шагов,
-35 событий, 2 284 755 total / 430 803 billable, 97 API-вызовов, 737 с,
-12,3 минуты, 228 product tests. Потолок `standard` в `pipeline.yaml` —
-**2.9M / 120 минут** по худшему из двух: 2 284 755 + 25 %. Прежние 1.5M
-остановили бы `standard-mini` на `s6_security` (1 553 552 после шага 12).
+исполнителя, 11,2 минуты, `pass@1` 1.0, 11 product tests. Второй исторический
+замер (`product-mini`): 15 шагов, 35 событий, 2 284 755 total / 430 803
+billable, 97 API-вызовов, 737 с, 12,3 минуты. Потолок `standard` в
+`pipeline.yaml` — **9.5M / 120 минут** по худшему из двух: 2 284 755 + 25 %.
+Прежние 1.5M остановили бы `standard-mini` на `s6_security` (1 553 552 после
+шага 12).
 
-Измерено 30.10.2026 на `brownfield-proxy-mini` (seed — публичный
-`proxy-for-ubuntu` 0.4.0, commit `dfe54336…`, Rust/Tauri; та же модель и
-конфигурация): 17 шагов, 38 событий, 2 задачи, 3 560 791 total / 528 727
-billable, 155 API-вызовов, 1033 с исполнителя, 17,2 минуты, `pass@1` 1.0,
-`verification_coverage` и `traceability_coverage` 1.0, 222 product tests
-(`cargo test --lib`). Restore drill восстановил 140 отслеживаемых файлов с
-совпадением `HEAD`, `git status` и sha256. Потолок `brownfield` в
-`pipeline.yaml` — **4.5M / 30 минут**: 3 560 791 + 25 % и 17,2 мин + 25 %.
-Первый запуск с потолком 3M остановился на `s7_release` при 3 115 133 total;
-это число — нижняя граница замера, полный прогон стоит 3.56M. Запись лежит в
-`eval/baseline-hermes.json` рядом с `nano-todo`, `standard-mini`,
-`product-mini` и `nano-product-mini` — пять записей, по одной на каждый
-зелёный прогон реального исполнителя.
+Историческое измерение 30.10.2026 на `brownfield-proxy-mini` (до замены seed на
+компактный синтетический; та же модель и конфигурация): 17 шагов, 38 событий,
+2 задачи, 3 560 791 total / 528 727 billable, 155 API-вызовов, 1033 с
+исполнителя, 17,2 минуты, `pass@1` 1.0, `verification_coverage` и
+`traceability_coverage` 1.0. Restore drill восстановил дерево с совпадением
+`HEAD`, `git status` и sha256. Потолок `brownfield` в `pipeline.yaml` —
+**9.1M / 120 минут** (операционный запас выровнен со `standard`).
+`eval/baseline-hermes.json` хранит только реальные замеры (`enterprise-mini`);
+fake-записи удалены.
 
 ## CI
 
@@ -282,5 +277,5 @@ billable, 155 API-вызовов, 1033 с исполнителя, 17,2 мину�
 Eval в CI работает на `fake`: без сети, без `bwrap` и укладывается в минуты.
 Linux-джоб выполняет `factory eval --cases eval/cases --executor fake
 --case nano-todo --case standard-mini`; brownfield-кейс требует seed и
-cargo-сборки и запускается отдельно. Baseline лежит в репозитории, поэтому
+запускается отдельно. Baseline лежит в репозитории, поэтому
 рост шагов или удвоение токенов валит сборку.

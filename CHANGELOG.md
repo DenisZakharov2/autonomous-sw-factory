@@ -4,6 +4,36 @@ All notable changes are recorded here. From `1.0.0` the project follows Semantic
 
 ---
 
+## [1.1.0] — 2026-12-25
+
+Закрытие независимого аудита v1.0.49 (батчи 1–5): целостность гейтов и верификации, универсальный brownfield без привязки к Tauri/Rust, внешний операторский конфиг, усиление границ доверия рантайма, починка плагинов, `human:<id>`, карантина, `doctor` и UI, очистка eval/CI/ролей/документации.
+
+### Безопасность и целостность ядра
+- **Гейты (`engine/gates.py`, `engine/submit.py`):** `stage_reset` проверяет HMAC-токен по `stage_id` (паритет с CLI `approval-token --action reset`); повторная сдача продюсером сбрасывает частичные апрувы на multi-approver гейте; `artifact_rerecord` запрещает перезапись `report: verification` и валидирует изменённый артефакт; `evaluate_policies()` вызывается до записи `VERIFY PASS`; JTI-store защищён от симлинков и очищает протухшие записи.
+- **Верификация (`engine/verification.py`, `verify/core.py`):** `s5_acceptance` требует исполнимый host-replay; `_verdict_is_fresh()` учитывает root-артефакты; `verify_run()` проверяет целостность всех принятых стадий, а не только запрошенной.
+- **Конфигурация (`config.py`, `artifacts.py`, `pipeline.py`):** `_normalize_gate()` сохраняет `external_webhook`/`approval_ttl_seconds`; ключ кэша артефактов учитывает `pipeline.yaml` и плагины; исправлен сплит `<br>` в таблицах плана; `resolve_path()` проверяет containment; `validate_pipeline()` знает роли плагинов.
+
+### Универсальный brownfield и операторская конфигурация
+- **Per-run `artifact_paths`:** убраны `app/src-tauri/*` из `pipeline.yaml` (`brownfield` больше не привязан к Tauri/Rust, бюджет 120 мин); пути исходников/тестов задаются `factory init/run --src-dir/--tests-dir` или `artifact_paths` в `case.json`, хранятся в `state.json`; `init_run` не создаёт `product/*` в brownfield; все потребители ядра, верификатора, рантайма, backup, trace, host replay, prompt и UI используют `load_run_artifacts()`.
+- **Внешний операторский конфиг:** `api.tokenlab.amd.com`/`AMD_API_KEY` удалены из `budget.yaml`; добавлены `FACTORY_OPERATOR_CONFIG`/`~/.config/factory/operator.yaml` (вне `factory.lock`) для провайдеров, портов, auth-заголовков и `verify_commands`; `credential_proxy.py` развязан от `~/.hermes`, поддерживает `http` loopback/кастомные порты по явному разрешению и корректный auth-заголовок по транспорту; расширен allowlist тест-раннеров.
+- **Полиглотная traceability:** `trace.py` и `artifacts._trace_link_errors()` поддерживают Rust inline/макросы, Go, JS/TS и очистку комментариев.
+
+### Границы доверия рантайма, плагины, UI
+- **Изоляция и worktree/replay/guard:** ACL отзываются с `artifacts/verification` и `tasks/*/verification`, `EXECUTOR_WRITE_DIRS` вычисляются из `artifact_paths`; `root_helper.py` использует `_write_all()`; `guard.py`/`replay.py`/`worktree.py` защищают `checkpoint.json`, `AUDIT_TRAIL.md`, `checks/` и witness-каталоги; rollback пишет через `write_bytes_nofollow`; параллельный merge проверяется `Fingerprint`; уникальные `usage-<task>-<seq>.json`; Hermes-маски вынесены за пределы общего sandbox, `XDG_CONFIG_HOME` маскируется.
+- **Политики, чекпоинты, карантин:** `policies.py` проверяет симлинки и `root`; `checkpoint.py` обнаруживает `missing_store`, создаёт файл сразу с `0o600` (fchmod до rename) и читает журнал под `run_lock`; `quarantine.py` поддерживает `CAUTION + human:<id>`, лок на `skills-lock.json` и проверку симлинков в `verify_lock()`.
+- **Плагины и `human:<id>`:** единый резолвер карточек ролей (builtin + plugins) и валидация карточек плагинов; именованные люди `human:<id>` распознаются как человеческие гейты; `doctor` считает шаблоны/схемы из `PACKAGE_ROOT`, не запускает `sudo -n`/`systemd-run` и не создаёт Hermes-каталоги вне Hermes.
+- **UI:** санитизация HTTP 500, проверка Host на write-методах и `Host: None`, `gate_approver` из `approvers`, ETag time-series с учётом `metrics`, версионированные URL статики и content-ETag/no-cache, кэшированный `_pipeline()`.
+
+### Eval, роли, документация и чистка
+- **Eval/CI:** fake-eval в CI использует `eval/baseline.json`; `baseline-hermes.json` очищен от фейковых записей; env для `_product_tests()`/`_run_checks()` санитизирован (`sandbox_env`), парсер тестов поддерживает pytest/unittest/cargo/Go/JS-TS/ctest; `_artifact_errors()` проверяет произвольный per-task артефакт; `sync_nano_fixture.py` не привязан к `TASK-001/002`.
+- **Тяжёлые seed-кейсы:** `brownfield-proxy-mini`, `nano-product-mini`, `product-mini` заменены компактными универсальными синтетическими seed'ами (<50 КБ, Python) без 10 МБ чужого Tauri/Rust-репозитория; обновлены `expected.json`, `constraints.md`, `idea.md` и проверки.
+- **Роли и документация:** карточки ролей переведены на brownfield-нейтральные формулировки, убран `factory.cli` и жёсткий пин `SkillSpector 2.12.0`; `TECHNICAL.md` удалён (канонический `TECHNICAL_README.md`); исправлены битые ссылки, дубль `## 5.` в `PIPELINE.md`, бюджеты, `ИНВ-09` → `INV-09`, опечатки и личные имена в тестах/примерах; эталон `examples/nano-todo` пересобран с относительными путями в журнале.
+
+### Тесты
+- Добавлены регрессионные наборы `tests/test_batch1_core_gates.py`, `tests/test_batch2_universal_brownfield_operator.py`, `tests/test_batch3_security_plugins_ui.py`, `tests/test_batch4_eval_roles_docs.py`; обновлены существующие тесты под новые контракты.
+
+---
+
 ## [1.0.49] — 2026-12-18
 
 Два edge case, закрытых после релиза v1.0.48.

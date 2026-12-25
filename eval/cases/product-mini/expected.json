@@ -34,8 +34,14 @@
     "improvement_patch",
     "skills_lock"
   ],
-  "requirements": ["REQ-001", "REQ-002", "REQ-003"],
-  "tasks": {"count": 2},
+  "requirements": [
+    "REQ-001",
+    "REQ-002",
+    "REQ-003"
+  ],
+  "tasks": {
+    "count": 2
+  },
   "gates_closed": [
     "gate_s00",
     "gate_s0",
@@ -51,11 +57,19 @@
     "gate_s9"
   ],
   "submitters": {
-    "s1_spec": ["05-business-analyst", "06-system-analyst"]
+    "s1_spec": [
+      "05-business-analyst",
+      "06-system-analyst"
+    ]
   },
   "product_tests": {
-    "command": ["cargo", "test", "--lib", "--manifest-path", "product/Cargo.toml"],
-    "min_tests": 218,
-    "timeout_seconds": 600
+    "command": [
+      "{python}",
+      "-m",
+      "pytest",
+      "product/tests"
+    ],
+    "min_tests": 3,
+    "timeout_seconds": 60
   }
 }

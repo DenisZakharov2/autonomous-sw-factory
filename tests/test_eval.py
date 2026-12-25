@@ -316,7 +316,12 @@ def test_case_filter_selects_only_requested_cases():
 def test_brownfield_case_pins_a_real_seed_and_keeps_its_frame():
     bundle = load_case(CASES / "brownfield-proxy-mini")
     assert bundle["case"]["mode"] == "brownfield"
-    assert bundle["seed"]["manifest"]["commit"] == "dfe54336fed20cbed9ba12e6ff8be1f7877346f0"
+    assert len(bundle["seed"]["manifest"]["commit"]) == 40
     assert bundle["seed"]["archive"].is_file()
+    assert bundle["seed"]["archive"].stat().st_size < 50_000
     assert "s_in" in (bundle["constraints"] or "")
-    assert bundle["expected"]["product_tests"]["min_tests"] >= 218
+    assert bundle["expected"]["product_tests"]["min_tests"] >= 3
+    assert bundle["case"]["artifact_paths"] == {
+        "product_src": "src",
+        "product_tests": "tests",
+    }

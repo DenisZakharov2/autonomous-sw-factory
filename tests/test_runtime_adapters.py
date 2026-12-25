@@ -383,7 +383,7 @@ def test_fake_uses_the_canonical_fixture_for_a_remapped_directory(tmp_path):
     # fake scenario still writes the canonical greenfield fixture so its
     # static traceability references a file that exists.
     written = FakeExecutor()._write_spec(
-        {"id": "product_src", "path": "app/src-tauri/src", "directory": True},
+        {"id": "product_src", "path": "src", "directory": True},
         {},
         tmp_path,
         {},

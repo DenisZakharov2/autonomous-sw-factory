@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 RUN = Path.cwd()
-PINNED_COMMIT = "dfe54336fed20cbed9ba12e6ff8be1f7877346f0"
+PINNED_COMMIT = "b466a0bf85f9e58cac06d8efdde2b61503b947f1"
 
 
 def _rows():

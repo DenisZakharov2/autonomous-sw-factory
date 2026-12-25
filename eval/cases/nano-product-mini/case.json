@@ -2,9 +2,19 @@
   "schema_version": "1.0.0",
   "id": "nano-product-mini",
   "mode": "nano",
-  "title": "Nano: per-outbound limits in the real pfu crate (one owner, two tasks)",
-  "tags": ["nano", "rust", "real-product", "config"],
+  "title": "Nano: per-outbound limits in a compact Python sample",
+  "tags": [
+    "nano",
+    "python",
+    "synthetic",
+    "config"
+  ],
   "max_steps": 200,
   "max_cycles": 20,
-  "thresholds": {"steps_growth": 0, "events_fall": 0, "tokens_growth": 0.1, "usd_growth": 0.1}
+  "thresholds": {
+    "steps_growth": 0,
+    "events_fall": 0,
+    "tokens_growth": 0.1,
+    "usd_growth": 0.1
+  }
 }

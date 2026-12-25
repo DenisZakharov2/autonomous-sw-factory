@@ -439,8 +439,16 @@ if __name__ == "__main__":
     )
 
 
+def _relative_to_example(path: Path) -> str:
+    """Run-relative path so the reference journal carries no host paths."""
+    try:
+        return path.relative_to(EXAMPLE).as_posix()
+    except ValueError:
+        return str(path)
+
+
 def stage_paths(stage_id: str) -> list[str]:
-    """Every declared artifact that exists on disk for this stage."""
+    """Every declared artifact that exists on disk for this stage (run-relative)."""
     pipeline = load_pipeline()
     registry = load_artifacts()
     stage = next(item for item in pipeline["stages"] if item["id"] == stage_id)
@@ -449,11 +457,13 @@ def stage_paths(stage_id: str) -> list[str]:
         if spec.get("per_task"):
             continue
         if spec.get("per_pattern"):
-            paths.extend(str(path) for path in pattern_paths(EXAMPLE, spec) if path.exists())
+            paths.extend(
+                _relative_to_example(path) for path in pattern_paths(EXAMPLE, spec) if path.exists()
+            )
             continue
         candidate = artifact_path(EXAMPLE, spec)
         if candidate.exists():
-            paths.append(str(candidate))
+            paths.append(_relative_to_example(candidate))
     return paths
 
 
@@ -526,7 +536,7 @@ def submit_and_gate(stage: str, role: str, gate: str, approver: str, evidence: s
         relative = write_report(
             f"artifacts/verification/{stage}/verification.md",
             f"stage {stage}",
-            [path.replace(str(EXAMPLE) + "/", "") for path in artifacts],
+            list(artifacts),
             stage,
             replay=stage in {"s4_build", "s5_acceptance"},
         )

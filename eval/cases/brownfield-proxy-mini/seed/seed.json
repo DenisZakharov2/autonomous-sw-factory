@@ -1,9 +1,9 @@
 {
   "schema_version": "1.0.0",
-  "source": "https://github.com/DenisZakharov2/proxy-for-ubuntu",
-  "commit": "dfe54336fed20cbed9ba12e6ff8be1f7877346f0",
+  "source": "https://example.invalid/factory/synthetic-config-sample",
+  "commit": "b466a0bf85f9e58cac06d8efdde2b61503b947f1",
   "archive": "repo.tar.gz",
-  "sha256": "279f8f48bf1e85c102ab7bf7e81dede89f12e32ee27539361faf433d3462c620",
+  "sha256": "575e5218b95ec99b9c763251908d24caacccc61d702af188442b8727e8ab3588",
   "require_git": true,
-  "note": "Public main of proxy-for-ubuntu 0.4.0; app/src-tauri/target excluded."
+  "note": "Compact synthetic universal brownfield seed with real git history (no third-party product code)."
 }

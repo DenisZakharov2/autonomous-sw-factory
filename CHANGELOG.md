@@ -4,6 +4,28 @@ All notable changes are recorded here. From `1.0.0` the project follows Semantic
 
 ---
 
+## [1.1.1] — 2026-12-25
+
+Batch 6: закрыты остатки независимого аудита v1.0.49 (`P0-06`, `P0-07`, `P1-12`, `P1-13`, `P1-15`, `P1-18`, `P1-20`, `P1-24`, `P2-03`, `P2-05`, `P2-08`), новые находки `NEW-01`–`NEW-12` и 8 пробелов тестового покрытия; сборка sdist теперь включает `scripts/`.
+
+### Ядро и гейты
+- Декларативный `require_code_replay` в `pipeline.yaml`/схеме для `s4_build` и `s5_acceptance`; семантические валидаторы в `artifact_rerecord` (`traceability`, `plan`, `acceptance`, `api_contract`, `skills_lock`); нормализация `./` в графе плана и приоритет задачи по `allowed_files`/`artifacts` при re-record; единый матчинг директорий `Allowed Files`; `task_id` в именах логов; смешанные гейты `[верификатор, human:<id>]` сначала закрывают ролевого аппрувера, затем останавливаются на человеке; `human:<id>` в `validate_pipeline()`.
+
+### Безопасность рантайма
+- `Fingerprint.drift()` разрешает только собственный отчёт верификатора в `--no-sandbox`; lock JTI открывается с `O_NOFOLLOW`; `policies.yaml` и `checkpoint.json` защищены от симлинков; `quarantine_skill()` отклоняет симлинк-каталог; `XDG_CONFIG_HOME`/`XDG_DATA_HOME` маскируются и проверяются в `_secret_home_collision()`; `credential_proxy` допускает loopback без ключа, шлёт `Host: host:port` и не переиспользует старый ключ/`api_mode` при `FACTORY_PROXY_UPSTREAM`; неизвестные ключи `credential_proxy` в `operator.yaml` отвергаются.
+
+### Интеграции и UI
+- `_trace_link_errors()` не требует новых тестов в brownfield до `s4_build` и ловит симлинки; `backup` включает корневые манифесты сборки; `trace.py` сохраняет URL в JS/TS-строках и игнорирует закомментированные Rust-тесты; плагинные роли валидируются по `role_id` и входят в `validate_roles()`; CLI `quarantine scan --approved-by human:<id>` для `CAUTION` возвращает `0` и честный `why`; `fake` берёт команду проверки из `plan.md` (включая не-Python); `quickstart --yes` включает sandbox по умолчанию; `ui/data.py` считает `timeseries(event)` за один проход и санитизирует абсолютные пути в ошибках.
+
+### Документация и тесты
+- Исправлены устаревшие бюджеты, опечатки и комментарии; добавлен `tests/test_batch6_hardening.py` (35 регрессионных тестов, включая 8 ранее непокрытых пунктов аудита); обновлены `tests/test_runtime_trust_boundary.py` и `tests/test_ui.py`.
+
+### Проверено
+- `ruff check factory/ tests/`, `mypy`, `python -m compileall -q factory/ tests/`, `python scripts/sync_nano_fixture.py --check` — чисто.
+- Полный локальный `pytest -q` — зелёный (2 skipped, 0 failed); CI на PR #40 и на `main` — зелёный.
+
+---
+
 ## [1.1.0] — 2026-12-25
 
 Закрытие независимого аудита v1.0.49 (батчи 1–5): целостность гейтов и верификации, универсальный brownfield без привязки к Tauri/Rust, внешний операторский конфиг, усиление границ доверия рантайма, починка плагинов, `human:<id>`, карантина, `doctor` и UI, очистка eval/CI/ролей/документации.
@@ -29,17 +51,12 @@ All notable changes are recorded here. From `1.0.0` the project follows Semantic
 - **Тяжёлые seed-кейсы:** `brownfield-proxy-mini`, `nano-product-mini`, `product-mini` заменены компактными универсальными синтетическими seed'ами (<50 КБ, Python) без 10 МБ чужого Tauri/Rust-репозитория; обновлены `expected.json`, `constraints.md`, `idea.md` и проверки.
 - **Роли и документация:** карточки ролей переведены на brownfield-нейтральные формулировки, убран `factory.cli` и жёсткий пин `SkillSpector 2.12.0`; `TECHNICAL.md` удалён (канонический `TECHNICAL_README.md`); исправлены битые ссылки, дубль `## 5.` в `PIPELINE.md`, бюджеты, `ИНВ-09` → `INV-09`, опечатки и личные имена в тестах/примерах; эталон `examples/nano-todo` пересобран с относительными путями в журнале.
 
-### Batch 6 — остатки аудита и hardening
-- **Ядро и гейты:** декларативный `require_code_replay` в `pipeline.yaml`/схеме для `s4_build` и `s5_acceptance`; семантические валидаторы в `artifact_rerecord` (`traceability`, `plan`, `acceptance`, `api_contract`, `skills_lock`); нормализация `./` в графе плана и приоритет задачи по `allowed_files`/`artifacts` при re-record; единый матчинг директорий `Allowed Files`; `task_id` в именах логов; смешанные гейты `[верификатор, human:<id>]` сначала закрывают ролевого аппрувера, затем останавливаются на человеке; `human:<id>` в `validate_pipeline()`.
-- **Безопасность рантайма:** `Fingerprint.drift()` разрешает только собственный отчёт верификатора в `--no-sandbox`; lock JTI открывается с `O_NOFOLLOW`; `policies.yaml` и `checkpoint.json` защищены от симлинков; `quarantine_skill()` отклоняет симлинк-каталог; `XDG_CONFIG_HOME`/`XDG_DATA_HOME` маскируются и проверяются в `_secret_home_collision()`; `credential_proxy` допускает loopback без ключа, шлёт `Host: host:port` и не переиспользует старый ключ/`api_mode` при `FACTORY_PROXY_UPSTREAM`; неизвестные ключи `credential_proxy` в `operator.yaml` отвергаются.
-- **Интеграции и UI:** `_trace_link_errors()` не требует новых тестов в brownfield до `s4_build` и ловит симлинки; `backup` включает корневые манифесты сборки; `trace.py` сохраняет URL в JS/TS-строках и игнорирует закомментированные Rust-тесты; плагинные роли валидируются по `role_id` и входят в `validate_roles()`; CLI `quarantine scan --approved-by human:<id>` для `CAUTION` возвращает `0` и честный `why`; `fake` берёт команду проверки из `plan.md` (включая не-Python); `quickstart --yes` включает sandbox по умолчанию; `ui/data.py` считает `timeseries(event)` за один проход и санитизирует абсолютные пути в ошибках.
-
 ### Тесты
-- Добавлены регрессионные наборы `tests/test_batch1_core_gates.py`, `tests/test_batch2_universal_brownfield_operator.py`, `tests/test_batch3_security_plugins_ui.py`, `tests/test_batch4_eval_roles_docs.py`, `tests/test_batch6_hardening.py`; обновлены существующие тесты под новые контракты.
+- Добавлены регрессионные наборы `tests/test_batch1_core_gates.py`, `tests/test_batch2_universal_brownfield_operator.py`, `tests/test_batch3_security_plugins_ui.py`, `tests/test_batch4_eval_roles_docs.py`; обновлены существующие тесты под новые контракты.
 
 ### Проверено
 - `python3 -m compileall -q factory/`, `node --check factory/ui/static/app.js`, `ruff check factory/ tests/`, `mypy` — чисто.
-- Полный локальный `pytest -q` — **937 passed, 2 skipped, 0 failed** (собрано 939; отдельный no-sandbox интеграционный тест проверен после прогона), 2026-12-25.
+- Полный локальный `pytest -q` — **903 passed, 2 skipped, 0 failed** (собрано 905), 2026-12-25.
 
 ---
 

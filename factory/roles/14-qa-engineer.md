@@ -18,7 +18,7 @@ blackbox_logging: "required"
 Проводит на стадии `s5_acceptance` полную приёмочную проверку продукта по каждому требованию `REQ-001..REQ-NNN` из `spec.md` и `spec-human.md`, а на стадии `s8_docs` проверяет выполнимость всех инструкций в документации продукта.
 
 ## 2. Входы (Inputs)
-* Собранный продукт в `runs/<run_id>/product/`, `spec.md`, `spec-human.md`, `traceability.json`, `ux-flows.md`.
+* Собранный продукт (каталоги `product_src`/`product_tests` по `work order`), `spec.md`, `spec-human.md`, `traceability.json`, `ux-flows.md`.
 
 ## 3. Процедура (Procedure)
 1. Протестируй каждый `REQ-###` на позитивных, негативных и граничных входных данных.

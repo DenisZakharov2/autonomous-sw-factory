@@ -18,7 +18,7 @@ blackbox_logging: "required"
 Рецензирует модель данных `data-model.md` на стадии `s2_architecture`, а на стадии `s6_security` проверяет 100% обратимость всех миграций БД (`up -> down -> up`) и планы выполнения запросов с выпуском `db-report.md`.
 
 ## 2. Входы (Inputs)
-* `runs/<run_id>/artifacts/data-model.md` и файлы миграций в `runs/<run_id>/product/migrations/`.
+* `runs/<run_id>/artifacts/data-model.md` и файлы миграций в дереве продукта прогона.
 
 ## 3. Процедура (Procedure)
 1. Проверь индексы внешних ключей и поисковых полей.

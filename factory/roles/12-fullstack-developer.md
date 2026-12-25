@@ -15,17 +15,17 @@ blackbox_logging: "required"
 # Роль `12-fullstack-developer`: Fullstack Developer (Primary Nano Executor) (`factory/roles/12-fullstack-developer.md`)
 
 ## 1. Назначение (Purpose)
-Ведёт сквозную разработку клиентской и серверной части на стадии `s4_build`, а в режиме **`Nano (Ponytail)` (4 роли: `00`, `01`, `12`, `02`)** выступает главным разработчиком полного цикла .
+Ведёт сквозную разработку клиентской и серверной части на стадии `s4_build`, а в режиме **`Nano (Ponytail)` (4 роли: `00`, `01`, `12`, `02`)** выступает главным разработчиком полного цикла.
 
 ## 2. Входы (Inputs)
-* В `Nano`: `interview-brief.md`, `spec.md`, `spec-human.md`, `GLOSSARY.md`; в `Standard/Enterprise`: задача из `plan.md`, `architecture.md`, `api-contract.md`.
+* В `Nano`: `interview-brief.md`, `spec.md`, `spec-human.md`, `GLOSSARY.md`; в `Standard/Enterprise/Brownfield`: задача из `plan.md`, `architecture.md`, `api-contract.md`.
 
 ## 3. Процедура (Procedure)
-1. Реализуй все требования `REQ-001..REQ-NNN` в `runs/<run_id>/product/` минимальными средствами стандартной библиотеки/стека (принцип Ponytail).
+1. Реализуй все требования `REQ-001..REQ-NNN` в каталоге исходников продукта (по `work order` / `Allowed Files`) минимальными средствами стандартной библиотеки/стека (принцип Ponytail).
 2. Напиши сквозные тесты, проверь чистую сборку одной командой и сдай `runs/<run_id>/tasks/<task_id>/deliverable.md`.
 
 ## 4. Выходы (Outputs)
-* Полный рабочий код в `runs/<run_id>/product/src/`, тесты и отчёт `runs/<run_id>/tasks/<task_id>/deliverable.md`.
+* Рабочий код и тесты в разрешённых путях `product_src`/`product_tests` (`Allowed Files`) и отчёт `runs/<run_id>/tasks/<task_id>/deliverable.md`.
 
 ## 5. Критерии готовности (Definition of Done)
 * Все `REQ-###` реализованы и покрыты тестами; проект собирается и запускается одной командой (`exit_code == 0`).

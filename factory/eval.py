@@ -71,8 +71,12 @@ DEFAULT_THRESHOLDS = {
     "tokens_growth": 0.10,
     "usd_growth": 0.10,
 }
-PASSED_RE = re.compile(r"(\d+)\s+passed\b")
+PASSED_RE = re.compile(r"(\d+)\s+passed\b", re.IGNORECASE)
 RAN_RE = re.compile(r"Ran\s+(\d+)\s+tests?\b")
+JS_TESTS_RE = re.compile(r"^\s*Tests\s+(\d+)\s+passed\b", re.IGNORECASE | re.MULTILINE)
+PASS_COUNT_RE = re.compile(r"\bpass(?:ed)?\s*[:=]?\s*(\d+)\b", re.IGNORECASE)
+GO_PASS_RE = re.compile(r"^---\s+PASS:", re.MULTILINE)
+CTEST_PASS_RE = re.compile(r"(\d+)\s+tests?\s+passed\b", re.IGNORECASE)
 
 
 def _now() -> str:
@@ -426,12 +430,33 @@ def _run_command(
     )
 
 
+def _parse_test_count(output: str) -> int | None:
+    """Extract executed test count across pytest, unittest, cargo, Go, JS/TS and ctest."""
+    for pattern in (RAN_RE, JS_TESTS_RE, PASSED_RE, CTEST_PASS_RE, PASS_COUNT_RE):
+        match = pattern.search(output)
+        if match:
+            return int(match.group(1))
+    go_matches = GO_PASS_RE.findall(output)
+    if go_matches:
+        return len(go_matches)
+    return None
+
+
+def _sanitized_eval_env() -> dict[str, str]:
+    """Allowlisted subprocess environment so product tests never see operator secrets."""
+    from .runtime.sandbox import sandbox_env
+
+    env = sandbox_env()
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    return env
+
+
 def _product_tests(run_dir: Path, spec: dict[str, Any] | None) -> dict[str, Any]:
     if not spec:
         return {"ran": False, "ok": True, "command": [], "tests": None, "exit_code": None}
     command = [sys.executable if item == "{python}" else item for item in spec["command"]]
     timeout = int(spec.get("timeout_seconds", 120))
-    env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
+    env = _sanitized_eval_env()
     try:
         completed = _run_command(command, run_dir, timeout, env)
     except (OSError, subprocess.TimeoutExpired) as exc:
@@ -444,8 +469,7 @@ def _product_tests(run_dir: Path, spec: dict[str, Any] | None) -> dict[str, Any]
             "error": f"product tests could not run: {exc}",
         }
     output = (completed.stdout or "") + (completed.stderr or "")
-    match = RAN_RE.search(output) or PASSED_RE.search(output)
-    tests = int(match.group(1)) if match else None
+    tests = _parse_test_count(output)
     minimum = int(spec.get("min_tests", 0))
     error = None
     if completed.returncode != 0:
@@ -481,7 +505,7 @@ def _run_checks(run_dir: Path, checks_dir: Path | None) -> dict[str, Any]:
         copied.append(destination.relative_to(run_dir).as_posix())
     if not copied:
         return {"ran": False, "ok": True, "files": [], "note": "checks/ has no Python files"}
-    env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
+    env = _sanitized_eval_env()
     command = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", str(target)]
     try:
         completed = _run_command(command, run_dir, 300, env)
@@ -518,10 +542,10 @@ def _artifact_errors(
             missing = [
                 task_id
                 for task_id in state["tasks"]
-                if not (run_dir / "tasks" / task_id / "deliverable.md").is_file()
+                if not artifact_path(run_dir, spec, task_id=task_id).is_file()
             ]
             if missing:
-                errors.append(f"missing per-task deliverable for {missing}")
+                errors.append(f"missing per-task {artifact_id} for {missing}")
             continue
         if spec.get("per_pattern"):
             if not pattern_paths(run_dir, spec):

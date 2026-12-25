@@ -52,13 +52,13 @@ def _approve(run: Path, key: bytes) -> dict:
         key=key,
         run_id=run.name,
         subject="gate_s00",
-        approver="human:denis",
+        approver="human:reviewer",
         action="approve",
     )
     return gate_approve(
         run.name,
         gate_id="gate_s00",
-        approver="human:denis",
+        approver="human:reviewer",
         evidence=["brief accepted"],
         root=run.parent,
         approval_token=token,

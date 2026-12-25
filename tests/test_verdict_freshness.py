@@ -324,10 +324,10 @@ def test_accept_risk_refuses_a_stage_that_waits_for_its_verdict(architecture_run
     )
     assert load_state(run)["stage_status"]["s2_architecture"] == "review"
 
-    token = _risk_token(key, "run-01", "gate_s2", "human:denis")
+    token = _risk_token(key, "run-01", "gate_s2", "human:reviewer")
     with pytest.raises(RunError):
         accept_risk(
-            "run-01", gate_id="gate_s2", approver="human:denis",
+            "run-01", gate_id="gate_s2", approver="human:reviewer",
             risk="skip the review", mitigation="manual check later", root=run.parent,
             approval_token=token,
         )
@@ -353,9 +353,9 @@ def test_accept_risk_names_the_verdict_it_overrides(architecture_run: Path, monk
         )
     assert load_state(run)["stage_status"]["s2_architecture"] == "escalated"
 
-    token = _risk_token(key, "run-01", "gate_s2", "human:denis")
+    token = _risk_token(key, "run-01", "gate_s2", "human:reviewer")
     event = accept_risk(
-        "run-01", gate_id="gate_s2", approver="human:denis",
+        "run-01", gate_id="gate_s2", approver="human:reviewer",
         risk="the architecture is good enough", mitigation="review in the next sprint",
         root=run.parent, approval_token=token,
     )

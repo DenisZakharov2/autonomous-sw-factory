@@ -34,8 +34,6 @@ IGNORE_PATTERNS = {
 # These are directory prefixes or exact paths relative to the run root
 GENERATED_ARTIFACTS = {
     "artifacts/verification",  # verification reports
-    "tasks/TASK-001/verification",
-    "tasks/TASK-002/verification",
     "blackbox.jsonl",
     "blackbox.lock",
     "state.json",
@@ -48,6 +46,16 @@ GENERATED_ARTIFACTS = {
 GENERATED_FILES = {
     "metrics.json",
 }
+
+
+def is_generated_artifact(rel: str) -> bool:
+    """True for run-generated files (verification reports, control plane, metrics)."""
+    parts = Path(rel).parts
+    if len(parts) >= 3 and parts[0] == "tasks" and parts[2] == "verification":
+        return True
+    if Path(rel).name in GENERATED_FILES:
+        return True
+    return any(rel == gen or rel.startswith(gen + "/") for gen in GENERATED_ARTIFACTS)
 
 
 def should_ignore(rel_path: str) -> bool:
@@ -133,8 +141,7 @@ def main() -> int:
         if rel in example_files and rel in fixture_files:
             diffs.extend(compare_files(EXAMPLES, FIXTURE, rel))
         elif rel in example_files:
-            is_generated = any(rel.startswith(gen + "/") for gen in GENERATED_ARTIFACTS) or Path(rel).name in GENERATED_FILES
-            if not is_generated:
+            if not is_generated_artifact(rel):
                 diffs.append(f"Missing in fixture: {rel}")
         else:
             diffs.append(f"Extra in fixture (not in examples): {rel}")
@@ -155,8 +162,7 @@ def main() -> int:
         updated = 0
         for rel in sorted(all_rels):
             if rel in example_files and rel not in fixture_files:
-                is_generated = any(rel.startswith(gen + "/") for gen in GENERATED_ARTIFACTS) or Path(rel).name in GENERATED_FILES
-                if is_generated:
+                if is_generated_artifact(rel):
                     if args.verbose:
                         print(f"Skipping generated artifact: {rel}")
                     continue
@@ -168,8 +174,7 @@ def main() -> int:
                 copied += 1
             elif rel in example_files and rel in fixture_files:
                 # Update files that differ (but skip generated artifacts)
-                is_generated = any(rel.startswith(gen + "/") for gen in GENERATED_ARTIFACTS) or Path(rel).name in GENERATED_FILES
-                if is_generated:
+                if is_generated_artifact(rel):
                     continue
                 e_path = example_files[rel]
                 f_path = fixture_files[rel]

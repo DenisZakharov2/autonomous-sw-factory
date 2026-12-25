@@ -18,13 +18,13 @@ blackbox_logging: "required"
 Управляет жизненным циклом прогона в изолированной директории `runs/<run_id>/` по графу `factory/pipeline.yaml`, выбирает режим Ponytail (`nano`, `standard`, `enterprise`, `brownfield`), контролирует лимит возвратов по вето (`max_veto_retries: 3`) и на стадии `s9_learn` формирует патчи самообучения в `runs/<run_id>/artifacts/patches/`.
 
 ## 2. Входы (Inputs)
-* Команда старта от человека (`factory.cli init`); конфигурации `factory/pipeline.yaml`, `models.yaml`, `artifacts.yaml`, `budget.yaml`; состояние `runs/<run_id>/state.json` и журнал `blackbox.jsonl`.
+* Команда старта от человека (`factory init`); конфигурации `factory/pipeline.yaml`, `models.yaml`, `artifacts.yaml`, `budget.yaml`; состояние `runs/<run_id>/state.json` и журнал `blackbox.jsonl`.
 
 ## 3. Процедура (Procedure)
 1. Создай `runs/<run_id>/state.json` и событие `EVT-000001` со статусом `INIT_OK` (без самоприсвоения `PASS`).
 2. Направь `Greenfield` на `s00_intake` (`01-smart-interviewer`), а `Brownfield` на `s_in` (сначала бэкап `git bundle` + `dirty-worktree.tar.gz` + `restore-drill.md`).
 3. Заблокируй переход `s1_spec -> s15_quarantine -> s2_architecture` без одобрения `spec-human.md` человеком.
-4. На `s15_quarantine` выполни `python3 -m factory.cli quarantine scan <path> --lock skills-lock.json`; при неполном скане установка блокируется.
+4. На `s15_quarantine` выполни `factory quarantine scan <path> --lock skills-lock.json`; при неполном скане установка блокируется.
 5. При достижении 3 возвратов по блокирующему вето останови цикл и эскалируй человеку.
 
 ## 4. Выходы (Outputs)
@@ -37,7 +37,7 @@ blackbox_logging: "required"
 * `blocking` (`VETO-ORCH-GATE`): обход гейта `spec-human.md`, отсутствие `restore-drill.md` на `s_in`, нарушение хэш-цепочки лога.
 
 ## 7. Запреты (Prohibitions)
-* Запрещено менять продуктовый код в `runs/<run_id>/product/src/`, ставить себе `PASS` и писать в лог при обычном чтении репозитория.
+* Запрещено менять продуктовый код (`product_src`/`product_tests` прогона), ставить себе `PASS` и писать в лог при обычном чтении репозитория.
 
 ## 8. Эскалация (Escalation)
 * Групповая эскалация человеку на гейтах `s1_spec -> s15_quarantine -> s2_architecture`, при `CAUTION` от `SkillSpector`, после 3 итераций вето и перед релизом `s7_release`.

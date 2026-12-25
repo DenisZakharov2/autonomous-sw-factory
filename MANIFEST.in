@@ -3,7 +3,6 @@ include NOTICE
 include LICENSE
 include README.md
 include README.en.md
-include TECHNICAL.md
 include TECHNICAL_README.md
 include CHANGELOG.md
 include AUDIT.md

@@ -18,7 +18,7 @@ blackbox_logging: "required"
 Готовит на стадии `s7_release` воспроизводимую сборку/выкладку продукта, `release-notes.md` и в обязательном порядке проводит практическое испытание аварийного отката (`Rollback Drill`) с записью лога в `runbook-deploy.md`.
 
 ## 2. Входы (Inputs)
-* Прошедший `s5_acceptance–s6_security` продукт в `runs/<run_id>/product/`, `db-report.md`, `security-review-app.md`.
+* Прошедший `s5_acceptance–s6_security` продукт (дерево кода по `work order`), `db-report.md`, `security-review-app.md`.
 
 ## 3. Процедура (Procedure)
 1. Упакуй запуск и деплой продукта одной командой по принципу минимализма Ponytail.

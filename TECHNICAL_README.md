@@ -23,9 +23,9 @@ factory/                 # Engine and configs
   paths.py               # Safe path resolution, run directory helpers
   state.py               # State JSON load/save, current_stage
   checkpoint.py          # Checkpoint save/load, diverged/stale detection
-  verify.py              # Verification policy, doctor, schemas
+  verify/                # Verification policy, doctor, schemas, roles, artifacts
   retrieval.py           # RAG fragment retrieval
-  trace.py               # Traceability matrix, AST symbol resolution
+  trace.py               # Traceability matrix, AST/polyglot symbol resolution
   metrics.py             # Metrics computation (tokens, seconds, USD)
   usage_report.py        # Usage aggregation across runs
   compare.py             # Run-to-run comparison for eval
@@ -33,7 +33,7 @@ factory/                 # Engine and configs
   ui/                    # Read-only run dashboard
     data.py              # Panel payload from core read functions, cached by mtime
     server.py            # ThreadingHTTPServer: GET only, static page, 304
-    export.py            # Run export to JSON/Markdown
+    export.py            # Run export to CSV and .xlsx
     static/index.html    # 12-column grid, panels, drag/resize, presets
   runtime/               # Executable loop
     base.py              # Executor protocol
@@ -241,7 +241,7 @@ Full version — [`docs/threat-model.md`](docs/threat-model.md).
 - `0.2.0` — Executable runtime: `pending_artifacts`/`next_role`, fake/Hermes/OpenCode adapters, `usage.jsonl`, evidence, tripwire
 - `0.2.1` — CI fix: sandbox tests on runners
 - `0.2.2` — Trust boundary: `bwrap` by default for real executors, read-only control plane; measured step cost (`--executor-tools auto`, durable `step`); parallel `s4_build` tasks in git worktree
-- `0.3.0` — Signed checkpoints (`factory sign`, HMAC anchor outside `runs/`), external eval set (`factory eval`, two cases, baseline in CI), run comparison (`factory compare`) and green `nano-todo` on real Hermes (`eval/baseline-hermes.json`, analysis — `docs/audit/handoff-1.0.9.md`)
+- `0.3.0` — Signed checkpoints (`factory sign`, HMAC anchor outside `runs/`), external eval set (`factory eval`, two cases, baseline in CI), run comparison (`factory compare`) and green `nano-todo` on real Hermes (`eval/baseline-hermes.json`)
 - `1.0.0` — Full `nano`, `standard`, `brownfield` on real product (`nano-product-mini`, `product-mini`, `brownfield-proxy-mini`), five records in `eval/baseline-hermes.json`, mode ceilings from measurements and green CI on ubuntu/macOS/Windows (run `41215608643`, 14/14)
 - `1.0.1` — `traceability` checks test name, not just file; legal `re-record` of accepted artifact (`ARTIFACT_RERECORD`, §5.7 `docs/runtime.md`); new human-readable factory description in `README.md`/`README.en.md`; CI run `41221412801` (14/14)
 - `1.0.2` — Independent verifier executes before every role-gate and every `TASK_DONE` (`VERIFY` in journal, report with three checks); deterministic check in stage report, literal `PASS` in acceptance matrix and single word in verdict checked by code; evidence `report_invalid`; budgets `nano` 7.8M, `standard` 9.5M, `brownfield` 9.1M / 60 min from real measurements. CI run `41282195622` (14/14)
@@ -249,7 +249,8 @@ Full version — [`docs/threat-model.md`](docs/threat-model.md).
 - `1.0.4` — Metrics panel with eight `compute_metrics` values (`null` = "not measured", calc error = warnbox), run list scrolls inside table not page, `factory ui --runs-dir` actually reads specified dir, old layout doesn't auto-open new panel; both READMEs — "See a run" block and honest metrics description
 - `1.0.5` — Journal filters (verdict, stage, event_type, limit) with URL state and honest counter; client-side search/sort of run list (?q=&sort=&dir=); detail drawer 420px for stage/task/event with deep link ?event=<seq>; new endpoint GET /api/runs/<id>/events/<seq>; journal.csv export with same filters; ETag includes filter hash
 - `1.0.6` — Time-series panel (P9): four canvas charts (tokens, seconds, USD, API calls) without external libs, metric tabs, buckets stage/event/minute, URL state (?ts=&bucket=); endpoint GET /api/runs/<id>/timeseries with ETag by journal stamp and bucket; CHANGELOG.md created
-- `1.0.7` — Endpoint `/api/compare/artifact` and panel "Artifacts (A vs B)" with three-tab selector and line-by-line diff, drawer close fix. Current.
+- `1.0.7` — Endpoint `/api/compare/artifact` and panel "Artifacts (A vs B)" with three-tab selector and line-by-line diff, drawer close fix
+- `1.0.8–1.0.49` — See [`CHANGELOG.md`](CHANGELOG.md) for the complete release history (CLI/engine splits, CSP with nonce, multi-approver gates, JTI replay protection, backup/restore, plugins, pinning, deterministic replay, observability, hosted docker-compose runtime, security audit hardening).
 
 ---
 
@@ -278,53 +279,9 @@ CI: Python 3.10–3.13, `doctor`, `pytest`, example check, package build.
 
 ---
 
-## Quick Start (minimal)
+## Quick Start
 
-Быстрый старт перенесён из основного README — см. раздел «Быстрый старт (минимально)» в этом файле.
-
-```bash
-# 1. Поставить и проверить окружение
-python3 -m venv .venv && . .venv/bin/activate
-pip install -e ".[dev]"
-factory doctor
-
-# 2. Создать прогон и получить первое задание
-factory init --run-id demo-01 --mode nano --idea "CLI todo без зависимостей"
-factory next --run-id demo-01
-
-# 3. Взять шаблоны, заполнить документы и сдать их
-cp factory/templates/interview-brief.tmpl runs/demo-01/artifacts/interview-brief.md
-cp factory/templates/GLOSSARY.tmpl runs/demo-01/artifacts/GLOSSARY.md
-factory submit --run-id demo-01 --stage s00_intake \
-  --role 01-smart-interviewer \
-  --artifact artifacts/interview-brief.md \
-  --artifact artifacts/GLOSSARY.md
-factory verify --run-id demo-01 --stage s00_intake
-
-# 4. Принять решение по этапу
-factory gate approve --run-id demo-01 --gate gate_s00 \
-  --approver human:your-name --evidence "brief accepted"
-
-# Если задан FACTORY_APPROVAL_KEY (32+ байта), токен живёт не дольше суток
-# и годится только для этого действия:
-factory approval-token --run-id demo-01 --gate gate_s00 \
-  --approver human:your-name --action approve --ttl 900
-
-# 5. Пройти остальные этапы: руками или исполнителем
-factory run --run-id demo-01 --executor fake --max-steps 60
-```
-
-`factory next` печатает задание: этап, роль, какие документы сдать, кто проверяет и какой командой закрывается этап. Человек или исполнитель заполняет шаблоны, сдаёт их, верификатор выносит вердикт. `factory run` делает то же самое в цикле и останавливается там, где нужно решение человека (код `2`), печатая точную команду.
-
-Проверить эталонный прогон без модели:
-
-```bash
-FACTORY_ROOT="$PWD/examples/nano-todo" \
-FACTORY_RUNS_ROOT="$PWD/examples" \
-factory verify --run-id nano-todo --stage s9_learn --require-gate
-```
-
-Ожидаемо: `VERIFY OK`. В эталоне 49 событий, 2 задачи, 3 требования с тестами; продукт запускается.
+For the step-by-step setup and first run commands, see [`docs/quickstart.md`](docs/quickstart.md) and [`README.en.md`](README.en.md).
 
 ---
 

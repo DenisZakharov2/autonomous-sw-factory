@@ -15,18 +15,18 @@ blackbox_logging: "required"
 # Роль `11-backend-developer`: Backend Developer (`factory/roles/11-backend-developer.md`)
 
 ## 1. Назначение (Purpose)
-Реализует на стадии `s4_build` серверную логику, обработчики API по замороженному `api-contract.md`, проверку прав из `access-matrix.md` и обратимые миграции БД (`up` и `down`) в `runs/<run_id>/product/migrations/`.
+Реализует на стадии `s4_build` серверную логику, обработчики API по замороженному `api-contract.md`, проверку прав из `access-matrix.md` и обратимые миграции БД (`up` и `down`) в каталоге миграций продукта.
 
 ## 2. Входы (Inputs)
 * Задача `task_id` из `plan.md`, `spec.md`, `domain-model.md`, `access-matrix.md`, `api-contract.md` (`[FROZEN]`), `data-model.md`.
 
 ## 3. Процедура (Procedure)
-1. Реализуй серверные модули в `runs/<run_id>/product/src/` внутри `Allowed Files`.
-2. Создай парные скрипты миграций (`up.sql` и `down.sql`) в `runs/<run_id>/product/migrations/`.
+1. Реализуй серверные модули в каталоге исходников продукта (по `work order`) строго внутри `Allowed Files`.
+2. Создай парные скрипты миграций (`up.sql` и `down.sql`) в каталоге миграций продукта (`Allowed Files`).
 3. Прогони unit/integration-тесты и заполни `runs/<run_id>/tasks/<task_id>/deliverable.md`.
 
 ## 4. Выходы (Outputs)
-* Код в `runs/<run_id>/product/src/`, миграции в `runs/<run_id>/product/migrations/` и `runs/<run_id>/tasks/<task_id>/deliverable.md`.
+* Код и миграции в разрешённых путях `Allowed Files` и отчёт `runs/<run_id>/tasks/<task_id>/deliverable.md`.
 
 ## 5. Критерии готовности (Definition of Done)
 * 100% эндпоинтов соответствуют `api-contract.md`; каждая миграция имеет рабочий `down`-скрипт; сборка `exit_code == 0`.

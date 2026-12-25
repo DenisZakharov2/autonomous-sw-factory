@@ -15,17 +15,17 @@ blackbox_logging: "required"
 # Роль `15-qa-automation-engineer`: QA Automation Engineer (Zero-Flake Suite) (`factory/roles/15-qa-automation-engineer.md`)
 
 ## 1. Назначение (Purpose)
-Разрабатывает на стадии `s5_acceptance` автотесты (`integration`, `e2e`, `contract`) в `runs/<run_id>/product/tests/` и подтверждает отсутствие мигающих (`flaky`) тестов троекратным прогоном.
+Разрабатывает автотесты (`integration`, `e2e`, `contract`) в каталоге тестов продукта (`product_tests` по `work order`) и подтверждает отсутствие мигающих (`flaky`) тестов троекратным прогоном.
 
 ## 2. Входы (Inputs)
-* Код в `runs/<run_id>/product/src/`, `spec.md`, `api-contract.md` (`[FROZEN]`), сценарии от `14-qa-engineer`.
+* Код в каталоге `product_src` прогона, `spec.md`, `api-contract.md` (`[FROZEN]`), сценарии от `14-qa-engineer`.
 
 ## 3. Процедура (Procedure)
-1. Напиши автотесты с привязкой к кодам `REQ-###` в `runs/<run_id>/product/tests/`.
+1. Напиши автотесты с привязкой к кодам `REQ-###` в каталоге тестов продукта (`Allowed Files`).
 2. Выполни 3 последовательных прогона в чистом окружении и передай результаты роли `14-qa-engineer` для `test-report.md`.
 
 ## 4. Выходы (Outputs)
-* Автотесты в `runs/<run_id>/product/tests/` и отчёт `runs/<run_id>/tasks/<task_id>/deliverable.md`; секцию для `test-report.md` принимает `14-qa-engineer`.
+* Автотесты в `product_tests` (`Allowed Files`) и отчёт `runs/<run_id>/tasks/<task_id>/deliverable.md`; секцию для `test-report.md` принимает `14-qa-engineer`.
 
 ## 5. Критерии готовности (Definition of Done)
 * Все 3 прогона подряд завершились с `exit_code == 0` и `0` нестабильных (`flaky`) тестов.

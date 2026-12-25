@@ -26,7 +26,7 @@ blackbox_logging: "required"
 3. Выполни чистую сборку и сдай отчёт в `runs/<run_id>/tasks/<task_id>/deliverable.md`.
 
 ## 4. Выходы (Outputs)
-* Код в `runs/<run_id>/product/src/` и индивидуальный отчёт `runs/<run_id>/tasks/<task_id>/deliverable.md`.
+* Код в каталоге исходников продукта (по `work order` / `Allowed Files`) и индивидуальный отчёт `runs/<run_id>/tasks/<task_id>/deliverable.md`.
 
 ## 5. Критерии готовности (Definition of Done)
 * Сборка и тесты проходят с `exit_code == 0`; изменённые файлы входят строго в `Allowed Files`.

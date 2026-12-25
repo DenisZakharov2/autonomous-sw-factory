@@ -29,19 +29,17 @@
 | `nano` | 00, 01, 12, 02 | 7.8M токенов, 120 мин, $6 |
 | `standard` | 00, 01, 02, 03, 04, 05, 06, 08, 12, 14, 16, 19 | 9.5M, 120 мин, $25 |
 | `enterprise` | все 22 | 15M, 1440 мин, $120 |
-| `brownfield` | те же 12, что `standard` | 9.1M, 60 мин, $30 |
+| `brownfield` | те же 12, что `standard` | 9.1M, 120 мин, $30 |
 
 `nano`, `standard` и `brownfield` — худший зелёный замер реального прогона
 × 1.25, округление вверх (верификатор добавил 9 шагов и перечитывание
-артефактов): `nano` — 6 217 251 (`nano-product-mini`, 22 шага) → 7.8M;
-`standard` — 7 581 128 (`product-mini`, 28 шагов) → 9.5M; `brownfield` —
-7 269 116 (28 шагов, 44 мин) → 9.1M / 60 мин. Раньше здесь стояли
-1.78–3.56M: это стоимость **до** верификатора, и она бы останавливала прогон.
-`enterprise` — по-прежнему расчёт, на реальном Hermes не замерялся, поэтому не
-менялся (6M ниже измеренной потребности `standard` — известная дыра).
+артефактов): `nano` — 6 217 251 (22 шага) → 7.8M;
+`standard` — 7 581 128 (28 шагов) → 9.5M; `brownfield` —
+7 269 116 (28 шагов) → 9.1M / 120 мин (операционный запас выровнен со `standard`).
+`enterprise` — 15M токенов (по замеру `enterprise-mini`: 11.88M × 1.25).
 
-Бюджеты — **предохранители**, а не измеренная стоимость: `enterprise` —
-расчёт. `factory metrics` возвращает `cost_per_artifact_usd: null`, пока
+Бюджеты — **предохранители**, а не измеренная стоимость.
+`factory metrics` возвращает `cost_per_artifact_usd: null`, пока
 рантайм не пишет токены и цену. Не выдавайте оценку за факт.
 
 В `nano` роль `01-smart-interviewer` пишет `spec`, `spec-human`, `traceability` и `plan`; роль `12-fullstack-developer` — архитектуру, код, тесты, приёмку, security, release и docs. Это компромисс минимализма; он записан в `stage_roles` и `artifact_owners`.
@@ -104,38 +102,15 @@ pending -> in_progress -> review -> accepted
                          \-> escalated (attempts >= 3)
 ```
 
-## 5. Расширение гейтов: `external_webhook` и `approval_ttl_seconds`
-
-Запись `gate` в `state.gate_status` (схема `factory/schemas/gate.schema.json`) дополнена двумя необязательными полями:
-
-| Поле | Тип | Назначение |
-| :--- | :--- | :--- |
-| `external_webhook` | `string\|null` | HTTP(S) URL, на который отправляется уведомление при решении гейта. Валидируется при `factory gate approve`: должен быть корректным URL со схемой `http`/`https`. |
-| `approval_ttl_seconds` | `integer\|null` | TTL одобрения в секундах. Должен быть неотрицательным целым. |
-
-Поля читаются из `stage.gate` в `factory/pipeline.yaml` при инициализации прогона (`factory init`) и записываются в каждую запись `gate_status`. Доктор проверяет паритет со `state.schema.json $defs.gate`.
-
-Команды:
-
-```bash
-factory task list --run-id <id>
-factory task claim --run-id <id> --task-id TASK-001 --role 12-fullstack-developer
-factory task submit --run-id <id> --task-id TASK-001 --role 12-fullstack-developer --artifact product/src/todo.py
-factory task accept --run-id <id> --task-id TASK-001
-factory task reject --run-id <id> --task-id TASK-001 --reason "test missing"
-```
-
-`task accept` пишет `TASK_DONE` со статусом `PASS` от `02-independent-verifier` и evidence — только если в `tasks/<task_id>/verification/verification.md` есть три проверки с командой и выводом и вердикт `PASS`; событие `VERIFY` идёт перед `TASK_DONE`. `task reject` пишет `REWORK FAIL` и увеличивает `attempts`.
-
-**Вердикт должен быть про текущие байты.** `VERIFY` и `REWORK` записывают не только отчёт, но и хеши артефактов, которые верификатор смотрел. Если после этого артефакты изменились, а отчёт на диске тот же, вердикт про старые байты: `task accept` и `gate approve` отказывают (`the verifier's report ... predates the last submission`). Отчёт, написанный верификатором *после* изменения, — это новый вердикт про новые байты, и он принимается. Повторная сдача тех же самых байтов изменением не считается.
-
 ## 5. Гейты
+
+Запись `gate` в `state.gate_status` (`factory/schemas/gate.schema.json`) также поддерживает необязательные метаданные `external_webhook` (валидируемый `http`/`https` URL для внешних интеграций; само ядро исходящие HTTP-запросы не отправляет) и `approval_ttl_seconds` (неотрицательное целое).
 
 Гейт закрывается командой:
 
 ```bash
 factory gate approve --run-id <id> --gate gate_s1 \
-  --approver human:denis --evidence "spec-human approved"
+  --approver human:your-name --evidence "spec-human approved"
 ```
 
 Правила:

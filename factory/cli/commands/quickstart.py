@@ -81,7 +81,7 @@ def cmd_quickstart(args: argparse.Namespace) -> int:
         except RunError as exc:
             print(f"ERROR: {exc}", file=sys.stderr)
             return 1
-        sandbox = args.sandbox
+        sandbox = True if args.sandbox is None else bool(args.sandbox)
     else:
         # Interactive flow.
         run_id = _ask_run_id()
@@ -116,12 +116,15 @@ def cmd_quickstart(args: argparse.Namespace) -> int:
         print()
         print("Next steps:")
         print(f"  1. factory next --run-id {run_id}    # see your first task")
-        print(f"  2. factory run --run-id {run_id} --executor fake   # run the cycle (stops at human gates)")
+        run_command = f"factory run --run-id {run_id} --executor fake"
+        if not sandbox:
+            run_command += " --no-sandbox"
+        print(f"  2. {run_command}   # run the cycle (stops at human gates)")
         print()
         if sandbox:
             print("Sandbox: on (bubblewrap). Use --no-sandbox to disable (debugging only).")
         else:
-            print("Sandbox: off. Recommended for production runs.")
+            print("Sandbox: off. Disables the trust boundary; debugging only.")
 
     return 0
 

@@ -47,6 +47,30 @@ INCLUDED_GLOBS = (
     "runtime/evidence",
     "runtime/usage.jsonl",
 )
+ROOT_MANIFESTS = (
+    "pyproject.toml",
+    "setup.py",
+    "setup.cfg",
+    "requirements.txt",
+    "Cargo.toml",
+    "Cargo.lock",
+    "package.json",
+    "package-lock.json",
+    "pnpm-lock.yaml",
+    "yarn.lock",
+    "tsconfig.json",
+    "go.mod",
+    "go.sum",
+    "Makefile",
+    "CMakeLists.txt",
+    "pom.xml",
+    "build.gradle",
+    "build.gradle.kts",
+    "deno.json",
+    "deno.jsonc",
+    "Gemfile",
+    "composer.json",
+)
 EXCLUDED_GLOBS = (
     "runtime/agent",
     "**/.env",
@@ -94,6 +118,11 @@ def _included_roots(run_path: Path) -> tuple[str, ...]:
         raw = str(spec.get("path") or "").strip().rstrip("/")
         if raw and "{" not in raw and raw not in roots:
             roots.append(raw)
+    for name in ROOT_MANIFESTS:
+        candidate = run_path / name
+        if name in roots or candidate.is_symlink() or not candidate.is_file():
+            continue
+        roots.append(name)
     return tuple(roots)
 
 

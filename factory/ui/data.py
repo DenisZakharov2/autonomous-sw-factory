@@ -54,6 +54,7 @@ JOURNAL_LIMIT_DEFAULT = 50
 
 TIMESERIES_METRICS = ("tokens", "seconds", "usd", "api_calls")
 TIMESERIES_BUCKETS = ("stage", "event", "minute")
+_ABS_PATH_RE = re.compile(r"(?<![\w.:/-])/(?:[^\s'\"`<>()\[\],;:]+/)*[^\s'\"`<>()\[\],;:]+")
 
 _cache_lock = threading.Lock()
 _cache: OrderedDict[str, tuple[Any, Any]] = OrderedDict()
@@ -275,24 +276,53 @@ def _timeseries(run_path: Path, metrics: list[str], bucket: str) -> dict[str, An
         points: list[dict[str, Any]] = []
 
         if bucket == "event":
+            pipeline = _pipeline()
+            stage_order = {s["id"]: int(s["order"]) for s in pipeline["stages"]}
+            fields = {
+                "tokens": "tokens_total",
+                "seconds": "seconds",
+                "usd": "usd",
+                "api_calls": "api_calls",
+            }
+            order_totals: dict[int, dict[str, float]] = {}
+            order_seen: dict[int, set[str]] = {}
+            for record in usage_records:
+                rec_stage = record.get("stage")
+                if not rec_stage:
+                    continue
+                order_value = stage_order.get(str(rec_stage), 0)
+                totals = order_totals.setdefault(order_value, {})
+                present = order_seen.setdefault(order_value, set())
+                for metric, field in fields.items():
+                    val = _number(record.get(field))
+                    if val is not None:
+                        totals[metric] = totals.get(metric, 0) + val
+                        present.add(metric)
+            cumulative: dict[int, dict[str, int | float | None]] = {}
+            running: dict[str, int | float] = {}
+            seen: set[str] = set()
+            for order_value in sorted(set(stage_order.values()) | {0}):
+                for metric in fields:
+                    if metric in order_seen.get(order_value, set()):
+                        running[metric] = running.get(metric, 0) + order_totals[order_value].get(metric, 0)
+                        seen.add(metric)
+                cumulative[order_value] = {
+                    metric: running[metric] if metric in seen else None for metric in fields
+                }
             # One point per event, using event timestamp
             for event in events:
                 ts = event.get("timestamp_utc")
                 stage = event.get("stage")
                 for metric in metrics:
-                    value = None
-                    if metric == "tokens":
-                        # Tokens from usage at this event's stage (approximate)
-                        # We'll sum tokens for this stage up to this event
-                        value = _usage_up_to_stage(usage_records, stage, "tokens_total") or 0
-                    elif metric == "seconds":
-                        value = _usage_up_to_stage(usage_records, stage, "seconds") or 0.0
-                    elif metric == "usd":
-                        value = _usage_up_to_stage(usage_records, stage, "usd") or 0.0
-                    elif metric == "api_calls":
-                        value = _usage_up_to_stage(usage_records, stage, "api_calls") or 0
-                    if value is not None:
-                        points.append({"t": ts, "stage": stage, "metric": metric, "value": value})
+                    if metric not in fields:
+                        continue
+                    if not stage:
+                        value: int | float | None = 0
+                    else:
+                        value = cumulative.get(stage_order.get(str(stage), 0), {}).get(metric)
+                    if value is None:
+                        value = 0
+                    points.append({"t": ts, "stage": stage, "metric": metric, "value": value})
 
         elif bucket == "stage":
             # One point per stage transition, using first event timestamp for stage
@@ -564,7 +594,7 @@ def _trace(run_path: Path) -> dict[str, Any]:
         try:
             matrix = build_matrix(run_path)
         except FactoryError as exc:  # no spec.md yet: the panel says so instead of dying
-            return {"available": False, "error": str(exc)}
+            return {"available": False, "error": _public_error(exc, run_path)}
         return {
             "available": True,
             "total": matrix["total"],
@@ -593,7 +623,7 @@ def _metrics(run_path: Path) -> dict[str, Any]:
         try:
             return compute_metrics(run_path)
         except FactoryError as exc:  # a half-written run: say so, keep the page alive
-            return {"error": str(exc)}
+            return {"error": _public_error(exc, run_path)}
 
     return _cached(f"metrics:{run_path}", signature, produce)
 
@@ -767,13 +797,22 @@ def compare_runs(run_id_a: str, run_id_b: str, root: str | Path | None = None) -
     }
 
 
+def _public_error(exc: BaseException, run_path: Path | None = None) -> str:
+    """An error message with host absolute paths reduced to their basenames."""
+    text = str(exc)
+    if run_path is not None:
+        prefix = str(run_path)
+        text = text.replace(prefix + os.sep, "").replace(prefix, run_path.name)
+    return _ABS_PATH_RE.sub(lambda match: Path(match.group(0)).name or "<path>", text)
+
+
 def _run_path(run_id: str, root: str | Path | None) -> Path:
     try:
         path = safe_run_dir(run_id, root)
     except RunError as exc:
         raise RunNotFound(str(exc)) from exc
     if not path.is_dir():
-        raise RunNotFound(f"run {run_id!r} does not exist in {default_runs_root(root)}")
+        raise RunNotFound(f"run {run_id!r} does not exist")
     return path
 
 
@@ -1012,7 +1051,7 @@ def _reliability(run_path: Path) -> dict[str, Any]:
             return {
                 "reliability": None,
                 "budget_summary": None,
-                "reliability_error": str(exc),
+                "reliability_error": _public_error(exc, run_path),
             }
 
     return _cached(f"reliability:{run_path}", signature, produce)
@@ -1189,7 +1228,7 @@ def _run_row(entry: Path) -> dict[str, Any]:
         return {
             "run_id": entry.name,
             "project": project_title(entry),
-            "error": str(exc),
+            "error": _public_error(exc, entry),
             "mode": None,
             "stage": None,
             "stage_status": None,

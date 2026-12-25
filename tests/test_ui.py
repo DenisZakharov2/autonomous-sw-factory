@@ -33,7 +33,7 @@ EXAMPLE = ROOT / "examples"
 @pytest.fixture()
 def served(tmp_path):
     run_dir, _state, _event = init_run("run-01", "nano", root=tmp_path)
-    (run_dir / "idea.md").write_text("Нано- todo на stdlib\n", encoding="utf-8")
+    (run_dir / "idea.md").write_text("Нано-todo на stdlib\n", encoding="utf-8")
     data.clear_cache()
     httpd = make_server(runs_dir=tmp_path, port=0)
     thread = threading.Thread(target=httpd.serve_forever, daemon=True)
@@ -569,7 +569,7 @@ def test_runs_csv_has_one_row_per_run_directory(served):
     directories = [entry for entry in root.iterdir() if (entry / "state.json").is_file()]
     assert len(rows) - 1 == len(directories) == 2
     by_id = {row[0]: row for row in rows[1:]}
-    assert by_id["run-01"][1] == "Нано- todo на stdlib"
+    assert by_id["run-01"][1] == "Нано-todo на stdlib"
     assert by_id["run-02"][1] == "Второй прогон"
     assert by_id["run-01"][4] == "pending"  # stage status from state.json
 

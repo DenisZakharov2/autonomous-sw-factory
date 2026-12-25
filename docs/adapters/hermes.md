@@ -5,11 +5,13 @@
 `factory/runtime/hermes.py` runs:
 
 ```bash
-hermes -z "<prompt>" --in <run_dir> --usage-file <runtime>/usage.json \
-  --reasoning medium [--yolo] [-m model]
+hermes --usage-file <runtime>/usage.json chat --query-file <prompt_file> \
+  --oneshot --in <run_dir> --reasoning medium [--yolo] [-m model]
 ```
 
-- `-z` answers one turn and exits; `--in` sets the working directory to the run.
+- `--query-file` passes the prompt as a read-only file (not argv);
+  `--oneshot` answers one turn and exits; `--in` sets the working directory to
+  the run.
 - `--usage-file` writes real token counts; the adapter copies them into
   `runs/<id>/runtime/usage.jsonl`.
 - `failed: true` in that file becomes a non-zero exit code: Hermes can exit 0

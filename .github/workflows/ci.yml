@@ -107,8 +107,8 @@ jobs:
         run: sudo apt-get update -qq && sudo apt-get install -y bubblewrap
       - name: Doctor
         run: factory doctor
-      # The brownfield case needs a seeded Rust tree and a cargo build; CI
-      # covers the fast greenfield contract and leaves that case to its own run.
+      # The brownfield case is a compact synthetic Python seed; CI covers the
+      # fast greenfield contract and leaves the brownfield case to its own run.
       # Only nano-todo and standard-mini work reliably with fake executor;
       # other cases require real executor or have product tests that need real code.
       - name: Eval set (fake executor, invariants and baseline)

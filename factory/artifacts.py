@@ -616,16 +616,27 @@ def _trace_link_errors(run_dir: Path, requirements: dict[str, Any]) -> list[str]
     plan_text = plan.read_text(encoding="utf-8") if plan.exists() else ""
     state_path = run_dir / "state.json"
     state_tasks: set[str] = set()
+    state_data: dict[str, Any] = {}
     if state_path.exists():
         try:
-            state = json.loads(state_path.read_text(encoding="utf-8"))
-            state_tasks = set(state.get("tasks") or {})
+            parsed_state = json.loads(state_path.read_text(encoding="utf-8"))
+            if isinstance(parsed_state, dict):
+                state_data = parsed_state
+            state_tasks = set(state_data.get("tasks") or {})
         except json.JSONDecodeError:
             state_tasks = set()
     from .config import load_run_artifacts
 
     acceptance = run_dir / "artifacts" / "acceptance.md"
     acceptance_text = acceptance.read_text(encoding="utf-8") if acceptance.exists() else ""
+    stage_status = state_data.get("stage_status")
+    if not isinstance(stage_status, dict):
+        stage_status = {}
+    build_started = (
+        str(state_data.get("mode") or "") != "brownfield"
+        or bool(acceptance_text)
+        or str(stage_status.get("s4_build") or "") not in {"", "pending"}
+    )
     run_artifacts = load_run_artifacts(run_dir).get("artifacts") or {}
     code_roots: list[Path] = []
     for key in ("product_tests", "product_src"):
@@ -634,7 +645,7 @@ def _trace_link_errors(run_dir: Path, requirements: dict[str, Any]) -> list[str]
             code_roots.append(run_dir / raw)
     if not code_roots:
         code_roots = [run_dir / "product" / "tests"]
-    tests_exist = any(
+    tests_exist = build_started and any(
         root.is_dir()
         and any(
             item.is_file()
@@ -650,14 +661,18 @@ def _trace_link_errors(run_dir: Path, requirements: dict[str, Any]) -> list[str]
             if (plan_text or state_tasks) and task not in state_tasks and task not in plan_text:
                 errors.append(f"traceability {req}: task {task} does not exist")
         if tests_exist:
+            from .trace import _has_symlink, _reference_path
+
             for reference in item.get("tests", []):
                 file_part = str(reference).split("::", 1)[0]
                 if not file_part:
                     continue
-                candidate = (run_dir / file_part).resolve()
-                if not _within(candidate, run_dir):
+                candidate = _reference_path(run_dir, file_part)
+                if candidate is None:
                     errors.append(f"traceability {req}: test path escapes the run: {file_part}")
-                elif not candidate.exists():
+                elif _has_symlink(candidate, run_dir):
+                    errors.append(f"traceability {req}: test path is a symlink: {file_part}")
+                elif not candidate.is_file():
                     errors.append(f"traceability {req}: test file does not exist: {file_part}")
         if acceptance_rows:
             covered = any(

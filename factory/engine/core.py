@@ -204,9 +204,17 @@ def _validate_plan_graph(tasks: list[dict[str, Any]], mode_roles: list[str]) -> 
                 continue
             seen.add(dep)
             stack.extend(next((t.get("deps", []) for t in tasks if t["task_id"] == dep), []))
+    def _normalise(entry: str) -> str:
+        raw = str(entry).strip().strip("`").replace("\\", "/")
+        while raw.startswith("./"):
+            raw = raw[2:]
+        return "/".join(part for part in raw.split("/") if part not in {"", "."})
+
     def _overlaps(left_entry: str, right_entry: str) -> bool:
-        a = str(left_entry).strip().strip("`").rstrip("/")
-        b = str(right_entry).strip().strip("`").rstrip("/")
+        a = _normalise(left_entry)
+        b = _normalise(right_entry)
+        if not a or not b:
+            return a == b
         return a == b or a.startswith(b + "/") or b.startswith(a + "/")
 
     for index, left in enumerate(tasks):

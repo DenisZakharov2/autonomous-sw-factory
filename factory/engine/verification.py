@@ -215,7 +215,7 @@ def _record_verification_locked(
             stage_spec = find_stage(load_pipeline(), stage_id)
         except RunError:
             stage_spec = {}
-        accepts_code = stage_id == "s5_acceptance" or any(
+        accepts_code = bool(stage_spec.get("require_code_replay")) or stage_id == "s5_acceptance" or any(
             str(item) in {"product_src", "product_tests"}
             for item in stage_spec.get("artifacts") or []
         )

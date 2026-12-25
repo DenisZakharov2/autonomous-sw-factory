@@ -67,6 +67,8 @@ def policies_path(path: str | Path | None = None) -> Path:
 def load_policies(path: str | Path | None = None) -> dict[str, Any]:
     """Load and validate policies.yaml; an absent file means no policies."""
     target = policies_path(path)
+    if target.is_symlink():
+        raise ConfigError(f"policies file must not be a symlink: {target}")
     if not target.is_file():
         return {"schema_version": "1.0", "policies": {}}
     data = _read_yaml(target)

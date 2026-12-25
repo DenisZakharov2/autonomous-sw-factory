@@ -295,6 +295,27 @@ def sandbox_env(base: dict[str, str] | None = None) -> dict[str, str]:
     }
 
 
+def _xdg_extra_masks(home: Path) -> list[Path]:
+    """Custom XDG roots (config/data) that differ from the home defaults."""
+    extras: list[Path] = []
+    for variable, default_rel in (
+        ("XDG_CONFIG_HOME", ".config"),
+        ("XDG_DATA_HOME", ".local/share"),
+    ):
+        raw = os.environ.get(variable, "").strip()
+        if not raw:
+            continue
+        candidate = Path(raw).expanduser()
+        try:
+            if candidate.resolve() == (home / default_rel).resolve():
+                continue
+        except OSError:
+            pass
+        if candidate not in extras:
+            extras.append(candidate)
+    return extras
+
+
 def home_mask_args(  # noqa: C901
     home: Path | None = None, *, include_hermes: bool = False
 ) -> list[str]:
@@ -311,22 +332,13 @@ def home_mask_args(  # noqa: C901
     """
     home = Path.home() if home is None else home
     args: list[str] = []
-    xdg_extra: Path | None = None
-    xdg_raw = os.environ.get("XDG_CONFIG_HOME", "").strip()
-    if xdg_raw:
-        xdg_candidate = Path(xdg_raw).expanduser()
-        try:
-            if xdg_candidate.resolve() != (home / ".config").resolve():
-                xdg_extra = xdg_candidate
-        except OSError:
-            xdg_extra = xdg_candidate
     for relative in SECRET_HOME_DIRS:
         candidate = home / relative
         if candidate.is_dir():
             args.extend(["--tmpfs", str(candidate)])
         elif candidate.is_file():
             args.extend(["--ro-bind", "/dev/null", str(candidate)])
-    if xdg_extra is not None:
+    for xdg_extra in _xdg_extra_masks(home):
         if xdg_extra.is_dir():
             args.extend(["--tmpfs", str(xdg_extra)])
         elif xdg_extra.is_file() or xdg_extra.is_symlink():
@@ -457,8 +469,13 @@ def _secret_home_collision(home: Path, path: Path) -> str | None:
     """
     hermes = (home / HERMES_HOME_DIR).resolve()
     allowed = tuple((hermes / name).resolve() for name in HERMES_HOME_PASSTHROUGH)
-    for relative in SECRET_HOME_DIRS:
-        secret = (home / relative).resolve()
+    secrets = [(home / relative).resolve() for relative in SECRET_HOME_DIRS]
+    for extra in _xdg_extra_masks(home):
+        try:
+            secrets.append(extra.resolve())
+        except OSError:
+            continue
+    for secret in secrets:
         inside = path == secret or secret in path.parents
         above = path in secret.parents
         if not (inside or above):

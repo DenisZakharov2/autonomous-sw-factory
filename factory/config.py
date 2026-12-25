@@ -32,6 +32,7 @@ CREDENTIAL_HOST_RE = re.compile(
     r"^(?!-)[a-z0-9-]{1,63}(?<!-)(\.(?!-)[a-z0-9-]{1,63}(?<!-))+$"
 )
 CREDENTIAL_ENV_RE = re.compile(r"^[A-Z_][A-Z0-9_]*$")
+LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 
 # `jsonschema.validate` re-validates the schema itself on every call, which
 # costs ~60 ms per validation.  A gate runs dozens of validations against the
@@ -298,6 +299,9 @@ def load_models() -> dict[str, Any]:
 
 OPERATOR_CONFIG_ENV = "FACTORY_OPERATOR_CONFIG"
 _OPERATOR_KEYS = frozenset({"schema_version", "verify_commands", "credential_proxy"})
+_OPERATOR_PROXY_KEYS = frozenset(
+    {"port", "allowlist", "keys", "auth_headers", "allow_custom_ports", "allow_http_loopback"}
+)
 _ALLOWED_AUTH_HEADERS = frozenset({"authorization", "x-api-key", "api-key", "x-goog-api-key"})
 
 
@@ -348,6 +352,11 @@ def _merge_operator_budget(base: dict[str, Any], operator: dict[str, Any]) -> di
         op_proxy = operator["credential_proxy"]
         if not isinstance(op_proxy, dict):
             raise ConfigError("operator config: credential_proxy must be a mapping")
+        unknown = sorted(set(op_proxy) - _OPERATOR_PROXY_KEYS)
+        if unknown:
+            raise ConfigError(
+                f"operator config: unsupported credential_proxy key(s) {unknown}"
+            )
         base_proxy = copy.deepcopy(merged.get("credential_proxy") or {})
         if not isinstance(base_proxy, dict):
             base_proxy = {}
@@ -485,6 +494,7 @@ def _validate_credential_proxy(data: dict[str, Any]) -> None:  # noqa: C901
     allowlist = section.get("allowlist")
     if not isinstance(allowlist, list) or not allowlist:
         raise ConfigError("budget.yaml: credential_proxy.allowlist must be a non-empty list of hosts")
+    allow_http_loopback = section.get("allow_http_loopback") is True
     normalized: list[str] = []
     for item in allowlist:
         if not isinstance(item, str) or item != item.strip() or item != item.lower():
@@ -492,7 +502,10 @@ def _validate_credential_proxy(data: dict[str, Any]) -> None:  # noqa: C901
                 "budget.yaml: credential_proxy.allowlist entries must be lowercase host names"
             )
 
-        if not CREDENTIAL_HOST_RE.fullmatch(item):
+        if not (
+            CREDENTIAL_HOST_RE.fullmatch(item)
+            or (allow_http_loopback and item in LOOPBACK_HOSTS)
+        ):
             raise ConfigError(
                 f"budget.yaml: credential_proxy.allowlist entry {item!r} is not a host name"
                 " (scheme, port, path, wildcard and user info are refused)"

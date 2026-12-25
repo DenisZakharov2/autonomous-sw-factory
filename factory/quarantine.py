@@ -333,6 +333,9 @@ def quarantine_skill(
     no_llm: bool = False,
     runner: Callable[..., subprocess.CompletedProcess] | None = None,
 ) -> tuple[str, ScanResult, dict[str, Any] | None]:
+    skill_dir = Path(skill_dir)
+    if skill_dir.is_symlink() or _has_symlink_component(skill_dir.parent, Path(skill_dir.name)):
+        raise QuarantineError(f"symlink forbidden in skill directory: {skill_dir}")
     validate_approved_by(approved_by)
     exit_code, result, _ = scan_skill(
         skill_dir, scanner=scanner, min_coverage=min_coverage, no_llm=no_llm, runner=runner

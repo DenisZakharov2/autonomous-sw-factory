@@ -295,7 +295,9 @@ def _allowed_paths(task: dict[str, Any], run_dir: Path) -> list[tuple[Path, bool
     """Allowed files resolved against the run directory, plus the task deliverable."""
     allowed: list[tuple[Path, bool]] = []
     for entry in task["allowed_files"]:
-        allowed.append((_resolve_under(run_dir, str(entry)), str(entry).endswith("/")))
+        raw = str(entry)
+        base = _resolve_under(run_dir, raw)
+        allowed.append((base, raw.endswith("/") or base.is_dir()))
     allowed.append((_resolve_under(run_dir, f"tasks/{task['task_id']}/deliverable.md"), False))
     return allowed
 

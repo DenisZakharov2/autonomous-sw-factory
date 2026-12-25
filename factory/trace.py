@@ -37,8 +37,14 @@ JS_TS_DECL_RE = re.compile(
     r"|\b(?:test|it|describe)(?:\.only|\.skip)?[ \t]*\([ \t]*['\"`]([^'\"`]+)['\"`])",
     re.MULTILINE,
 )
-_LINE_COMMENT_RE = re.compile(r"//[^\n]*")
-_BLOCK_COMMENT_RE = re.compile(r"/\*.*?\*/", re.DOTALL)
+_CODE_TOKEN_RE = re.compile(
+    r'"(?:\\.|[^"\\\n])*"'
+    r"|'(?:\\.|[^'\\\n])*'"
+    r"|`(?:\\.|[^`\\])*`"
+    r"|//[^\n]*"
+    r"|/\*.*?\*/",
+    re.DOTALL,
+)
 
 
 def _python_symbols(text: str) -> set[str]:
@@ -142,15 +148,22 @@ def _rust_test_attribute(text: str, offset: int) -> bool:
 
 
 def _strip_c_comments(text: str) -> str:
-    return _LINE_COMMENT_RE.sub("", _BLOCK_COMMENT_RE.sub("", text))
+    def replace(match: re.Match[str]) -> str:
+        token = match.group(0)
+        if token.startswith(("//", "/*")):
+            return "\n" * token.count("\n")
+        return token
+
+    return _CODE_TOKEN_RE.sub(replace, text)
 
 
 def _symbol_declared(text: str, symbol: str, suffix: str) -> bool:
     if suffix in {".py", ".pyi"}:
         return symbol in _python_symbols(text)
     if suffix == ".rs":
-        for match in RS_FN_RE.finditer(text):
-            if match.group(1) == symbol and _rust_test_attribute(text, match.start()):
+        cleaned = _strip_c_comments(text)
+        for match in RS_FN_RE.finditer(cleaned):
+            if match.group(1) == symbol and _rust_test_attribute(cleaned, match.start()):
                 return True
         return False
     if suffix == ".go":

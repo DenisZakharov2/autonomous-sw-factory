@@ -221,7 +221,7 @@ Lock stores directory hash, pack, commit, license, scanner version, verdict. `fa
 - `examples/nano-todo` is a deterministic reference run, not proof of model autonomy.
 - `factory run` executes one step per executor call and stops where a human has to decide.
 - The hash chain is not signed; signing is a separate `factory sign` command, no auto-signing in `factory run`.
-- Token/time/money budgets are **guardrails**, not measured cost. `enterprise` is a calculated budget, never measured on real Hermes.
+- Token/time/money budgets are **guardrails**, not measured cost. `enterprise` is a calculated budget.
 - `factory metrics` returns `cost_per_artifact_usd: null` until the runtime writes tokens and price. Don't quote an estimate as fact.
 
 ---

@@ -77,6 +77,9 @@ class RunContext:
         role = self.role or "role"
         stage = self.stage or "stage"
         marker = self.sequence or self.step
+        task_id = str((self.task or {}).get("task_id") or self.order.get("task_id") or "")
+        if task_id:
+            return f"ev-{marker:04d}-{stage}-{task_id}-{role}.{suffix}"
         return f"ev-{marker:04d}-{stage}-{role}.{suffix}"
 
     def _safe_base(self) -> Path:

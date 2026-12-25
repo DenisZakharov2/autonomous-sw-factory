@@ -43,6 +43,115 @@ class TestCredentialProxySettings:
 
 
 @POSIX_ONLY
+class TestOpenCodeSettings:
+    """`load_settings(kind='opencode')` reads OpenCode's config, not ~/.hermes."""
+
+    @staticmethod
+    def _budget(monkeypatch: pytest.MonkeyPatch) -> None:
+        import factory.credential_proxy as cp_module
+
+        def mock_load_budget() -> dict:
+            return {
+                "credential_proxy": {
+                    "port": 8899,
+                    "allowlist": ["api.openai.com"],
+                    "keys": {"api.openai.com": "OPENAI_API_KEY"},
+                }
+            }
+
+        monkeypatch.setattr(cp_module, "load_budget", mock_load_budget)
+
+    @staticmethod
+    def _isolate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        for name in (
+            "OPENCODE_CONFIG",
+            "FACTORY_PROXY_UPSTREAM",
+            "FACTORY_PROXY_MODEL",
+            "FACTORY_PROXY_API_MODE",
+            "FACTORY_PROXY_API_KEY",
+            "OPENAI_API_KEY",
+            "OPENCODE_TEST_KEY",
+        ):
+            monkeypatch.delenv(name, raising=False)
+        monkeypatch.setenv("HOME", str(tmp_path))
+        monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg-config"))
+        monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "xdg-data"))
+        hermes = tmp_path / ".hermes"
+        hermes.mkdir()
+        (hermes / "config.yaml").write_text(
+            "model:\n"
+            '  provider: "anthropic"\n'
+            '  default: "hermes-only"\n'
+            '  base_url: "https://api.anthropic.com/v1"\n',
+            encoding="utf-8",
+        )
+        monkeypatch.setenv("HERMES_HOME", str(hermes))
+
+    def test_opencode_uses_its_own_config_and_auth(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from factory.credential_proxy import load_settings
+
+        self._isolate(tmp_path, monkeypatch)
+        self._budget(monkeypatch)
+        config = tmp_path / "xdg-config" / "opencode" / "opencode.jsonc"
+        config.parent.mkdir(parents=True)
+        config.write_text(
+            "// operator choice\n"
+            "{\n"
+            '  "provider": {"openrouter": {"options": {"baseURL": "https://api.openai.com/v1"}}},\n'
+            '  "model": "openrouter/gpt-4o-mini"\n'
+            "}\n",
+            encoding="utf-8",
+        )
+        auth = tmp_path / "xdg-data" / "opencode" / "auth.json"
+        auth.parent.mkdir(parents=True)
+        auth.write_text('{"openrouter": {"type": "api", "key": "sk-from-auth"}}', encoding="utf-8")
+
+        settings = load_settings(kind="opencode")
+
+        assert settings.upstream_host == "api.openai.com"
+        assert settings.model == "gpt-4o-mini"
+        assert settings.api_mode == "chat_completions"
+        assert settings.transport == "openai_chat"
+        assert settings.real_key == "sk-from-auth"
+
+    def test_opencode_does_not_read_the_hermes_profile(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from factory.credential_proxy import load_settings
+        from factory.runtime.base import RuntimeFailure
+
+        self._isolate(tmp_path, monkeypatch)
+        self._budget(monkeypatch)
+
+        with pytest.raises(RuntimeFailure, match="must use https"):
+            load_settings(kind="opencode")
+
+    def test_opencode_env_placeholder_and_explicit_model(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from factory.credential_proxy import load_settings
+
+        self._isolate(tmp_path, monkeypatch)
+        self._budget(monkeypatch)
+        monkeypatch.setenv("OPENCODE_TEST_KEY", "sk-from-env")
+        config = tmp_path / "xdg-config" / "opencode" / "opencode.json"
+        config.parent.mkdir(parents=True)
+        config.write_text(
+            '{"provider": {"openrouter": {"options": '
+            '{"baseURL": "https://api.openai.com/v1", "apiKey": "{env:OPENCODE_TEST_KEY}"}}}, '
+            '"model": "openrouter/ignored"}',
+            encoding="utf-8",
+        )
+
+        settings = load_settings("openrouter/gpt-4o", kind="opencode")
+
+        assert settings.model == "gpt-4o"
+        assert settings.real_key == "sk-from-env"
+
+
+@POSIX_ONLY
 class TestRenderHermesConfig:
     """Tests for render_hermes_config()."""
 

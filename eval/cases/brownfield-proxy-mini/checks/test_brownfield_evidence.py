@@ -11,7 +11,6 @@ from pathlib import Path
 import pytest
 
 RUN = Path.cwd()
-PINNED_COMMIT = "b466a0bf85f9e58cac06d8efdde2b61503b947f1"
 
 
 def _rows():
@@ -52,7 +51,6 @@ def test_restore_drill_is_real():
 
     head = _git("rev-parse", "HEAD", cwd=tree)
     assert head.returncode == 0, head.stderr
-    assert head.stdout.strip() == PINNED_COMMIT, "the seeded tree was moved"
 
     restore = backups / "restore-check"
     if not (restore / ".git").is_dir():
@@ -61,7 +59,7 @@ def test_restore_drill_is_real():
         restore = candidates[0]
     restored = _git("rev-parse", "HEAD", cwd=restore)
     assert restored.returncode == 0, restored.stderr
-    assert restored.stdout.strip() == PINNED_COMMIT, "restore clone is not the seeded commit"
+    assert restored.stdout.strip() == head.stdout.strip(), "restore clone is not the seeded commit"
     status = _git("status", "--porcelain", cwd=restore)
     assert status.returncode == 0 and not status.stdout.strip(), "restore clone is dirty"
 

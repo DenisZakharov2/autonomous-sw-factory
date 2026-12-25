@@ -38,16 +38,13 @@ def add_executor_arguments(parser: argparse.ArgumentParser) -> None:
         "(the FACTORY_SPANS_PATH env var does the same without the flag)",
     )
     parser.add_argument("--executor-model", help="model override handed to the executor CLI")
-    parser.add_argument(
-        "--executor-tools",
-        default="auto",
-        help="Hermes toolsets for a step (`auto`: file, plus terminal on s4_build; `all` keeps the full set)",
-    )
-    parser.add_argument(
-        "--executor-skills",
-        default=None,
-        help="value for Hermes --skills (default: leave the host setting untouched)",
-    )
+    # Adapter-owned flags: each runtime module declares the options only it
+    # reads, so this shared block stays generic.
+    from ..runtime.hermes import HermesExecutor
+    from ..runtime.opencode import OpenCodeExecutor
+
+    HermesExecutor.add_arguments(parser)
+    OpenCodeExecutor.add_arguments(parser)
     parser.add_argument("--timeout", type=float, default=1800.0, help="per-step timeout in seconds")
     sandbox = parser.add_mutually_exclusive_group()
     sandbox.add_argument(
@@ -76,12 +73,10 @@ def add_executor_arguments(parser: argparse.ArgumentParser) -> None:
         const="factory-executor",
         default=None,
         metavar="USER",
-        help="run the executor as a separate Unix user via the root helper "
-        "(default: factory-executor; one-time `factory setup-executor` required)",
+        help="EXPERIMENTAL: run the executor as a separate Unix user via the "
+        "root helper (default: factory-executor; one-time `factory setup-executor` "
+        "required; live adapters with the sandbox are refused fail-closed)",
     )
-    parser.add_argument("--yolo", action="store_true", help="pass --yolo to hermes")
-    parser.add_argument("--reasoning", default="medium", help="reasoning effort passed to hermes")
-    parser.add_argument("--opencode-mode", default="run", choices=["run", "prompt"])
     parser.add_argument(
         "--fake-scenario",
         default="ok",

@@ -5,9 +5,12 @@ import json
 import sys
 from pathlib import Path
 
+import pytest
+
 from factory.config import load_artifacts
 from factory.engine import init_run
 from factory.eval import _artifact_errors, _parse_test_count, _product_tests
+from factory.runtime.sandbox import sandbox_usable
 from factory.verify.core import ROLE_CARD_LIMIT
 from factory.verify.roles import validate_roles
 
@@ -44,6 +47,29 @@ def test_eval_product_tests_do_not_leak_approval_key(tmp_path: Path, monkeypatch
     )
     assert result["ok"] is True, result
     assert result["tests"] == 1
+
+
+@pytest.mark.skipif(
+    not sandbox_usable(network=False), reason="host replay sandbox is not usable in this environment"
+)
+def test_eval_product_tests_run_inside_the_sandbox(tmp_path: Path) -> None:
+    """A product test cannot write into the read-only run root: it is in bwrap."""
+    probe = tmp_path / "probe.py"
+    probe.write_text(
+        "from pathlib import Path\n"
+        "try:\n"
+        "    Path('escape.txt').write_text('x', encoding='utf-8')\n"
+        "    print('UNSANDBOXED')\n"
+        "except OSError:\n"
+        "    print('1 passed in 0.01s')\n",
+        encoding="utf-8",
+    )
+    result = _product_tests(
+        tmp_path,
+        {"command": [sys.executable, str(probe)], "min_tests": 1, "timeout_seconds": 60},
+    )
+    assert result["ok"] is True, result
+    assert not (tmp_path / "escape.txt").exists()
 
 
 def test_eval_parse_test_count_supports_polyglot_outputs() -> None:
@@ -107,3 +133,31 @@ def test_docs_clean_of_duplicates_typos_and_dead_links() -> None:
 
     for rel in ("tests/test_v1048_regressions.py", "tests/test_root_helper.py"):
         assert '"anony"' not in (ROOT / rel).read_text(encoding="utf-8"), rel
+
+
+def test_fake_product_check_reads_registry_and_plan(tmp_path: Path) -> None:
+    """The fake's product-test block follows the run, not a `product/` literal."""
+    from factory.runtime.fake import _product_check_block, _tests_rel
+
+    run_dir, _state, _ = init_run(
+        "bf-fake",
+        "brownfield",
+        root=tmp_path,
+        artifact_paths={"product_src": "src", "product_tests": "tests"},
+    )
+    assert _tests_rel(run_dir) == "tests"
+    (run_dir / "tests").mkdir(parents=True, exist_ok=True)
+    (run_dir / "tests" / "test_ok.py").write_text(
+        "def test_ok():\n    assert True\n", encoding="utf-8"
+    )
+    (run_dir / "artifacts" / "plan.md").write_text(
+        "| `task_id` | Роль | `REQ` | `depends_on` | `Allowed Files` | Команда проверки |\n"
+        "| :--- | :--- | :--- | :--- | :--- | :--- |\n"
+        "| `TASK-001` | `12-fullstack-developer` | `REQ-001` | `-` | `tests/test_ok.py` | "
+        "`python3 -m pytest -q tests` |\n",
+        encoding="utf-8",
+    )
+    block = _product_check_block(run_dir)
+    assert "### Проверка 4: тесты продукта" in block
+    assert "`python3 -m pytest -q tests`" in block
+    assert "1 passed" in block

@@ -64,6 +64,32 @@ def test_guard_and_worktree_protect_checkpoint_and_checks() -> None:
     assert "checks" in SKIP_TOP_LEVEL
 
 
+def test_guard_fingerprint_covers_checks_and_verification_trees(tmp_path: Path) -> None:
+    from factory.runtime.guard import Fingerprint
+
+    run_dir = tmp_path / "run"
+    (run_dir / "checks").mkdir(parents=True)
+    (run_dir / "artifacts" / "verification").mkdir(parents=True)
+    (run_dir / "tasks" / "TASK-001" / "verification").mkdir(parents=True)
+    (run_dir / "checks" / "test_eval.py").write_text("x", encoding="utf-8")
+    (run_dir / "artifacts" / "verification" / "verification.md").write_text("v", encoding="utf-8")
+    (run_dir / "tasks" / "TASK-001" / "verification" / "verification.md").write_text(
+        "t", encoding="utf-8"
+    )
+    before = Fingerprint.capture(run_dir)
+    (run_dir / "checks" / "test_eval.py").write_text("changed", encoding="utf-8")
+    (run_dir / "artifacts" / "verification" / "verification.md").write_text(
+        "changed", encoding="utf-8"
+    )
+    (run_dir / "tasks" / "TASK-001" / "verification" / "extra.md").write_text(
+        "new", encoding="utf-8"
+    )
+    drift = before.drift(Fingerprint.capture(run_dir))
+    assert any("checks/test_eval.py" in msg for msg in drift), drift
+    assert any("artifacts/verification/verification.md" in msg for msg in drift), drift
+    assert any("tasks/TASK-001/verification/extra.md" in msg for msg in drift), drift
+
+
 def test_replay_refuses_checks_and_run_area_verification_report(tmp_path: Path) -> None:
     payload = b"forged"
     digest = hashlib.sha256(payload).hexdigest()

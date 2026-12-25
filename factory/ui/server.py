@@ -12,6 +12,7 @@ import contextlib
 import hashlib
 import json
 import secrets
+import threading
 import time
 import webbrowser
 from http import HTTPStatus
@@ -43,6 +44,10 @@ DEFAULT_PORT = 8420
 # instead of a thread that lives forever.
 SSE_POLL_INTERVAL_S = 0.25
 SSE_HEARTBEAT_INTERVAL_S = 15.0
+
+# Each SSE connection keeps a handler thread and a file descriptor for as
+# long as the tab is open; without a cap a client could exhaust both.
+SSE_MAX_CONNECTIONS = 16
 
 # CSP template with nonce placeholder. The nonce is generated per-request.
 CSP_TEMPLATE = (
@@ -425,37 +430,49 @@ class DashboardHandler(BaseHTTPRequestHandler):
         if not raw_from:
             from_seq = self._journal_max_seq(run_path)
 
-        self.send_response(HTTPStatus.OK)
-        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
-        self.send_header("Cache-Control", "no-cache")
-        self.send_header("X-Accel-Buffering", "no")
-        self.end_headers()
-
-        journal = run_path / "blackbox.jsonl"
-        offset = 0
-        last_beat = time.monotonic()
+        server = self.server
+        with server.sse_lock:
+            if server.sse_active >= SSE_MAX_CONNECTIONS:
+                return self._json(
+                    HTTPStatus.SERVICE_UNAVAILABLE,
+                    {"error": "too many event streams open; close another dashboard tab"},
+                )
+            server.sse_active += 1
         try:
-            while True:
-                events, offset = data.read_events_from(journal, offset)
-                for event in events:
-                    seq = event.get("seq")
-                    if isinstance(seq, int) and seq <= from_seq:
-                        continue
-                    self._sse_frame(event)
-                    last_beat = time.monotonic()
-                now = time.monotonic()
-                if now - last_beat >= SSE_HEARTBEAT_INTERVAL_S:
-                    self.wfile.write(f": ping {int(time.time())}\n\n".encode())
-                    self.wfile.flush()
-                    last_beat = now
-                time.sleep(SSE_POLL_INTERVAL_S)
-        except OSError:
-            return None  # the client went away; nothing to log on a local console
-        except FactoryError:
-            # The stream is already open, so the error can only ride as an
-            # SSE comment; the client's next poll reports it as JSON too.
-            with contextlib.suppress(OSError):
-                self._sse_comment("error: internal error")
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+            self.send_header("Cache-Control", "no-cache")
+            self.send_header("X-Accel-Buffering", "no")
+            self.end_headers()
+
+            journal = run_path / "blackbox.jsonl"
+            offset = 0
+            last_beat = time.monotonic()
+            try:
+                while True:
+                    events, offset = data.read_events_from(journal, offset)
+                    for event in events:
+                        seq = event.get("seq")
+                        if isinstance(seq, int) and seq <= from_seq:
+                            continue
+                        self._sse_frame(event)
+                        last_beat = time.monotonic()
+                    now = time.monotonic()
+                    if now - last_beat >= SSE_HEARTBEAT_INTERVAL_S:
+                        self.wfile.write(f": ping {int(time.time())}\n\n".encode())
+                        self.wfile.flush()
+                        last_beat = now
+                    time.sleep(SSE_POLL_INTERVAL_S)
+            except OSError:
+                return None  # the client went away; nothing to log on a local console
+            except FactoryError:
+                # The stream is already open, so the error can only ride as an
+                # SSE comment; the client's next poll reports it as JSON too.
+                with contextlib.suppress(OSError):
+                    self._sse_comment("error: internal error")
+        finally:
+            with server.sse_lock:
+                server.sse_active -= 1
 
     def _sse_frame(self, event: dict[str, Any]) -> None:
         seq = event.get("seq")
@@ -792,6 +809,11 @@ class DashboardServer(ThreadingHTTPServer):
     daemon_threads = True
     runs_dir: str | None = None
     bound_host: str | None = None
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.sse_lock = threading.Lock()
+        self.sse_active = 0
 
 
 def make_server(

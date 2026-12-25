@@ -151,12 +151,141 @@ def quote_yaml(value: str) -> str:
     return json.dumps(str(value), ensure_ascii=False)
 
 
+def _strip_json_comments(text: str) -> str:
+    """Drop `//` and `/* */` comments outside JSON strings (OpenCode .jsonc)."""
+    out: list[str] = []
+    index = 0
+    in_string = False
+    while index < len(text):
+        char = text[index]
+        if in_string:
+            out.append(char)
+            if char == "\\" and index + 1 < len(text):
+                out.append(text[index + 1])
+                index += 2
+                continue
+            if char == '"':
+                in_string = False
+            index += 1
+            continue
+        if char == '"':
+            in_string = True
+            out.append(char)
+            index += 1
+            continue
+        if char == "/" and index + 1 < len(text) and text[index + 1] == "/":
+            newline = text.find("\n", index)
+            index = len(text) if newline == -1 else newline
+            continue
+        if char == "/" and index + 1 < len(text) and text[index + 1] == "*":
+            end = text.find("*/", index + 2)
+            index = len(text) if end == -1 else end + 2
+            continue
+        out.append(char)
+        index += 1
+    return "".join(out)
+
+
+def _opencode_config_path() -> Path | None:
+    """OpenCode's own config (never the Hermes profile config)."""
+    explicit = os.environ.get("OPENCODE_CONFIG", "").strip()
+    if explicit:
+        return Path(explicit).expanduser()
+    config_home = os.environ.get("XDG_CONFIG_HOME", "").strip()
+    roots = [Path(config_home).expanduser()] if config_home else []
+    roots.append(Path.home() / ".config")
+    for root in roots:
+        for name in ("opencode.json", "opencode.jsonc"):
+            candidate = root / "opencode" / name
+            if candidate.is_file():
+                return candidate
+    return None
+
+
+def _opencode_document() -> dict[str, Any]:
+    path = _opencode_config_path()
+    if path is None:
+        return {}
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise RuntimeFailure(
+            f"credential proxy: cannot read OpenCode config {path}: {exc}"
+        ) from exc
+    try:
+        data = json.loads(_strip_json_comments(text))
+    except json.JSONDecodeError as exc:
+        raise RuntimeFailure(
+            f"credential proxy: invalid OpenCode config {path}: {exc}"
+        ) from exc
+    return data if isinstance(data, dict) else {}
+
+
+def _opencode_selection(requested: str) -> tuple[str, str, str, str]:
+    """(provider, model, base_url, api_key) from the OpenCode config.
+
+    `requested` (`--executor-model`) wins over the config's `model`; both are
+    `provider/model` or a bare model id that belongs to the configured
+    provider.
+    """
+    document = _opencode_document()
+    providers = document.get("provider") if isinstance(document.get("provider"), dict) else {}
+    configured = str(document.get("model") or "").strip()
+    wanted = requested.strip() or configured
+    provider = ""
+    if "/" in wanted:
+        provider, model = wanted.split("/", 1)
+    else:
+        model = wanted
+        if "/" in configured:
+            provider = configured.split("/", 1)[0]
+        elif len(providers) == 1:
+            provider = str(next(iter(providers)))
+    entry = providers.get(provider) if isinstance(providers.get(provider), dict) else {}
+    options = entry.get("options") if isinstance(entry.get("options"), dict) else {}
+    base = str(options.get("baseURL") or options.get("base_url") or "").strip()
+    key = options.get("apiKey")
+    if isinstance(key, str):
+        key = key.strip()
+        if key.startswith("{env:") and key.endswith("}"):
+            key = os.environ.get(key[5:-1], "").strip()
+    else:
+        key = ""
+    return provider, model, base, key
+
+
+def _opencode_auth_key(provider: str) -> str:
+    """The credential `opencode auth` stored for `provider`, if any."""
+    if not provider:
+        return ""
+    data_home = os.environ.get("XDG_DATA_HOME", "").strip()
+    roots = [Path(data_home).expanduser()] if data_home else []
+    roots.append(Path.home() / ".local" / "share")
+    for root in roots:
+        path = root / "opencode" / "auth.json"
+        if not path.is_file():
+            continue
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        entry = data.get(provider) if isinstance(data, dict) else None
+        if isinstance(entry, dict):
+            for field_name in ("key", "apiKey"):
+                value = entry.get(field_name)
+                if isinstance(value, str) and value.strip():
+                    return value.strip()
+    return ""
+
+
 def _transport_for(api_mode: str, host: str) -> str:
     if api_mode == "anthropic_messages" or host == "api.anthropic.com":
         return "anthropic_messages"
     if api_mode == "codex_responses":
         return "codex_responses"
     return "openai_chat"
+
+
 def _operator_document() -> dict[str, Any]:
     path = operator_config_path()
     if path is None:
@@ -204,13 +333,66 @@ def _infer_auth_header(host: str, transport: str, configured: str) -> str:
     return "authorization"
 
 
-def load_settings(model: str | None = None) -> ProxySettings:
+@dataclass(frozen=True)
+class _UpstreamSource:
+    """Upstream fields resolved from the adapter's own operator config."""
+
+    provider: str
+    model: str
+    base: str
+    api_mode: str
+    fallback_env: str
+    api_key: str
+
+
+def _hermes_source(model: str | None, env_model: str, env_upstream: str) -> _UpstreamSource:
+    document = _operator_document()
+    model_cfg = document.get("model") if isinstance(document.get("model"), dict) else {}
+    providers_cfg = document.get("providers") if isinstance(document.get("providers"), dict) else {}
+    provider = str(model_cfg.get("provider") or "").strip()
+    provider_key = provider.split(":", 1)[1] if provider.startswith("custom:") else provider
+    entry = providers_cfg.get(provider_key) if isinstance(providers_cfg.get(provider_key), dict) else {}
+    base = env_upstream or str(
+        model_cfg.get("base_url") or entry.get("api") or entry.get("base_url") or entry.get("url") or ""
+    ).strip()
+    if not model:
+        model = env_model or str(
+            model_cfg.get("default") or model_cfg.get("model") or entry.get("default_model") or ""
+        ).strip()
+    return _UpstreamSource(
+        provider=provider_key,
+        model=str(model or "").strip(),
+        base=base,
+        api_mode=str(model_cfg.get("api_mode") or "").strip(),
+        fallback_env="" if env_upstream else str(entry.get("key_env") or ""),
+        api_key=("" if env_upstream else str(model_cfg.get("api_key") or entry.get("api_key") or "").strip()),
+    )
+
+
+def _opencode_source(model: str | None, env_model: str, env_upstream: str) -> _UpstreamSource:
+    provider, chosen, base, api_key = _opencode_selection(model or env_model)
+    return _UpstreamSource(
+        provider=provider,
+        model=str(chosen or "").strip(),
+        base=env_upstream or base,
+        api_mode="chat_completions",
+        fallback_env="",
+        api_key=api_key,
+    )
+
+
+def load_settings(model: str | None = None, kind: str = "hermes") -> ProxySettings:
     """Resolve the budget policy and the operator's upstream credential.
 
-    The credential is read here, in the host process, and kept in memory.  It
-    is never put into the generated config: that file carries only the
-    throw-away token the sandbox is allowed to see.
+    `kind` names the adapter whose own configuration supplies the upstream:
+    `hermes` reads `~/.hermes/config.yaml`, `opencode` reads OpenCode's
+    `opencode.json(c)` and `auth.json`.  Neither reads the other adapter's
+    files.  The credential is read here, in the host process, and kept in
+    memory.  It is never put into the generated config: that file carries only
+    the throw-away token the sandbox is allowed to see.
     """
+    if kind not in {"hermes", "opencode"}:
+        raise RuntimeFailure(f"credential proxy: unknown config kind {kind!r}")
     budget = load_budget()
     section = budget.get("credential_proxy")
     if not isinstance(section, dict):
@@ -228,48 +410,37 @@ def load_settings(model: str | None = None) -> ProxySettings:
     allow_custom_ports = bool(section.get("allow_custom_ports", False))
     allow_http_loopback = bool(section.get("allow_http_loopback", False))
 
-    document = _operator_document()
-    model_cfg = document.get("model") if isinstance(document.get("model"), dict) else {}
-    providers_cfg = document.get("providers") if isinstance(document.get("providers"), dict) else {}
-    provider = str(model_cfg.get("provider") or "").strip()
-    provider_key = provider.split(":", 1)[1] if provider.startswith("custom:") else provider
-    entry = providers_cfg.get(provider_key) if isinstance(providers_cfg.get(provider_key), dict) else {}
     env_upstream = os.environ.get("FACTORY_PROXY_UPSTREAM", "").strip()
-    base = env_upstream or str(
-        model_cfg.get("base_url") or entry.get("api") or entry.get("base_url") or entry.get("url") or ""
-    ).strip()
-    if not model:
-        model = os.environ.get("FACTORY_PROXY_MODEL", "").strip() or str(
-            model_cfg.get("default") or model_cfg.get("model") or entry.get("default_model") or ""
-        ).strip()
+    env_model = os.environ.get("FACTORY_PROXY_MODEL", "").strip()
+    env_api_mode = os.environ.get("FACTORY_PROXY_API_MODE", "").strip()
+    source = (
+        _opencode_source(model, env_model, env_upstream)
+        if kind == "opencode"
+        else _hermes_source(model, env_model, env_upstream)
+    )
 
-    parts = urlsplit(base)
+    parts = urlsplit(source.base)
     _validate_endpoint(
         parts,
         allow_custom_ports=allow_custom_ports,
         allow_http_loopback=allow_http_loopback,
     )
     host = str(parts.hostname).lower()
-    env_api_mode = os.environ.get("FACTORY_PROXY_API_MODE", "").strip()
     if env_api_mode:
         api_mode = env_api_mode
     elif env_upstream:
         # When FACTORY_PROXY_UPSTREAM overrides the host, do not leak an
-        # unrelated api_mode from ~/.hermes/config.yaml onto the new provider.
+        # unrelated api_mode from the adapter config onto the new provider.
         api_mode = "anthropic_messages" if host == "api.anthropic.com" else "chat_completions"
     else:
-        api_mode = str(model_cfg.get("api_mode") or "chat_completions").strip() or "chat_completions"
+        api_mode = source.api_mode or "chat_completions"
 
     if host not in allowlist and not (allow_http_loopback and host in _LOOPBACK_HOSTS):
         raise RuntimeFailure(
             f"credential proxy: {host} is not in credential_proxy.allowlist "
             "(factory/budget.yaml or ~/.config/factory/operator.yaml); add it or switch the operator model"
         )
-    env_name = (
-        keys.get(host)
-        or ("" if env_upstream else str(entry.get("key_env") or ""))
-        or CREDENTIAL_PROXY_DEFAULT_KEYS.get(host, "")
-    )
+    env_name = keys.get(host) or source.fallback_env or CREDENTIAL_PROXY_DEFAULT_KEYS.get(host, "")
     if not env_name:
         raise RuntimeFailure(
             f"credential proxy: no key_env for {host}; add "
@@ -278,15 +449,18 @@ def load_settings(model: str | None = None) -> ProxySettings:
 
     key = os.environ.get("FACTORY_PROXY_API_KEY", "").strip()
     if not key and not env_upstream:
-        key = str(model_cfg.get("api_key") or entry.get("api_key") or "").strip()
-    key = key or os.environ.get(env_name, "").strip() or _dotenv_value(env_name)
+        key = source.api_key
+    key = key or os.environ.get(env_name, "").strip()
+    if kind == "opencode":
+        key = key or _opencode_auth_key(source.provider)
+    else:
+        key = key or _dotenv_value(env_name)
     if not key:
+        hint = "OpenCode config has no apiKey" if kind == "opencode" else "operator config has no model.api_key"
+        raise RuntimeFailure(f"credential proxy: {env_name} is empty and the {hint}")
+    if not source.model:
         raise RuntimeFailure(
-            f"credential proxy: {env_name} is empty and the operator config has no model.api_key"
-        )
-    if not model:
-        raise RuntimeFailure(
-            "credential proxy: no model; pass --executor-model or set model.default in the operator config"
+            "credential proxy: no model; pass --executor-model or set it in the operator config"
         )
 
     transport = _transport_for(api_mode, host)
@@ -298,7 +472,7 @@ def load_settings(model: str | None = None) -> ProxySettings:
         upstream_host=host,
         upstream_port=parts.port or default_port,
         upstream_path=parts.path.rstrip("/") or "/",
-        model=str(model),
+        model=str(source.model),
         api_mode=api_mode,
         transport=transport,
         real_key=key,
@@ -746,5 +920,5 @@ def start_credential_proxy(
     The returned proxy is not started yet; the caller calls ``start()``
     (the kind is remembered, so ``start()`` renders the right config).
     """
-    return CredentialProxy(load_settings(model), config_kind=kind)
+    return CredentialProxy(load_settings(model, kind=kind), config_kind=kind)
 

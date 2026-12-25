@@ -26,7 +26,7 @@
             "additionalProperties": false,
             "required": ["name", "version", "severity", "recommendation", "is_complete", "coverage_percent", "scanned_at"],
             "properties": {
-              "name": {"type": "string", "const": "skillspector"},
+              "name": {"type": "string", "minLength": 1},
               "version": {"type": "string", "minLength": 1},
               "severity": {"type": "string", "enum": ["LOW", "MEDIUM", "HIGH", "CRITICAL"]},
               "recommendation": {"type": "string", "enum": ["SAFE", "CAUTION", "DO_NOT_INSTALL"]},

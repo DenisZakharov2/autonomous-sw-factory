@@ -135,6 +135,30 @@ def test_default_approver_matches_the_cli_default():
     assert cli_default == function_default == "auto:skillspector"
 
 
+def test_lock_records_the_scanner_that_was_used(tmp_path):
+    skill = make_skill(tmp_path)
+    lock = tmp_path / "skills-lock.json"
+    action, _result, entry = quarantine_skill(
+        skill, name="demo", pack="local", commit="local", license="MIT",
+        lock_path=lock, scanner="other-scanner", runner=fake_runner(report()),
+    )
+    assert action == AUTO_ALLOW
+    assert entry["scanner"]["name"] == "other-scanner"
+    assert verify_lock(lock, tmp_path) == []
+
+
+def test_verify_lock_uses_the_given_coverage_threshold(tmp_path):
+    skill = make_skill(tmp_path)
+    lock = tmp_path / "skills-lock.json"
+    action, _result, _entry = quarantine_skill(
+        skill, name="demo", pack="local", commit="local", license="MIT",
+        lock_path=lock, min_coverage=80.0, runner=fake_runner(report(coverage=90.0)),
+    )
+    assert action == AUTO_ALLOW
+    assert verify_lock(lock, tmp_path)  # default 95.0 rejects 90%
+    assert verify_lock(lock, tmp_path, min_coverage=80.0) == []
+
+
 def test_cli_quarantine_logs_skill_install(tmp_path, monkeypatch):
     from factory import cli as cli_module
     from factory.journal import read_events

@@ -60,7 +60,8 @@ def test_doctor_json(tmp_path):
     assert "PATH" in masks["env_allowed"]
     assert "DATABASE_URL" not in masks["env_allowed"]
     assert masks["env_allowed_prefixes"] == ["LC_"]
-    assert masks["hermes_passthrough"] == ["cache", "logs", "installs"]
+    assert masks["hermes"]["home"] == ".hermes"
+    assert masks["hermes"]["passthrough"] == ["cache", "logs", "installs"]
     verify = data["host_verify"]
     assert isinstance(verify["available"], bool)
     assert isinstance(verify["installed"], bool)

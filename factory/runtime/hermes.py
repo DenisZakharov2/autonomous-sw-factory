@@ -1,5 +1,8 @@
-"""Hermes adapter: `hermes -z <prompt> --in <run_dir> --usage-file ...`.
+"""Hermes adapter: `hermes --usage-file <f> chat --query-file <f> --oneshot`.
 
+The prompt travels as a read-only file inside the run's runtime directory and
+only its path rides on the command line: a full prompt in argv is visible to
+every local process and hits Linux MAX_ARG_STRLEN (~128 KiB) on large roles.
 Hermes runs one turn and exits, and `--usage-file` writes real token counts.
 That matters twice: the factory can account for cost, and a provider error is
 visible even when the CLI itself exits 0.  The adapter maps `failed: true` in
@@ -18,6 +21,7 @@ call of a step, which was the largest single line item in a real run (see
 """
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import subprocess
@@ -39,8 +43,32 @@ def _read_usage(path: Path) -> dict[str, Any]:
         return {}
 
 
+def _write_prompt_file(run_dir: Path, prompt: str, seq: int | str) -> Path:
+    """Store the prompt in the run's runtime dir; only its path rides in argv."""
+    path = run_dir / "runtime" / f"prompt-{seq}.md"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    safe_write_text(path, prompt)
+    return path
+
+
 class HermesExecutor:
     name = "hermes"
+
+    @staticmethod
+    def add_arguments(parser: argparse.ArgumentParser) -> None:
+        """CLI flags only Hermes reads; shared executor flags stay in cli/common."""
+        parser.add_argument(
+            "--executor-tools",
+            default="auto",
+            help="Hermes toolsets for a step (`auto`: file, plus terminal on s4_build; `all` keeps the full set)",
+        )
+        parser.add_argument(
+            "--executor-skills",
+            default=None,
+            help="value for Hermes --skills (default: leave the host setting untouched)",
+        )
+        parser.add_argument("--yolo", action="store_true", help="pass --yolo to hermes")
+        parser.add_argument("--reasoning", default="medium", help="reasoning effort passed to hermes")
 
     def __init__(
         self,
@@ -93,20 +121,21 @@ class HermesExecutor:
         seq: int | str = 0,
         staged: tuple[tuple[str, str], ...] = (),
         credential_proxy: CredentialProxy | None = None,
+        prompt_file: Path | None = None,
     ) -> list[str]:
-        # Protect against E2BIG: Linux limits argv to ~128 KiB (MAX_ARG_STRLEN).
-        # If prompt exceeds safe limit, truncate with a warning marker.
-        # The full prompt is already saved to runtime/ev-XXXX.prompt.md by the caller.
-        max_prompt_bytes = 100_000  # leave headroom for other args
-        prompt_bytes = prompt.encode("utf-8")
-        if len(prompt_bytes) > max_prompt_bytes:
-            truncated = prompt_bytes[:max_prompt_bytes].decode("utf-8", errors="ignore")
-            prompt = (
-                truncated
-                + "\n\n… (промпт обрезан: превышен лимит аргументов командной строки; "
-                "полный промпт сохранён в каталоге runtime прогона)"
-            )
-        cmd = [self.binary, "-z", prompt, "--in", str(run_dir), "--usage-file", str(usage_file)]
+        if prompt_file is None:
+            prompt_file = _write_prompt_file(run_dir, prompt, seq)
+        cmd = [
+            self.binary,
+            "--usage-file",
+            str(usage_file),
+            "chat",
+            "--query-file",
+            str(prompt_file),
+            "--oneshot",
+            "--in",
+            str(run_dir),
+        ]
         if self.model:
             cmd.extend(["-m", self.model])
         if self.reasoning:
@@ -150,6 +179,8 @@ class HermesExecutor:
 
     def execute(self, _order: dict[str, Any], context: RunContext) -> ExecutionResult:
         transcript = context.path_in_runtime()
+        prompt_file = context.path_in_runtime("prompt.md")
+        safe_write_text(prompt_file, context.prompt)
         task_tag = (
             f"{context.task['task_id']}-"
             if isinstance(context.task, dict) and context.task.get("task_id")
@@ -180,6 +211,7 @@ class HermesExecutor:
                 run_id=context.run_id,
                 seq=context.sequence or context.step,
                 credential_proxy=proxy,
+                prompt_file=prompt_file,
             )
         except Exception:
             if proxy is not None:

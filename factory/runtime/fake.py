@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -56,17 +57,33 @@ def _template_fill(spec: dict[str, Any]) -> str:
     return text.rstrip() + "\n"
 
 
+def _tests_rel(run_dir: Path) -> str:
+    """The run's product-tests root from the artifact registry (brownfield-aware)."""
+    from ..config import load_run_artifacts
+
+    if not (run_dir / "state.json").is_file():
+        return "product/tests"
+    artifacts = load_run_artifacts(run_dir).get("artifacts") or {}
+    raw = str((artifacts.get("product_tests") or {}).get("path") or "product/tests")
+    return raw.strip().rstrip("/") or "product/tests"
+
+
 def _product_check_block(run_dir: Path) -> str:
     """The product's own test run, claimed verbatim, so the host can replay it.
 
     The fake has no model, but it can run a command as well as one.  A stage
     report on a run whose product has tests gets a fourth check from the
     allowlist; the block says exactly what this process saw, which is what a
-    real verifier is expected to do.  The block is only written on POSIX, where
-    a host can have bubblewrap; a host without it skips the replay and says so
-    in evidence, so the fixture keeps its three-prose-check shape there.
+    real verifier is expected to do.  The tests root and the check command
+    come from the run itself (artifact registry and `plan.md`), not from a
+    greenfield `product/` assumption.  A host without bubblewrap skips the
+    replay and says so in evidence, so the fixture keeps its three-prose-check
+    shape there.
     """
-    product = run_dir / "product"
+    from ..artifacts import plan_rows
+
+    tests_rel = _tests_rel(run_dir)
+    product = run_dir / tests_rel
     if not product.is_dir():
         return ""
     tests = [
@@ -77,11 +94,25 @@ def _product_check_block(run_dir: Path) -> str:
     ]
     if not tests:
         return ""
+    command: list[str] = []
+    claim = ""
+    for row in plan_rows(run_dir):
+        if len(row) >= 6 and row[5].strip():
+            claim = row[5].strip()
+            command = shlex.split(claim)
+            if command:
+                if command[0] in {"python", "python3"}:
+                    command[0] = sys.executable
+                break
+            command = []
+    if not command:
+        command = [sys.executable, "-m", "pytest", "-q", tests_rel]
+        claim = f"python3 -m pytest -q {tests_rel}"
     env = dict(os.environ)
     env["PYTHONDONTWRITEBYTECODE"] = "1"
     env.pop("PYTEST_ADDOPTS", None)
     completed = subprocess.run(
-        [sys.executable, "-m", "pytest", "-q", "product"],
+        command,
         cwd=run_dir,
         env=env,
         capture_output=True,
@@ -96,7 +127,7 @@ def _product_check_block(run_dir: Path) -> str:
     claimed = lines[-1] if lines else "OK"
     return (
         "\n### Проверка 4: тесты продукта\n\n"
-        "- Команда: `python3 -m pytest -q product`\n"
+        f"- Команда: `{claim}`\n"
         f"- Код возврата: `{completed.returncode}`\n"
         "- Вывод:\n\n"
         "```text\n"
@@ -157,7 +188,7 @@ def _verification_report(
 PATH_TEMPLATE_CACHE: dict[str, str] = {}
 
 
-def _deliverable(task: dict[str, Any]) -> str:
+def _deliverable(task: dict[str, Any], tests_rel: str = "product/tests") -> str:
     reqs = ", ".join(f"`{req}`" for req in task.get("reqs") or []) or "—"
     files = ", ".join(f"`{item}`" for item in task.get("allowed_files") or []) or "—"
     return (
@@ -170,7 +201,7 @@ def _deliverable(task: dict[str, Any]) -> str:
         f"- Покрытые `REQ`: {reqs}\n"
         f"- Не покрытые: нет\n\n"
         f"## 3. Проверка\n"
-        f"```bash\npython3 -m unittest discover -s product/tests\n```\n"
+        f"```bash\npython3 -m unittest discover -s {tests_rel}\n```\n"
         f"- Код возврата: `0`\n- Тесты: `3 passed`\n\n"
         f"## 4. Diff\n"
         f"```diff\n+ реализация задачи {task['task_id']}\n```\n\n"
@@ -266,7 +297,9 @@ class FakeExecutor:
         if spec.get("per_task"):
             task_id = str(order.get("task_id") or "")
             task = state["tasks"].get(task_id, {})
-            text = self._fixture(f"tasks/{task_id}/deliverable.md") or _deliverable(task)
+            text = self._fixture(f"tasks/{task_id}/deliverable.md") or _deliverable(
+                task, _tests_rel(run_dir)
+            )
             return [self._write(Path(raw), text, run_dir, staging)]
 
         if spec.get("per_pattern"):

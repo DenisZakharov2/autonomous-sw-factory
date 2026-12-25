@@ -1,4 +1,4 @@
-"""OpenCode adapter: `opencode run --format json ...`.
+"""OpenCode adapter: `opencode run --file <prompt_file> ...`.
 
 OpenCode v2 exposes two non-interactive entry points: the global
 `--prompt ... --auto` form (which still opens the TUI scaffolding) and
@@ -6,11 +6,16 @@ OpenCode v2 exposes two non-interactive entry points: the global
 by default because a factory step must terminate on its own; `prompt` mode is
 kept for older builds where `run` is unavailable.
 
+The prompt travels as a read-only file inside the run's runtime directory and
+names only its path on the command line: a full prompt in argv is visible to
+every local process and hits Linux MAX_ARG_STRLEN (~128 KiB) on large roles.
+
 The hard timeout is not optional: a build with no provider configured hangs
 instead of failing, and an unbounded factory step would hang the whole run.
 """
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import subprocess
@@ -76,8 +81,21 @@ def _error_event(stdout: str) -> str | None:
     return None
 
 
+def _write_prompt_file(run_dir: Path, prompt: str, seq: int | str) -> Path:
+    """Store the prompt in the run's runtime dir; only its path rides in argv."""
+    path = run_dir / "runtime" / f"prompt-{seq}.md"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    safe_write_text(path, prompt)
+    return path
+
+
 class OpenCodeExecutor:
     name = "opencode"
+
+    @staticmethod
+    def add_arguments(parser: argparse.ArgumentParser) -> None:
+        """CLI flags only OpenCode reads; shared executor flags stay in cli/common."""
+        parser.add_argument("--opencode-mode", default="run", choices=["run", "prompt"])
 
     def __init__(
         self,
@@ -111,25 +129,21 @@ class OpenCodeExecutor:
         seq: int | str = 0,
         staged: tuple[tuple[str, str], ...] = (),
         credential_proxy: CredentialProxy | None = None,
+        prompt_file: Path | None = None,
     ) -> list[str]:
-        # Protect against E2BIG: Linux limits argv to ~128 KiB (MAX_ARG_STRLEN).
-        # If prompt exceeds safe limit, truncate with a warning marker.
-        max_prompt_bytes = 100_000  # leave headroom for other args
-        prompt_bytes = prompt.encode("utf-8")
-        if len(prompt_bytes) > max_prompt_bytes:
-            truncated = prompt_bytes[:max_prompt_bytes].decode("utf-8", errors="ignore")
-            prompt = (
-                truncated
-                + "\n\n… (промпт обрезан: превышен лимит аргументов командной строки; "
-                "полный промпт сохранён в каталоге runtime прогона)"
-            )
+        if prompt_file is None:
+            prompt_file = _write_prompt_file(run_dir, prompt, seq)
+        pointer = (
+            f"Задание на этот шаг — в приложенном файле {prompt_file}. "
+            "Прочитай его и выполни."
+        )
         # With a credential proxy the model is the proxy provider's model:
         # the sandbox has no direct network path to the real provider.
         model = self.model
         if credential_proxy is not None:
             model = f"factory-proxy/{credential_proxy.settings.model}"
         if self.mode == "prompt":
-            cmd = [self.binary, "--prompt", prompt, "--auto", "--standalone"]
+            cmd = [self.binary, "--prompt", pointer, "--auto", "--standalone"]
             cmd.extend(self.extra_args)
             cmd.append(str(run_dir))
         else:
@@ -137,7 +151,7 @@ class OpenCodeExecutor:
             if model:
                 cmd.extend(["--model", model])
             cmd.extend(self.extra_args)
-            cmd.append(prompt)
+            cmd.extend(["--file", str(prompt_file), pointer])
         return sandbox_command(
             cmd,
             run_dir,
@@ -193,6 +207,8 @@ class OpenCodeExecutor:
 
     def execute(self, _order: dict[str, Any], context: RunContext) -> ExecutionResult:
         transcript = context.path_in_runtime()
+        prompt_file = context.path_in_runtime("prompt.md")
+        safe_write_text(prompt_file, context.prompt)
         proxy: CredentialProxy | None = None
         if self.sandbox:
             if self.executor_user:
@@ -213,6 +229,7 @@ class OpenCodeExecutor:
                 run_id=context.run_id,
                 seq=context.sequence or context.step,
                 credential_proxy=proxy,
+                prompt_file=prompt_file,
             )
         except Exception:
             if proxy is not None:

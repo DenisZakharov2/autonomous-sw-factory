@@ -116,33 +116,39 @@ def test_missing_binary_is_explicit(context):
 E2BIG_MAX_ARG_BYTES = 131072  # Linux MAX_ARG_STRLEN: the limit of one argv string
 
 
-def test_a_prompt_that_does_not_fit_argv_is_truncated_not_passed_as_is(tmp_path, context):
+def test_a_large_prompt_travels_as_a_file_not_argv(tmp_path, context):
     """`execve` refuses one argument over MAX_ARG_STRLEN with E2BIG.
 
-    A 200 KiB prompt used to reach the kernel untouched and the step failed
-    with "argument list too long". The adapter now cuts it before that and
-    says so inside the prompt, so the agent knows it is reading a fragment.
+    A 200 KiB prompt used to reach the kernel and be cut at 100 KiB before
+    that. The adapters now write the prompt to a runtime file and pass only
+    its path on the command line, so the full text arrives unchanged.
     """
     prompt = "x" * 200_000
-    opencode = OpenCodeExecutor(binary="opencode").command(prompt, context.run_dir)
-    assert len(opencode[-1].encode("utf-8")) < E2BIG_MAX_ARG_BYTES
-    assert "промпт обрезан" in opencode[-1]
+    opencode = OpenCodeExecutor(binary="opencode").command(prompt, context.run_dir, seq=7)
+    assert len("".join(opencode).encode("utf-8")) < E2BIG_MAX_ARG_BYTES
+    opencode_file = Path(opencode[opencode.index("--file") + 1])
+    assert opencode_file.read_text(encoding="utf-8") == prompt
+    assert all(prompt not in part for part in opencode)
 
     hermes = HermesExecutor(binary="hermes").command(
-        prompt, context.run_dir, tmp_path / "usage.json"
+        prompt, context.run_dir, tmp_path / "usage.json", seq=7
     )
-    assert len(hermes[2].encode("utf-8")) < E2BIG_MAX_ARG_BYTES
-    assert "промпт обрезан" in hermes[2]
+    assert len("".join(hermes).encode("utf-8")) < E2BIG_MAX_ARG_BYTES
+    hermes_file = Path(hermes[hermes.index("--query-file") + 1])
+    assert hermes_file.read_text(encoding="utf-8") == prompt
+    assert all(prompt not in part for part in hermes)
 
 
 def test_a_short_prompt_reaches_the_executor_unchanged(tmp_path, context):
     prompt = "short prompt"
     opencode = OpenCodeExecutor(binary="opencode").command(prompt, context.run_dir)
-    assert opencode[-1] == prompt
+    assert prompt not in " ".join(opencode)
+    assert Path(opencode[opencode.index("--file") + 1]).read_text(encoding="utf-8") == prompt
     hermes = HermesExecutor(binary="hermes").command(
         prompt, context.run_dir, tmp_path / "usage.json"
     )
-    assert hermes[2] == prompt
+    assert prompt not in " ".join(hermes)
+    assert Path(hermes[hermes.index("--query-file") + 1]).read_text(encoding="utf-8") == prompt
 
 
 @POSIX_SHELL
@@ -178,9 +184,11 @@ def test_hermes_command_reads_usage_file(tmp_path, monkeypatch, context):
     assert result.exit_code == 0, result.stderr
     assert result.usage["tokens_total"] == 42
     argv = args_file.read_text(encoding="utf-8").splitlines()
-    assert argv[0] == "-z"
+    assert argv[0] == "--usage-file"
+    assert "chat" in argv
+    assert "--query-file" in argv
+    assert "--oneshot" in argv
     assert "--in" in argv
-    assert "--usage-file" in argv
     assert "--reasoning" in argv
     assert argv[argv.index("-t") + 1] == "file"  # s00_intake writes Markdown only
 

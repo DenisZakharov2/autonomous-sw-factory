@@ -204,16 +204,26 @@ def _validate_plan_graph(tasks: list[dict[str, Any]], mode_roles: list[str]) -> 
                 continue
             seen.add(dep)
             stack.extend(next((t.get("deps", []) for t in tasks if t["task_id"] == dep), []))
+    def _overlaps(left_entry: str, right_entry: str) -> bool:
+        a = str(left_entry).strip().strip("`").rstrip("/")
+        b = str(right_entry).strip().strip("`").rstrip("/")
+        return a == b or a.startswith(b + "/") or b.startswith(a + "/")
+
     for index, left in enumerate(tasks):
         for right in tasks[index + 1:]:
-            shared = set(left.get("allowed_files", [])) & set(right.get("allowed_files", []))
+            shared = [
+                (a, b)
+                for a in left.get("allowed_files", [])
+                for b in right.get("allowed_files", [])
+                if _overlaps(a, b)
+            ]
             if not shared:
                 continue
             if right["task_id"] in left.get("deps", []) or left["task_id"] in right.get("deps", []):
                 continue
             raise RunError(
                 f"plan tasks {left['task_id']} and {right['task_id']} write the same files "
-                f"without a dependency: {sorted(shared)}"
+                f"without a dependency: {sorted({a for pair in shared for a in pair})}"
             )
 
 

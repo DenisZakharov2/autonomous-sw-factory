@@ -18,6 +18,8 @@ PROTECTED_FILES = (
     "blackbox.jsonl",
     "blackbox.lock",
     "idea.md",
+    "AUDIT_TRAIL.md",
+    "checkpoint.json",
     "runtime/usage.jsonl",
 )
 

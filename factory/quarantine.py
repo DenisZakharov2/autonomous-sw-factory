@@ -21,7 +21,7 @@ from typing import Any
 
 from .config import load_json, validate_instance
 from .errors import ConfigError, QuarantineError
-from .journal import utc_now
+from .journal import _locked, utc_now
 from .paths import write_bytes_nofollow
 
 AUTO_ALLOW = "AUTO_ALLOW"
@@ -225,12 +225,24 @@ def write_lock(path: Path, data: dict[str, Any]) -> None:
     write_bytes_nofollow(path, content, append=False)
 
 
+def _has_symlink_component(root: Path, rel: Path) -> bool:
+    if rel.is_absolute() or ".." in rel.parts:
+        return False
+    probe = root
+    for part in rel.parts:
+        probe = probe / part
+        if probe.is_symlink():
+            return True
+    return False
+
+
 def add_lock_entry(path: Path, entry: dict[str, Any]) -> dict[str, Any]:
-    data = load_lock(path)
-    data["skills"] = [item for item in data["skills"] if item.get("name") != entry["name"]]
-    data["skills"].append(entry)
-    write_lock(path, data)
-    return data
+    with _locked(path.with_name(path.name + ".lock")):
+        data = load_lock(path)
+        data["skills"] = [item for item in data["skills"] if item.get("name") != entry["name"]]
+        data["skills"].append(entry)
+        write_lock(path, data)
+        return data
 
 
 def verify_lock(path: Path, skills_root: Path | None = None) -> list[str]:
@@ -242,6 +254,9 @@ def verify_lock(path: Path, skills_root: Path | None = None) -> list[str]:
     root = (skills_root or path.parent).resolve()
     for entry in data.get("skills", []):
         rel = Path(str(entry.get("path", "")))
+        if _has_symlink_component(root, rel):
+            errors.append(f"{entry.get('name')}: symlink forbidden in skill path: {rel}")
+            continue
         candidate = (root / rel).resolve()
         if root not in candidate.parents and candidate != root:
             errors.append(f"{entry.get('name')}: path escapes skills root")
@@ -279,12 +294,13 @@ def verify_lock(path: Path, skills_root: Path | None = None) -> list[str]:
 def remove_lock_entry(path: Path, name: str) -> None:
     if not path.exists():
         return
-    data = load_lock(path)
-    remaining = [item for item in data.get("skills", []) if item.get("name") != name]
-    if len(remaining) == len(data.get("skills", [])):
-        return
-    data["skills"] = remaining
-    write_lock(path, data)
+    with _locked(path.with_name(path.name + ".lock")):
+        data = load_lock(path)
+        remaining = [item for item in data.get("skills", []) if item.get("name") != name]
+        if len(remaining) == len(data.get("skills", [])):
+            return
+        data["skills"] = remaining
+        write_lock(path, data)
 
 
 def purge_quarantined_skill(skill_dir: Path) -> bool:
@@ -321,7 +337,12 @@ def quarantine_skill(
     action = decide(exit_code, result, min_coverage)
     effective_name = name or result.skill_name or skill_dir.name
     entry = None
-    if action == AUTO_ALLOW:
+    human_approved_caution = (
+        action == ESCALATE_HUMAN
+        and approved_by.startswith("human:")
+        and result.severity in {"LOW", "MEDIUM"}
+    )
+    if action == AUTO_ALLOW or human_approved_caution:
         try:
             relative = Path(os.path.relpath(skill_dir, lock_path.parent))
         except ValueError:

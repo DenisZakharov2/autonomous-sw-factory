@@ -570,6 +570,7 @@ def run_loop(  # noqa: C901
                 from .worktree import run_parallel_tasks
 
                 stage = find_stage(pipeline, "s4_build")
+                before_parallel = Fingerprint.capture(run_dir)
                 try:
                     batch = run_parallel_tasks(
                         run_id,
@@ -587,11 +588,33 @@ def run_loop(  # noqa: C901
                     stop = finish("parallel_failed", STOP, str(exc), stage_id)
                     stop.evidence_path = str(path)
                     return stop
+                # Parallel merge legitimately updates state.json, blackbox.jsonl
+                # and AUDIT_TRAIL.md via the engine; check only unexpected
+                # tampering of immutable control files (idea.md, checkpoint.json,
+                # usage.jsonl) and external sibling entries in runs_root.
+                after_parallel = Fingerprint.capture(run_dir)
+                parallel_drift = [
+                    msg
+                    for msg in before_parallel.drift(after_parallel)
+                    if not any(
+                        name in msg
+                        for name in ("state.json", "blackbox.jsonl", "blackbox.lock", "AUDIT_TRAIL.md")
+                    )
+                ]
                 _record_parallel_usage(
                     ledger,
                     batch.outcomes,
                     executor_name=getattr(executor, "name", type(executor).__name__),
                 )
+                if parallel_drift:
+                    path = evidence_store.write_step(
+                        step,
+                        order,
+                        {"status": "tampered", "drift": parallel_drift},
+                    )
+                    stop = finish("tampered", STOP, "; ".join(parallel_drift), stage_id)
+                    stop.evidence_path = str(path)
+                    return stop
                 evidence_store.write_step(
                     step,
                     order,
@@ -644,15 +667,21 @@ def run_loop(  # noqa: C901
             return result
 
         if action == "gate":
-            approvers = order["gate"].get("approvers", [order["gate"].get("approver", "human")])
-            # Check if any approver is human
-            is_human_gate = "human" in approvers or any(a.startswith("human:") for a in approvers)
-            # Determine the approver to use for gate actions
-            # For human gates, use a generic human approver; for role gates, use first non-human approver
+            from ..config import is_human_approver
+
+            approvers = [
+                str(a)
+                for a in order["gate"].get("approvers", [order["gate"].get("approver", "human")])
+            ]
+            is_human_gate = any(is_human_approver(a) for a in approvers)
+            # For the legacy marker use the runtime identity; named human
+            # approvers and role approvers keep their declared identity.
             if "human" in approvers:
                 approver = "human:runtime"
             else:
-                approver = next((a for a in approvers if a != "human"), approvers[0])
+                approver = next(
+                    (a for a in approvers if not is_human_approver(a)), approvers[0]
+                )
             if is_human_gate:
                 path = evidence_store.write_human_stop(
                     order,

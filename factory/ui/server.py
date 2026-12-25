@@ -9,6 +9,7 @@ bound host is refused, so a rebound DNS name cannot read the dashboard.
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import secrets
 import time
@@ -128,11 +129,11 @@ def _hostname_from_host_header(host_header: str) -> str | None:
 def _allowed_host(host_header: str | None, bound_host: str | None) -> bool:
     """Whether a Host header may address this dashboard.
 
-    A missing Host header is allowed: a rebinding attack always carries the
-    attacker's Host, while header-less local probes must keep working.
+    Every HTTP/1.1 request and every browser request carries a Host header;
+    a missing one is refused fail-closed rather than treated as local.
     """
-    if host_header is None:
-        return True
+    if host_header is None or not host_header.strip():
+        return False
     hostname = _hostname_from_host_header(host_header)
     if hostname is None:
         return False
@@ -178,7 +179,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
+        if not headers or "Cache-Control" not in headers:
+            self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
         if status is HTTPStatus.METHOD_NOT_ALLOWED:
@@ -250,10 +252,13 @@ class DashboardHandler(BaseHTTPRequestHandler):
         return None
 
     def _write_refused(self) -> None:
+        if not self._host_allowed():
+            return self._json(HTTPStatus.FORBIDDEN, {"error": "host not allowed"})
         self._json(
             HTTPStatus.METHOD_NOT_ALLOWED,
             {"error": "the dashboard is read-only; use the factory CLI to change a run"},
         )
+        return None
 
     do_POST = do_PUT = do_DELETE = do_PATCH = _write_refused
 
@@ -274,6 +279,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
             return
         nonce = secrets.token_urlsafe(16)
         body = body.replace(b"{{NONCE}}", nonce.encode("ascii"))
+        body = body.replace(b"{{VERSION}}", __version__.encode("ascii"))
         csp = CSP_TEMPLATE.format(nonce=nonce)
         self._send(
             HTTPStatus.OK,
@@ -283,7 +289,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
         )
 
     def _serve_static(self, filename: str) -> None:
-        """Serve one allowlisted static file; everything else is a 404."""
+        """Serve one allowlisted static file with content ETag; everything else is a 404."""
         try:
             path = _static_path(filename)
             content = path.read_bytes() if path is not None else None
@@ -292,11 +298,16 @@ class DashboardHandler(BaseHTTPRequestHandler):
         if content is None:
             self._json(HTTPStatus.NOT_FOUND, {"error": "static file not found"})
             return
+        etag = hashlib.sha256(content).hexdigest()[:16]
+        if self._not_modified(etag):
+            self._not_modified_response(etag)
+            return
         self._send(
             HTTPStatus.OK,
             content,
             content_type=f"{STATIC_CONTENT_TYPES[filename]}; charset=utf-8",
-            headers={"Cache-Control": "public, max-age=31536000, immutable"},
+            etag=etag,
+            headers={"Cache-Control": "no-cache"},
         )
 
     def _runs(self) -> None:
@@ -336,10 +347,10 @@ class DashboardHandler(BaseHTTPRequestHandler):
             )
         except data.RunNotFound as exc:
             return self._json(HTTPStatus.NOT_FOUND, {"error": str(exc), "run_id": run_id})
-        except FactoryError as exc:
+        except FactoryError:
             # A broken state.json must surface as 500, not as a filter error.
             return self._json(
-                HTTPStatus.INTERNAL_SERVER_ERROR, {"error": str(exc), "run_id": run_id}
+                HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "internal error", "run_id": run_id}
             )
         # An unchanged run costs one small read and three stats, not a payload.
         etag = data.revision(run_id, self.runs_dir, filters=filters)
@@ -349,9 +360,9 @@ class DashboardHandler(BaseHTTPRequestHandler):
             payload = data.run_payload(run_id, self.runs_dir, filters=filters, limit=limit)
         except data.RunNotFound as exc:
             return self._json(HTTPStatus.NOT_FOUND, {"error": str(exc), "run_id": run_id})
-        except FactoryError as exc:
+        except FactoryError:
             return self._json(
-                HTTPStatus.INTERNAL_SERVER_ERROR, {"error": str(exc), "run_id": run_id}
+                HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "internal error", "run_id": run_id}
             )
         etag = payload["revision"]
         if self._not_modified(etag):
@@ -440,11 +451,11 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 time.sleep(SSE_POLL_INTERVAL_S)
         except OSError:
             return None  # the client went away; nothing to log on a local console
-        except FactoryError as exc:
+        except FactoryError:
             # The stream is already open, so the error can only ride as an
             # SSE comment; the client's next poll reports it as JSON too.
             with contextlib.suppress(OSError):
-                self._sse_comment(f"error: {exc}")
+                self._sse_comment("error: internal error")
 
     def _sse_frame(self, event: dict[str, Any]) -> None:
         seq = event.get("seq")
@@ -488,8 +499,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
             etag = compare_revision(run_a, run_b, self.runs_dir)
         except RunNotFound as exc:
             return self._json(HTTPStatus.NOT_FOUND, {"error": str(exc)})
-        except FactoryError as exc:
-            return self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": str(exc)})
+        except FactoryError:
+            return self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "internal error"})
         if etag and self._not_modified(etag):
             return self._not_modified_response(etag)
         try:
@@ -498,8 +509,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
             return self._json(HTTPStatus.NOT_FOUND, {"error": str(exc)})
         except ValueError as exc:
             return self._json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
-        except FactoryError as exc:
-            return self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": str(exc)})
+        except FactoryError:
+            return self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "internal error"})
         etag = compare_revision(run_a, run_b, self.runs_dir)
         if etag and self._not_modified(etag):
             return self._not_modified_response(etag)
@@ -537,8 +548,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
             return self._json(HTTPStatus.NOT_FOUND, {"error": str(exc)})
         except ValueError as exc:
             return self._json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
-        except FactoryError as exc:
-            return self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": str(exc)})
+        except FactoryError:
+            return self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "internal error"})
         etag = data.compare_timeseries_revision(run_a, run_b, self.runs_dir, metrics, bucket)
         if etag and self._not_modified(etag):
             return self._not_modified_response(etag)
@@ -568,8 +579,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
             etag = compare_artifact_revision(run_a, run_b, self.runs_dir, name)
         except RunNotFound as exc:
             return self._json(HTTPStatus.NOT_FOUND, {"error": str(exc)})
-        except FactoryError as exc:
-            return self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": str(exc)})
+        except FactoryError:
+            return self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "internal error"})
         if etag and self._not_modified(etag):
             return self._not_modified_response(etag)
         try:
@@ -578,8 +589,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
             return self._json(HTTPStatus.NOT_FOUND, {"error": str(exc)})
         except ValueError as exc:
             return self._json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
-        except FactoryError as exc:
-            return self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": str(exc)})
+        except FactoryError:
+            return self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "internal error"})
         etag = compare_artifact_revision(run_a, run_b, self.runs_dir, name)
         if etag and self._not_modified(etag):
             return self._not_modified_response(etag)
@@ -592,9 +603,9 @@ class DashboardHandler(BaseHTTPRequestHandler):
             report = data.chain_report(run_id, self.runs_dir, refresh=refresh)
         except data.RunNotFound as exc:
             return self._json(HTTPStatus.NOT_FOUND, {"error": str(exc), "run_id": run_id})
-        except FactoryError as exc:
+        except FactoryError:
             return self._json(
-                HTTPStatus.INTERNAL_SERVER_ERROR, {"error": str(exc), "run_id": run_id}
+                HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "internal error", "run_id": run_id}
             )
         self._json(HTTPStatus.OK, report)
         return None
@@ -637,8 +648,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
         except data.RunNotFound as exc:
             return self._json(HTTPStatus.NOT_FOUND, {"error": str(exc), "run_id": run_id})
 
-        # ETag based on journal stamp + bucket
-        etag = data.timeseries_revision(run_id, self.runs_dir, bucket)
+        # ETag based on journal stamp + bucket + requested metrics
+        etag = data.timeseries_revision(run_id, self.runs_dir, bucket, metrics)
         if etag and self._not_modified(etag):
             return self._not_modified_response(etag)
 
@@ -646,10 +657,10 @@ class DashboardHandler(BaseHTTPRequestHandler):
             payload = data.timeseries_data(run_id, self.runs_dir, metrics, bucket)
         except data.RunNotFound as exc:
             return self._json(HTTPStatus.NOT_FOUND, {"error": str(exc), "run_id": run_id})
-        except FactoryError as exc:
-            return self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": str(exc), "run_id": run_id})
+        except FactoryError:
+            return self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "internal error", "run_id": run_id})
 
-        etag = data.timeseries_revision(run_id, self.runs_dir, bucket)
+        etag = data.timeseries_revision(run_id, self.runs_dir, bucket, metrics)
         if etag and self._not_modified(etag):
             return self._not_modified_response(etag)
         self._json(HTTPStatus.OK, payload, etag=etag)
@@ -672,8 +683,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
     def _export_runs(self) -> None:
         try:
             fields, rows = export.runs_table(self.runs_dir)
-        except FactoryError as exc:
-            return self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": str(exc)})
+        except FactoryError:
+            return self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "internal error"})
         self._download(export.csv_bytes(fields, rows), export.csv_filename("runs"))
         return None
 
@@ -733,9 +744,9 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     fields, rows = export.trace_table(payload)
         except data.RunNotFound as exc:
             return self._json(HTTPStatus.NOT_FOUND, {"error": str(exc), "run_id": run_id})
-        except FactoryError as exc:
+        except FactoryError:
             return self._json(
-                HTTPStatus.INTERNAL_SERVER_ERROR, {"error": str(exc), "run_id": run_id}
+                HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "internal error", "run_id": run_id}
             )
         self._download(export.csv_bytes(fields, rows), export.csv_filename(dataset, run_id))
         return None
@@ -759,9 +770,9 @@ class DashboardHandler(BaseHTTPRequestHandler):
             )
         except data.RunNotFound as exc:
             return self._json(HTTPStatus.NOT_FOUND, {"error": str(exc), "run_id": run_id})
-        except FactoryError as exc:
+        except FactoryError:
             return self._json(
-                HTTPStatus.INTERNAL_SERVER_ERROR, {"error": str(exc), "run_id": run_id}
+                HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "internal error", "run_id": run_id}
             )
         self._download(
             body,

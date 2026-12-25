@@ -24,7 +24,7 @@ except ImportError:  # pragma: no cover - POSIX
     msvcrt = None  # type: ignore[assignment]
 
 from ..checkpoint import store_dir as checkpoint_store_dir
-from ..config import PACKAGE_ROOT, load_budget, load_pipeline, load_run_artifacts
+from ..config import load_budget, load_pipeline, load_run_artifacts
 from ..errors import RunError, VerificationError
 from ..journal import read_events, record_event, run_lock, utc_now
 from ..paths import run_dir as safe_run_dir
@@ -917,8 +917,10 @@ def veto(
     run_dir = safe_run_dir(run_id, root)
     pipeline = load_pipeline()
     stage = find_stage(pipeline, stage_id)
-    card = PACKAGE_ROOT / "roles" / f"{role}.md"
-    if not card.exists():
+    from ..plugins import resolve_role_card
+
+    card = resolve_role_card(role)
+    if card is None or not card.exists():
         raise RunError(f"unknown role: {role}")
     frontmatter, _ = parse_role(card)
     if frontmatter.get("veto_type") != "blocking":

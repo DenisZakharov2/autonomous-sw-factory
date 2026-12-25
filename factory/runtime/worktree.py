@@ -49,6 +49,7 @@ from .staging import (
 # worktrees, VCS metadata and generated mirrors.
 SKIP_TOP_LEVEL = {
     "runtime",
+    "checks",
     ".git",
     ".archive",
     "state.json",
@@ -56,6 +57,7 @@ SKIP_TOP_LEVEL = {
     "blackbox.lock",
     "idea.md",
     "AUDIT_TRAIL.md",
+    "checkpoint.json",
 }
 SKIP_ANYWHERE = {"__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache"}
 
@@ -323,7 +325,15 @@ class WorktreeWorkspace:
         for relative in changed:
             normalised = normalise_allowed(relative)
             if normalised != deliverable and not any(
-                normalised == entry or (_entry_is_dir(entry) and normalised.startswith(entry))
+                normalised == entry.rstrip("/")
+                or (
+                    (
+                        _entry_is_dir(entry)
+                        or (self.run_dir / entry).is_dir()
+                        or (worktree / entry).is_dir()
+                    )
+                    and normalised.startswith(entry.rstrip("/") + "/")
+                )
                 for entry in allowed
             ):
                 raise RuntimeFailure(
@@ -369,12 +379,12 @@ class WorktreeWorkspace:
         for target, previous in reversed(backups):
             try:
                 if previous is None:
-                    if target.exists():
+                    if target.exists() and not target.is_symlink():
                         target.unlink()
                 else:
                     target.parent.mkdir(parents=True, exist_ok=True)
-                    target.write_bytes(previous)
-            except OSError:
+                    write_bytes_nofollow(target, previous)
+            except (OSError, FactoryError):
                 continue
 
     def cleanup(self) -> None:

@@ -108,8 +108,7 @@ def _signature(key: bytes, body: dict[str, Any]) -> str:
 def _write_atomic(path: Path, data: dict[str, Any], mode: int) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     content = (json.dumps(data, indent=2, ensure_ascii=False, sort_keys=True) + "\n").encode("utf-8")
-    write_bytes_nofollow(path, content, append=False)
-    os.chmod(path, mode)
+    write_bytes_nofollow(path, content, append=False, mode=mode)
 
 
 def _refuse_key_inside_run(run_dir: Path, key_file: Path | None) -> None:
@@ -208,6 +207,13 @@ def checkpoint_state(run_dir: Path, store: Path | None = None) -> dict[str, Any]
     run_dir = run_dir.resolve()
     document = read_store(run_dir.name, store)
     if document is None:
+        run_copy = run_dir / RUN_COPY
+        if run_copy.is_file() or run_copy.is_symlink():
+            return {
+                "status": "missing_store",
+                "checkpoints": 0,
+                "store": str(store_path(run_dir.name, store)),
+            }
         return {"status": "unsigned", "checkpoints": 0}
     if document.get("run_id") != run_dir.name:
         return {
@@ -219,7 +225,8 @@ def checkpoint_state(run_dir: Path, store: Path | None = None) -> dict[str, Any]
     checkpoints = list(document.get("checkpoints") or [])
     if not checkpoints:
         return {"status": "unsigned", "checkpoints": 0, "store": str(store_path(run_dir.name, store))}
-    events = read_events(run_dir / "blackbox.jsonl")
+    with run_lock(run_dir):
+        events = read_events(run_dir / "blackbox.jsonl")
     head = str(events[-1]["hash"]) if events else ""
     count = len(events)
     newest = checkpoints[-1]
@@ -259,7 +266,7 @@ def checkpoint_state(run_dir: Path, store: Path | None = None) -> dict[str, Any]
     return result
 
 
-def verify_checkpoint(
+def verify_checkpoint(  # noqa: C901
     run_dir: Path,
     *,
     key_file: Path | None = None,
@@ -275,6 +282,11 @@ def verify_checkpoint(
     state = checkpoint_state(run_dir, store)
     if state["status"] == "unsigned":
         return []
+    if state["status"] == "missing_store":
+        return [
+            f"{RUN_COPY} exists inside the run, but the external checkpoint store "
+            f"is missing ({state.get('store')}): the store was deleted or --store points elsewhere"
+        ]
     if state["status"] == "foreign":
         return [
             "checkpoint store belongs to "

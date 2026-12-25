@@ -560,6 +560,11 @@ def mode_roles(pipeline: dict[str, Any], mode: str) -> list[str]:
     return list(roles)
 
 
+def is_human_approver(approver: str) -> bool:
+    """True for the legacy `human` marker and any named `human:<id>` approver."""
+    return approver == "human" or approver.startswith("human:")
+
+
 def load_run_artifacts(
     run_dir: Path, state: dict[str, Any] | None = None
 ) -> dict[str, Any]:

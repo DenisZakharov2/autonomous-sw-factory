@@ -30,8 +30,9 @@ from .config import (
     PACKAGE_ROOT,
     SCHEMA_DIR,
     _read_yaml,
-    load_artifacts,
     load_json,
+    load_run_artifacts,
+    project_root,
     validate_instance,
 )
 from .errors import ConfigError
@@ -112,12 +113,23 @@ def _eval_command(run_dir: Path, policy: dict[str, Any]) -> list[str]:
         # the probe says why.  Optional callers downgrade this to a warning,
         # but the check is still reported.
         return [f"{pid}: sandbox unavailable: {detail}"]
+    from .runtime.base import RuntimeFailure
+    from .runtime.staging import reject_symlink_chain
+
     cwd_relative = _safe_relative(str(policy.get("cwd_relative", ".")))
     if cwd_relative is None:
         return [f"{pid}: cwd_relative must be a relative path inside the run"]
+    run_root = run_dir.resolve()
+    cwd_path = run_root / cwd_relative
+    try:
+        reject_symlink_chain(run_root, cwd_path)
+    except RuntimeFailure as exc:
+        return [f"{pid}: cwd_relative contains a symlink: {exc}"]
+    if not cwd_path.resolve().is_relative_to(run_root):
+        return [f"{pid}: cwd_relative escapes the run"]
     timeout = float(policy.get("timeout_s", 60))
     expected = int(policy.get("expected_exit", 0))
-    exit_code, output, problem = run_command(argv, run_dir / cwd_relative, timeout)
+    exit_code, output, problem = run_command(argv, cwd_path, timeout)
     if problem is not None:
         return [f"{pid}: command {argv!r} could not run: {problem}"]
     if exit_code != expected:
@@ -132,15 +144,24 @@ def _eval_command(run_dir: Path, policy: dict[str, Any]) -> list[str]:
 def _eval_sections(
     run_dir: Path, policy: dict[str, Any], registry: dict[str, Any] | None
 ) -> list[str]:
+    from .runtime.base import RuntimeFailure
+    from .runtime.staging import reject_symlink_chain
+
     pid = str(policy["id"])
     artifact_id = str(policy["artifact"])
-    entries = (registry or load_artifacts()).get("artifacts", {})
+    entries = (registry or load_run_artifacts(run_dir)).get("artifacts", {})
     spec = entries.get(artifact_id) or {}
     raw = str(spec.get("path") or f"artifacts/{artifact_id}")
     if "{" in raw:
         raw = f"artifacts/{artifact_id}"
-    target = (run_dir / raw).resolve()
-    if not target.is_relative_to(run_dir.resolve()):
+    base = project_root().resolve() if spec.get("root") else run_dir.resolve()
+    raw_target = base / raw
+    try:
+        reject_symlink_chain(base, raw_target)
+    except RuntimeFailure as exc:
+        return [f"{pid}: artifact path contains a symlink: {exc}"]
+    target = raw_target.resolve()
+    if not target.is_relative_to(base):
         return [f"{pid}: artifact path escapes the run: {raw}"]
     if not target.is_file():
         return [f"{pid}: artifact is missing: {raw}"]

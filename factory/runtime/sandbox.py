@@ -265,25 +265,45 @@ def sandbox_env(base: dict[str, str] | None = None) -> dict[str, str]:
     }
 
 
-def home_mask_args(home: Path | None = None) -> list[str]:
+def home_mask_args(  # noqa: C901
+    home: Path | None = None, *, include_hermes: bool = False
+) -> list[str]:
     """bwrap options that make the operator's secrets invisible inside.
 
     A directory is replaced by an empty tmpfs, a credential file by
     `/dev/null` (reads as empty, writes are discarded).  `~/.hermes` carries
     both the operator's keys (`config.yaml`, `auth.json`, `.env`) and the
-    adapter's own runtime state, so the mask goes on first and then the three
-    directories the adapter writes are bound back from the host.  A symlink in
-    one of those three is refused: it would carry its target through the mask.
+    adapter's own runtime state: only the Hermes adapter asks for its three
+    writable directories to be bound back over the mask (`include_hermes`);
+    other adapters and host replay never create Hermes directories on the
+    operator's home.  A symlink in one of those three is refused: it would
+    carry its target through the mask.
     """
     home = Path.home() if home is None else home
     args: list[str] = []
+    xdg_extra: Path | None = None
+    xdg_raw = os.environ.get("XDG_CONFIG_HOME", "").strip()
+    if xdg_raw:
+        xdg_candidate = Path(xdg_raw).expanduser()
+        try:
+            if xdg_candidate.resolve() != (home / ".config").resolve():
+                xdg_extra = xdg_candidate
+        except OSError:
+            xdg_extra = xdg_candidate
     for relative in SECRET_HOME_DIRS:
         candidate = home / relative
         if candidate.is_dir():
             args.extend(["--tmpfs", str(candidate)])
         elif candidate.is_file():
             args.extend(["--ro-bind", "/dev/null", str(candidate)])
+    if xdg_extra is not None:
+        if xdg_extra.is_dir():
+            args.extend(["--tmpfs", str(xdg_extra)])
+        elif xdg_extra.is_file() or xdg_extra.is_symlink():
+            args.extend(["--ro-bind", "/dev/null", str(xdg_extra)])
 
+    if not include_hermes:
+        return args
     hermes = home / HERMES_HOME_DIR
     if not hermes.is_dir():
         return args
@@ -439,6 +459,7 @@ def sandbox_command(  # noqa: C901
     seq: int | str = 0,
     network: bool = True,
     credential_proxy: Any | None = None,
+    include_hermes: bool = False,
 ) -> list[str]:
     """Команда в песочнице; при `executor_user` — ещё и под чужим uid.
 
@@ -545,7 +566,7 @@ def sandbox_command(  # noqa: C901
         # `--ro-bind run run` below: with TMPDIR under `~/.hermes/cache`, the
         # run root itself lies inside a pass-through directory, and mounting
         # that directory writable later would unmask `state.json`.
-        args.extend(home_mask_args(home))
+        args.extend(home_mask_args(home, include_hermes=include_hermes))
         # The operator's control sockets (Docker/Podman, session bus,
         # systemd private, gpg-agent) are not under the home mask and a
         # read-only root does not make them private.

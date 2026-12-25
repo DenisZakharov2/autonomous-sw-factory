@@ -98,7 +98,9 @@ def _sandboxed(
     argv: list[str],
     staged: tuple[tuple[str, str], ...] = (),
 ):
-    cmd = sandbox_command(argv, run_dir, read_write=tuple(writable), staged=staged)
+    cmd = sandbox_command(
+        argv, run_dir, read_write=tuple(writable), staged=staged, include_hermes=True
+    )
     return subprocess.run(cmd, capture_output=True, text=True, env=sandbox_env(), timeout=60)
 
 
@@ -437,7 +439,7 @@ def test_home_mask_args_cover_every_secret_path(tmp_path):
         else:
             target.mkdir(exist_ok=True)
 
-    args = home_mask_args(tmp_path)
+    args = home_mask_args(tmp_path, include_hermes=True)
 
     expected: list[str] = []
     for relative in SECRET_HOME_DIRS:
@@ -462,7 +464,7 @@ def test_home_mask_args_pass_the_hermes_install_back_read_only(tmp_path):
     for name in HERMES_HOME_READ_ONLY:
         (tmp_path / ".hermes" / name).mkdir()
 
-    args = home_mask_args(tmp_path)
+    args = home_mask_args(tmp_path, include_hermes=True)
     for name in HERMES_HOME_READ_ONLY:
         target = str(tmp_path / ".hermes" / name)
         assert args[args.index(target) - 1] == "--ro-bind"
@@ -981,3 +983,14 @@ def test_executor_is_not_the_operator(tmp_path):
     assert env.get("USER") == EXECUTOR_USER
     assert env.get("LOGNAME") == EXECUTOR_USER
     assert env.get("USER") != os.environ.get("USER")
+
+
+def test_home_mask_args_do_not_create_hermes_dirs_for_other_adapters(tmp_path):
+    from factory.runtime.sandbox import HERMES_HOME_PASSTHROUGH, home_mask_args
+
+    (tmp_path / ".netrc").write_text("secret\n", encoding="utf-8")
+    args = home_mask_args(tmp_path)
+    assert not (tmp_path / ".hermes").exists()
+    assert not any(str(tmp_path / ".hermes") in item for item in args)
+    for name in HERMES_HOME_PASSTHROUGH:
+        assert not (tmp_path / ".hermes" / name).exists()

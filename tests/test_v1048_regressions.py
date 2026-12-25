@@ -168,7 +168,7 @@ def test_home_mask_args_refuses_symlinked_read_only_dir(tmp_path):
         pytest.skip("symlinks unavailable")
 
     with pytest.raises(RuntimeFailure, match="symlinked Hermes read-only"):
-        home_mask_args(tmp_path)
+        home_mask_args(tmp_path, include_hermes=True)
 
 
 def test_retrieval_reloads_index_after_rebuild(tmp_path, monkeypatch):

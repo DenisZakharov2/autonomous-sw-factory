@@ -18,6 +18,7 @@ include Dockerfile
 include docker-compose.yml
 include .env.example
 include .dockerignore
+include .github/workflows/ci.yml
 recursive-include docs *
 recursive-include eval *
 recursive-include examples *

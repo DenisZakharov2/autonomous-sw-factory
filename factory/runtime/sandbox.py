@@ -128,6 +128,28 @@ ENV_ALLOWED = frozenset(
     }
 )
 ENV_ALLOWED_PREFIXES = ("LC_",)
+# Windows needs a few operating-system variables just to start a child
+# process: before Python 3.11 the interpreter aborts at startup without
+# `SYSTEMROOT` (`_Py_HashRandomization_Init`), side-by-side assemblies
+# require it too, and `USERPROFILE`/`TEMP` locate the user's home and temp
+# directories.  They name OS facilities, not operator secrets, so they are
+# allowed on Windows only.
+ENV_ALLOWED_WINDOWS = frozenset(
+    {
+        "SYSTEMROOT",
+        "WINDIR",
+        "COMSPEC",
+        "PATHEXT",
+        "TEMP",
+        "TMP",
+        "USERPROFILE",
+        "HOMEDRIVE",
+        "HOMEPATH",
+        "APPDATA",
+        "LOCALAPPDATA",
+        "PROGRAMDATA",
+    }
+)
 # The operator's secret home paths.  In the default mode the whole
 # filesystem is mounted read-only, and read-only is not private: the
 # executor runs as the operator and can read everything the operator can.
@@ -258,10 +280,11 @@ def sandbox_env(base: dict[str, str] | None = None) -> dict[str, str]:
     caches) set them explicitly after this filter.
     """
     env = os.environ if base is None else base
+    allowed = ENV_ALLOWED | (ENV_ALLOWED_WINDOWS if os.name == "nt" else frozenset())
     return {
         key: value
         for key, value in env.items()
-        if key in ENV_ALLOWED or key.startswith(ENV_ALLOWED_PREFIXES)
+        if key in allowed or key.startswith(ENV_ALLOWED_PREFIXES)
     }
 
 

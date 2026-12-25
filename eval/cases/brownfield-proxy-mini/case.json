@@ -3,6 +3,10 @@
   "id": "brownfield-proxy-mini",
   "mode": "brownfield",
   "title": "Brownfield: config rule warnings in the real proxy-for-ubuntu",
+  "artifact_paths": {
+    "product_src": "app/src-tauri/src",
+    "product_tests": "app/src-tauri/tests"
+  },
   "tags": ["brownfield", "rust", "real-product", "config"],
   "max_steps": 240,
   "max_cycles": 30,

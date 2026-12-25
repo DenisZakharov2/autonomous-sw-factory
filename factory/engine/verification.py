@@ -16,7 +16,7 @@ from ..artifacts import (
     verification_reason,
     verification_verdict,
 )
-from ..config import load_artifacts, load_pipeline
+from ..config import load_pipeline, load_run_artifacts
 from ..errors import ConfigError, RunError, VerificationError
 from ..journal import (
     in_verdict_scope,
@@ -329,7 +329,7 @@ def record_verification(
         state = load_state(run_dir)
         if verification_policy(state) != "role":
             raise RunError(f"run {run_id} has no role verification policy")
-        registry = load_artifacts(state["mode"])
+        registry = load_run_artifacts(run_dir, state)
         event = _record_verification_locked(
             run_dir, state, registry, stage_id=stage_id, task_id=task_id, evidence=evidence
         )
@@ -487,13 +487,9 @@ def _verdict_is_fresh(
         # against.  A producer that changed the work without submitting it is
         # caught by the artifact hashes instead.
         return True
-    try:
-        mode = str(load_state(run_dir).get("mode") or "") or None
-    except Exception:
-        mode = None
     root_paths = [
         str(spec["path"])
-        for spec in load_artifacts(mode)["artifacts"].values()
+        for spec in load_run_artifacts(run_dir)["artifacts"].values()
         if spec.get("root")
     ]
     relative = _relative(run_dir, report_path)

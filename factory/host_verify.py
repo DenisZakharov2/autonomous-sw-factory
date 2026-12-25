@@ -170,13 +170,18 @@ def _matches(argv: list[str], prefix: list[str]) -> bool:
 def _product_has_files(run_dir: Path, registry: dict[str, Any] | None = None) -> bool:
     """Does the run carry a product tree at all?
 
-    A spec/architecture stage has no `product/`; there is nothing to test and
-    the mandatory replay does not apply.  The roots come from the mode's
-    artifact registry, because `brownfield` remaps them to the seeded tree
-    (`app/src-tauri/...`) instead of the greenfield `product/` layout.
+    A spec/architecture stage has no product files yet; there is nothing to
+    test and the mandatory replay does not apply.  The roots come from the
+    run's resolved artifact registry (`state.json` `artifact_paths` + mode),
+    so brownfield repositories with custom source/test layouts are covered
+    just like the greenfield `product/` layout.
     `os.walk` does not follow directory symlinks, so a product link cannot
     point the walk at the operator's home.
     """
+    if registry is None:
+        from .config import load_run_artifacts
+
+        registry = load_run_artifacts(run_dir)
     roots: list[Path] = []
     artifacts = (registry or {}).get("artifacts") or {}
     for name in ("product_src", "product_tests"):

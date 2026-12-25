@@ -43,11 +43,18 @@ verify_commands:
   - ["python3", "-m", "unittest"]
   - ["python", "-m", "unittest"]
   - ["pytest"]
+  - ["uv", "run", "pytest"]
   - ["go", "test"]
   - ["cargo", "test"]
   - ["npm", "test"]
   - ["pnpm", "test"]
   - ["yarn", "test"]
+  - ["bun", "test"]
+  - ["deno", "test"]
+  - ["dotnet", "test"]
+  - ["mvn", "test"]
+  - ["ctest"]
+  - ["rspec"]
   - ["make", "check"]
   - ["make", "test"]
 
@@ -65,12 +72,10 @@ verify_output: "strict"     # strict | ignore
 # which checks the host below, swaps the token for the operator's real key and
 # opens the HTTPS connection itself.
 #
-# `keys` says which provider the sandbox may spend: host -> operator env var.
-# The key's value is never written to a run, a prompt, evidence or the sandbox
-# environment.  A host outside the allowlist is refused with 403 before any
-# bytes leave the machine; CONNECT tunnels and chunked request bodies are
-# refused too.  `factory doctor` prints the policy and whether the operator
-# config currently resolves an upstream for it.
+# Machine-specific gateways, custom ports, auth headers, and extra
+# `verify_commands` belong in the external operator config
+# (`$FACTORY_OPERATOR_CONFIG` or `~/.config/factory/operator.yaml`), which is
+# outside the package and does not disturb `factory.lock`.
 credential_proxy:
   port: 8899
   allowlist:
@@ -78,10 +83,8 @@ credential_proxy:
     - api.anthropic.com
     - api.mistral.ai
     - generativelanguage.googleapis.com
-    - api.tokenlab.amd.com
   keys:
     api.openai.com: OPENAI_API_KEY
     api.anthropic.com: ANTHROPIC_API_KEY
     api.mistral.ai: MISTRAL_API_KEY
     generativelanguage.googleapis.com: GEMINI_API_KEY
-    api.tokenlab.amd.com: AMD_API_KEY

@@ -59,14 +59,40 @@ def effective_max_attempts(state: dict[str, Any], base: int) -> int:
     return int(base) * autonomy_multiplier(state)
 
 
+def validate_artifact_paths(
+    artifact_paths: dict[str, str] | None,
+) -> dict[str, str]:
+    if not artifact_paths:
+        return {}
+    from .artifacts import unsafe_producer_path
+    from .config import load_artifacts
+
+    known = load_artifacts()["artifacts"]
+    cleaned: dict[str, str] = {}
+    for key, raw in artifact_paths.items():
+        artifact_id = str(key).strip()
+        if artifact_id not in known:
+            raise RunError(f"unknown artifact in artifact_paths: {artifact_id!r}")
+        value = str(raw).strip()
+        if not value:
+            raise RunError(f"artifact_paths[{artifact_id!r}] must not be empty")
+        reason = unsafe_producer_path(value)
+        if reason is not None:
+            raise RunError(f"artifact_paths[{artifact_id!r}]={value!r} is invalid: {reason}")
+        cleaned[artifact_id] = value
+    return cleaned
+
+
 def new_state(
     run_id: str,
     mode: str,
     pipeline: dict[str, Any],
     *,
     autonomy_level: str = "strict",
+    artifact_paths: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     validate_autonomy_level(mode, autonomy_level)
+    validated_paths = validate_artifact_paths(artifact_paths)
     stages = pipeline["stages"]
     stage_status = {stage["id"]: "pending" for stage in stages}
     gate_status = {
@@ -105,7 +131,7 @@ def new_state(
             }
     start = "s_in" if mode == "brownfield" else "s00_intake"
     now = utc_now()
-    return {
+    state: dict[str, Any] = {
         "schema_version": "1.0.0",
         "run_id": run_id,
         "mode": mode,
@@ -126,6 +152,9 @@ def new_state(
         "created_at": now,
         "updated_at": now,
     }
+    if validated_paths:
+        state["artifact_paths"] = validated_paths
+    return state
 
 
 def state_path(run_dir: Path) -> Path:
@@ -353,9 +382,20 @@ def gate_record(state: dict[str, Any], stage: dict[str, Any], *, status: str, de
 
 
 def initialise_pipeline_state(
-    run_dir: Path, run_id: str, mode: str, *, autonomy_level: str = "strict"
+    run_dir: Path,
+    run_id: str,
+    mode: str,
+    *,
+    autonomy_level: str = "strict",
+    artifact_paths: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     pipeline = load_pipeline()
-    state = new_state(run_id, mode, pipeline, autonomy_level=autonomy_level)
+    state = new_state(
+        run_id,
+        mode,
+        pipeline,
+        autonomy_level=autonomy_level,
+        artifact_paths=artifact_paths,
+    )
     save_state(run_dir, state)
     return state

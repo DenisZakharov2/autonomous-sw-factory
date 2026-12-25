@@ -21,7 +21,7 @@ from ..artifacts import (
     unsafe_producer_path,
     validate_stage,
 )
-from ..config import load_artifacts, load_budget, load_models, load_pipeline, project_root
+from ..config import load_budget, load_models, load_pipeline, load_run_artifacts, project_root
 from ..engine import (
     VERIFIER,
     _model_for,
@@ -490,7 +490,7 @@ def run_loop(  # noqa: C901
         raise RunError(f"run {run_id!r} does not exist; run `factory init` first")
     pipeline = load_pipeline()
     state = load_state(run_dir)
-    registry = load_artifacts(str(state["mode"]))
+    registry = load_run_artifacts(run_dir, state)
     mode = str(state["mode"])
     if budget is None:
         budget = pipeline["modes"][mode].get("budget")

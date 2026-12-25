@@ -524,15 +524,29 @@ def _status(run_id: str, run_path: Path) -> dict[str, Any]:
 
 
 def _tests_stamp(run_path: Path) -> tuple[int, int] | None:
-    root = run_path / "product" / "tests"
+    from ..config import load_run_artifacts
+
+    artifacts = load_run_artifacts(run_path).get("artifacts") or {}
+    roots: list[Path] = []
+    for key in ("product_tests", "product_src"):
+        raw = str((artifacts.get(key) or {}).get("path") or "").rstrip("/")
+        if raw and "{" not in raw:
+            candidate = run_path / raw
+            if candidate.is_dir() and candidate not in roots:
+                roots.append(candidate)
+    if not roots:
+        fallback = run_path / "product" / "tests"
+        if fallback.is_dir():
+            roots.append(fallback)
     newest = 0
     size = 0
-    for path in root.rglob("*") if root.is_dir() else ():
-        if "__pycache__" in path.parts or not path.is_file():
-            continue
-        stamp = path.stat()
-        newest = max(newest, stamp.st_mtime_ns)
-        size += stamp.st_size
+    for root in roots:
+        for path in root.rglob("*"):
+            if "__pycache__" in path.parts or not path.is_file():
+                continue
+            stamp = path.stat()
+            newest = max(newest, stamp.st_mtime_ns)
+            size += stamp.st_size
     return (newest, size)
 
 

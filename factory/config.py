@@ -189,8 +189,31 @@ def load_pipeline() -> dict[str, Any]:
     return data
 
 
-def load_artifacts(mode: str | None = None) -> dict[str, Any]:  # noqa: C901
+def _validate_artifact_path_override(label: str, raw: Any) -> str:
+    if not isinstance(raw, str) or not raw.strip():
+        raise ConfigError(f"{label} has an empty path")
+    cleaned = raw.strip()
+    if "\\" in cleaned:
+        raise ConfigError(f"{label} path must use POSIX '/' separators: {raw!r}")
+    if cleaned.startswith("/"):
+        raise ConfigError(f"{label} path must be relative to the run directory: {raw!r}")
+    parts = [part for part in cleaned.split("/") if part not in {"", "."}]
+    if not parts or ".." in parts:
+        raise ConfigError(f"{label} path escapes the run directory: {raw!r}")
+    return cleaned
+
+
+def load_artifacts(  # noqa: C901
+    mode: str | None = None,
+    *,
+    artifact_paths: dict[str, str] | None = None,
+) -> dict[str, Any]:  # noqa: C901
     path = PACKAGE_ROOT / "artifacts.yaml"
+    run_overrides_key = (
+        tuple(sorted((str(k), str(v)) for k, v in artifact_paths.items()))
+        if artifact_paths
+        else ()
+    )
     if mode is not None:
         from .plugins import plugins_fingerprint
 
@@ -199,9 +222,10 @@ def load_artifacts(mode: str | None = None) -> dict[str, Any]:  # noqa: C901
             mode,
             _file_key(PACKAGE_ROOT / "pipeline.yaml"),
             plugins_fingerprint(),
+            run_overrides_key,
         )
     else:
-        cache_key = (_file_key(path), None)
+        cache_key = (_file_key(path), None, run_overrides_key)
     cached = _ARTIFACTS_CACHE.get(cache_key)
     if cached is not None:
         return copy.deepcopy(cached)
@@ -210,30 +234,39 @@ def load_artifacts(mode: str | None = None) -> dict[str, Any]:  # noqa: C901
     if not isinstance(artifacts, dict) or not artifacts:
         raise ConfigError("factory/artifacts.yaml must define a non-empty artifacts map")
     if mode is not None:
-        # Brownfield starts from an existing tree, so the greenfield
-        # `product/src` convention does not describe it.  A mode may remap a
-        # few artifact paths; everything else stays registry-wide.
         modes = load_pipeline().get("modes", {})
         if mode not in modes:
             raise ConfigError(f"unknown mode: {mode!r}")
         overrides = modes[mode].get("artifact_paths") or {}
-        for artifact_id, path in overrides.items():
+        for artifact_id, override_path in overrides.items():
             if artifact_id not in artifacts:
                 raise ConfigError(
                     f"mode {mode!r} remaps unknown artifact {artifact_id!r}"
                 )
-            if not isinstance(path, str) or not path.strip():
+            cleaned = _validate_artifact_path_override(
+                f"mode {mode!r} artifact {artifact_id!r}", override_path
+            )
+            artifacts[artifact_id] = {**artifacts[artifact_id], "path": cleaned}
+    if artifact_paths:
+        for artifact_id, override_path in artifact_paths.items():
+            if artifact_id not in artifacts:
                 raise ConfigError(
-                    f"mode {mode!r} artifact {artifact_id!r} has an empty path"
+                    f"run artifact_paths remaps unknown artifact {artifact_id!r}"
                 )
-            artifacts[artifact_id] = {**artifacts[artifact_id], "path": path}
+            cleaned = _validate_artifact_path_override(
+                f"run artifact_paths {artifact_id!r}", override_path
+            )
+            artifacts[artifact_id] = {**artifacts[artifact_id], "path": cleaned}
     seen_paths: dict[str, str] = {}
     for artifact_id, spec in artifacts.items():
         if not isinstance(spec, dict) or "path" not in spec or "owner" not in spec:
             raise ConfigError(f"artifact {artifact_id!r} must define path and owner")
         artifact_path = str(spec["path"])
         normalized = artifact_path.replace("{task_id}", "*").replace("{num}", "*")
-        if normalized in seen_paths:
+        if (
+            normalized in seen_paths
+            and {artifact_id, seen_paths[normalized]} != {"product_src", "product_tests"}
+        ):
             raise ConfigError(
                 f"artifact path collision: {artifact_id} and "
                 f"{seen_paths[normalized]} both use {artifact_path}"
@@ -263,9 +296,103 @@ def load_models() -> dict[str, Any]:
     return data
 
 
+OPERATOR_CONFIG_ENV = "FACTORY_OPERATOR_CONFIG"
+_OPERATOR_KEYS = frozenset({"schema_version", "verify_commands", "credential_proxy"})
+_ALLOWED_AUTH_HEADERS = frozenset({"authorization", "x-api-key", "api-key", "x-goog-api-key"})
+
+
+def operator_config_path(path: str | Path | None = None) -> Path:
+    """External operator machine config (outside the package and factory.lock)."""
+    if path is not None:
+        return Path(path).expanduser()
+    env = os.environ.get(OPERATOR_CONFIG_ENV, "").strip()
+    if env:
+        return Path(env).expanduser()
+    return Path.home() / ".config" / "factory" / "operator.yaml"
+
+
+def load_operator_config(path: str | Path | None = None) -> dict[str, Any]:
+    """Load optional machine-local overrides (extra verify_commands / credential_proxy)."""
+    target = operator_config_path(path)
+    if not target.is_file() and not target.is_symlink():
+        return {}
+    if target.is_symlink():
+        raise ConfigError(f"operator config must not be a symlink: {target}")
+    if not target.is_file():
+        return {}
+    data = _read_yaml(target)
+    unknown = sorted(set(data) - _OPERATOR_KEYS)
+    if unknown:
+        raise ConfigError(
+            f"operator config {target}: unsupported top-level key(s) {unknown}"
+        )
+    return data
+
+
+def _merge_operator_budget(base: dict[str, Any], operator: dict[str, Any]) -> dict[str, Any]:  # noqa: C901
+    if not operator:
+        return base
+    merged = copy.deepcopy(base)
+    if "verify_commands" in operator:
+        extra = operator["verify_commands"]
+        if extra is None:
+            extra = []
+        if not isinstance(extra, list):
+            raise ConfigError("operator config: verify_commands must be a list of argv lists")
+        existing = list(merged.get("verify_commands") or [])
+        for entry in extra:
+            if entry not in existing:
+                existing.append(entry)
+        merged["verify_commands"] = existing
+    if "credential_proxy" in operator:
+        op_proxy = operator["credential_proxy"]
+        if not isinstance(op_proxy, dict):
+            raise ConfigError("operator config: credential_proxy must be a mapping")
+        base_proxy = copy.deepcopy(merged.get("credential_proxy") or {})
+        if not isinstance(base_proxy, dict):
+            base_proxy = {}
+        if "port" in op_proxy:
+            base_proxy["port"] = op_proxy["port"]
+        if "allowlist" in op_proxy:
+            op_allow = op_proxy["allowlist"]
+            if not isinstance(op_allow, list):
+                raise ConfigError("operator config: credential_proxy.allowlist must be a list")
+            combined = list(base_proxy.get("allowlist") or [])
+            for host in op_allow:
+                if host not in combined:
+                    combined.append(host)
+            base_proxy["allowlist"] = combined
+        if "keys" in op_proxy:
+            op_keys = op_proxy["keys"]
+            if not isinstance(op_keys, dict):
+                raise ConfigError("operator config: credential_proxy.keys must be a mapping")
+            combined_keys = dict(base_proxy.get("keys") or {})
+            combined_keys.update(op_keys)
+            base_proxy["keys"] = combined_keys
+        if "auth_headers" in op_proxy:
+            op_headers = op_proxy["auth_headers"]
+            if not isinstance(op_headers, dict):
+                raise ConfigError(
+                    "operator config: credential_proxy.auth_headers must be a mapping"
+                )
+            combined_headers = dict(base_proxy.get("auth_headers") or {})
+            combined_headers.update(op_headers)
+            base_proxy["auth_headers"] = combined_headers
+        for flag in ("allow_custom_ports", "allow_http_loopback"):
+            if flag in op_proxy:
+                if not isinstance(op_proxy[flag], bool):
+                    raise ConfigError(
+                        f"operator config: credential_proxy.{flag} must be true or false"
+                    )
+                base_proxy[flag] = op_proxy[flag]
+        merged["credential_proxy"] = base_proxy
+    return merged
+
+
 def load_budget() -> dict[str, Any]:
     """Attempt limits are enforced by the engine; token/minute/usd budgets by the runtime."""
     data = _read_yaml(PACKAGE_ROOT / "budget.yaml")
+    data = _merge_operator_budget(data, load_operator_config())
     attempts = data.get("default_max_attempts")
     if not isinstance(attempts, int) or isinstance(attempts, bool) or attempts < 1:
         raise ConfigError("budget.yaml: default_max_attempts must be a positive integer")
@@ -387,6 +514,25 @@ def _validate_credential_proxy(data: dict[str, Any]) -> None:  # noqa: C901
             raise ConfigError(
                 f"budget.yaml: credential_proxy.keys.{host} must be an uppercase environment variable name"
             )
+    auth_headers = section.get("auth_headers", {})
+    if auth_headers is None:
+        auth_headers = {}
+    if not isinstance(auth_headers, dict):
+        raise ConfigError(
+            "budget.yaml: credential_proxy.auth_headers must be a host -> header name mapping"
+        )
+    for host, header in auth_headers.items():
+        if not isinstance(host, str) or host.lower() not in normalized:
+            raise ConfigError(
+                f"budget.yaml: credential_proxy.auth_headers.{host} must name a host from credential_proxy.allowlist"
+            )
+        if not isinstance(header, str) or header.strip().lower() not in _ALLOWED_AUTH_HEADERS:
+            raise ConfigError(
+                f"budget.yaml: credential_proxy.auth_headers.{host} must be one of {sorted(_ALLOWED_AUTH_HEADERS)}"
+            )
+    for flag in ("allow_custom_ports", "allow_http_loopback"):
+        if flag in section and not isinstance(section[flag], bool):
+            raise ConfigError(f"budget.yaml: credential_proxy.{flag} must be true or false")
 
 
 def resolve_model(tier: str) -> dict[str, str]:
@@ -412,3 +558,29 @@ def mode_roles(pipeline: dict[str, Any], mode: str) -> list[str]:
         role_dir = PACKAGE_ROOT / "roles"
         return sorted(p.stem for p in role_dir.glob("*.md"))
     return list(roles)
+
+
+def load_run_artifacts(
+    run_dir: Path, state: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    """Load the artifact registry resolved for a specific run (mode + per-run overrides)."""
+    resolved_state = state
+    if resolved_state is None:
+        state_file = Path(run_dir) / "state.json"
+        if state_file.is_file():
+            try:
+                raw = json.loads(state_file.read_text(encoding="utf-8"))
+                if isinstance(raw, dict):
+                    resolved_state = raw
+            except (OSError, json.JSONDecodeError):
+                resolved_state = None
+    if not isinstance(resolved_state, dict):
+        return load_artifacts()
+    mode = str(resolved_state.get("mode") or "") or None
+    raw_paths = resolved_state.get("artifact_paths")
+    overrides = (
+        {str(k): str(v) for k, v in raw_paths.items()}
+        if isinstance(raw_paths, dict) and raw_paths
+        else None
+    )
+    return load_artifacts(mode, artifact_paths=overrides)

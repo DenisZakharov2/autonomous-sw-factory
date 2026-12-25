@@ -52,6 +52,13 @@
         "aggressive"
       ]
     },
+    "artifact_paths": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
     "current_stage": {
       "type": [
         "string",

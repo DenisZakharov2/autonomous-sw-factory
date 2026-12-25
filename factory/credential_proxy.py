@@ -90,6 +90,9 @@ class ProxySettings:
     transport: str
     real_key: str = field(repr=False)
     token: str = field(repr=False)
+    upstream_scheme: str = "https"
+    auth_header: str = ""
+    allow_http_loopback: bool = False
 
     @property
     def path_prefix(self) -> str:
@@ -165,17 +168,40 @@ def _operator_document() -> dict[str, Any]:
     return data if isinstance(data, dict) else {}
 
 
-def _validate_endpoint(parts: Any) -> None:
-    if parts.scheme != "https":
+_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+
+
+def _validate_endpoint(
+    parts: Any,
+    *,
+    allow_custom_ports: bool = False,
+    allow_http_loopback: bool = False,
+) -> None:
+    hostname = (parts.hostname or "").lower()
+    if parts.scheme == "http":
+        if not (allow_http_loopback and hostname in _LOOPBACK_HOSTS):
+            raise RuntimeFailure("credential proxy: upstream base URL must use https")
+    elif parts.scheme != "https":
         raise RuntimeFailure("credential proxy: upstream base URL must use https")
-    if not parts.hostname:
+    if not hostname:
         raise RuntimeFailure("credential proxy: upstream base URL has no host")
     if parts.username or parts.password:
         raise RuntimeFailure("credential proxy: upstream base URL may not carry user info")
     if parts.query or parts.fragment:
         raise RuntimeFailure("credential proxy: upstream base URL may not carry query or fragment")
-    if parts.port not in (None, 443):
+    default_port = 80 if parts.scheme == "http" else 443
+    if not allow_custom_ports and parts.port not in (None, default_port):
         raise RuntimeFailure("credential proxy: upstream base URL must use the default HTTPS port")
+
+
+def _infer_auth_header(host: str, transport: str, configured: str) -> str:
+    if configured:
+        return configured.lower()
+    if transport == "anthropic_messages" or host == "api.anthropic.com":
+        return "x-api-key"
+    if host == "generativelanguage.googleapis.com":
+        return "x-goog-api-key"
+    return "authorization"
 
 
 def load_settings(model: str | None = None) -> ProxySettings:
@@ -189,11 +215,18 @@ def load_settings(model: str | None = None) -> ProxySettings:
     section = budget.get("credential_proxy")
     if not isinstance(section, dict):
         raise RuntimeFailure(
-            "credential proxy is not configured: add `credential_proxy` to factory/budget.yaml"
+            "credential proxy is not configured: add `credential_proxy` to "
+            "factory/budget.yaml or ~/.config/factory/operator.yaml"
         )
     port = int(section["port"])
     allowlist = tuple(str(host).lower() for host in section["allowlist"])
     keys = {str(host).lower(): str(name) for host, name in (section.get("keys") or {}).items()}
+    auth_headers = {
+        str(host).lower(): str(name).strip().lower()
+        for host, name in (section.get("auth_headers") or {}).items()
+    }
+    allow_custom_ports = bool(section.get("allow_custom_ports", False))
+    allow_http_loopback = bool(section.get("allow_http_loopback", False))
 
     document = _operator_document()
     model_cfg = document.get("model") if isinstance(document.get("model"), dict) else {}
@@ -201,33 +234,51 @@ def load_settings(model: str | None = None) -> ProxySettings:
     provider = str(model_cfg.get("provider") or "").strip()
     provider_key = provider.split(":", 1)[1] if provider.startswith("custom:") else provider
     entry = providers_cfg.get(provider_key) if isinstance(providers_cfg.get(provider_key), dict) else {}
-    base = os.environ.get("FACTORY_PROXY_UPSTREAM", "").strip() or str(
+    env_upstream = os.environ.get("FACTORY_PROXY_UPSTREAM", "").strip()
+    base = env_upstream or str(
         model_cfg.get("base_url") or entry.get("api") or entry.get("base_url") or entry.get("url") or ""
     ).strip()
     if not model:
         model = os.environ.get("FACTORY_PROXY_MODEL", "").strip() or str(
             model_cfg.get("default") or model_cfg.get("model") or entry.get("default_model") or ""
         ).strip()
-    api_mode = str(model_cfg.get("api_mode") or "chat_completions").strip() or "chat_completions"
 
     parts = urlsplit(base)
-    _validate_endpoint(parts)
+    _validate_endpoint(
+        parts,
+        allow_custom_ports=allow_custom_ports,
+        allow_http_loopback=allow_http_loopback,
+    )
     host = str(parts.hostname).lower()
-    if host not in allowlist:
+    env_api_mode = os.environ.get("FACTORY_PROXY_API_MODE", "").strip()
+    if env_api_mode:
+        api_mode = env_api_mode
+    elif env_upstream:
+        # When FACTORY_PROXY_UPSTREAM overrides the host, do not leak an
+        # unrelated api_mode from ~/.hermes/config.yaml onto the new provider.
+        api_mode = "anthropic_messages" if host == "api.anthropic.com" else "chat_completions"
+    else:
+        api_mode = str(model_cfg.get("api_mode") or "chat_completions").strip() or "chat_completions"
+
+    if host not in allowlist and not (allow_http_loopback and host in _LOOPBACK_HOSTS):
         raise RuntimeFailure(
             f"credential proxy: {host} is not in credential_proxy.allowlist "
-            "(factory/budget.yaml); add it or switch the operator model"
+            "(factory/budget.yaml or ~/.config/factory/operator.yaml); add it or switch the operator model"
         )
-    env_name = keys.get(host) or str(entry.get("key_env") or "") or CREDENTIAL_PROXY_DEFAULT_KEYS.get(host, "")
+    env_name = (
+        keys.get(host)
+        or ("" if env_upstream else str(entry.get("key_env") or ""))
+        or CREDENTIAL_PROXY_DEFAULT_KEYS.get(host, "")
+    )
     if not env_name:
         raise RuntimeFailure(
             f"credential proxy: no key_env for {host}; add "
-            f"credential_proxy.keys.{host} to factory/budget.yaml"
+            f"credential_proxy.keys.{host} to ~/.config/factory/operator.yaml"
         )
 
-    key = os.environ.get("FACTORY_PROXY_API_KEY", "").strip() or str(
-        model_cfg.get("api_key") or entry.get("api_key") or ""
-    ).strip()
+    key = os.environ.get("FACTORY_PROXY_API_KEY", "").strip()
+    if not key and not env_upstream:
+        key = str(model_cfg.get("api_key") or entry.get("api_key") or "").strip()
     key = key or os.environ.get(env_name, "").strip() or _dotenv_value(env_name)
     if not key:
         raise RuntimeFailure(
@@ -238,18 +289,23 @@ def load_settings(model: str | None = None) -> ProxySettings:
             "credential proxy: no model; pass --executor-model or set model.default in the operator config"
         )
 
+    transport = _transport_for(api_mode, host)
+    default_port = 80 if parts.scheme == "http" else 443
     return ProxySettings(
         port=port,
         allowlist=allowlist,
         keys=keys,
         upstream_host=host,
-        upstream_port=parts.port or 443,
+        upstream_port=parts.port or default_port,
         upstream_path=parts.path.rstrip("/") or "/",
         model=str(model),
         api_mode=api_mode,
-        transport=_transport_for(api_mode, host),
+        transport=transport,
         real_key=key,
         token=TOKEN_PREFIX + secrets.token_urlsafe(32),
+        upstream_scheme=parts.scheme,
+        auth_header=_infer_auth_header(host, transport, auth_headers.get(host, "")),
+        allow_http_loopback=allow_http_loopback,
     )
 
 
@@ -400,7 +456,7 @@ else:
     class _Server:
         def __init__(self, _path: str, _settings: ProxySettings) -> None:
             raise RuntimeFailure(
-                "credential proxy requires Unix domain sockets: supported platform is Ubuntu"
+                "credential proxy requires Unix domain sockets (Linux/POSIX)"
             )
 
 
@@ -446,7 +502,9 @@ class _Handler(BaseHTTPRequestHandler):
                 400, "an absolute-form http:// URL or an origin-form path is required"
             )
             return
-        if host not in settings.allowlist:
+        if host not in settings.allowlist and not (
+            settings.allow_http_loopback and host in _LOOPBACK_HOSTS
+        ):
             self._fail(403, f"host {host!r} is not in the credential proxy allowlist")
             return
         if host != settings.upstream_host:
@@ -521,20 +579,29 @@ class _Handler(BaseHTTPRequestHandler):
             forwarded.append((name, value))
         forwarded.append(("Connection", "close"))
 
-        if settings.upstream_host == "api.anthropic.com":
-            forwarded.append(("x-api-key", settings.real_key))
-        elif settings.upstream_host == "generativelanguage.googleapis.com":
-            forwarded.append(("x-goog-api-key", settings.real_key))
-        else:
+        header_kind = settings.auth_header or _infer_auth_header(
+            settings.upstream_host, settings.transport, ""
+        )
+        if header_kind == "authorization":
             forwarded.append(("Authorization", f"Bearer {settings.real_key}"))
+        else:
+            forwarded.append((header_kind, settings.real_key))
 
         target = quote(path, safe="/:@&+$,") + (f"?{query}" if query else "")
-        connection = http.client.HTTPSConnection(
-            settings.upstream_host,
-            settings.upstream_port,
-            timeout=TIMEOUT_S,
-            context=ssl.create_default_context(),
-        )
+        connection: http.client.HTTPConnection
+        if settings.upstream_scheme == "http":
+            connection = http.client.HTTPConnection(
+                settings.upstream_host,
+                settings.upstream_port,
+                timeout=TIMEOUT_S,
+            )
+        else:
+            connection = http.client.HTTPSConnection(
+                settings.upstream_host,
+                settings.upstream_port,
+                timeout=TIMEOUT_S,
+                context=ssl.create_default_context(),
+            )
         try:
             connection.putrequest(method, target, skip_host=True, skip_accept_encoding=True)
             connection.putheader("Host", settings.upstream_host)

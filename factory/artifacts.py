@@ -622,10 +622,28 @@ def _trace_link_errors(run_dir: Path, requirements: dict[str, Any]) -> list[str]
             state_tasks = set(state.get("tasks") or {})
         except json.JSONDecodeError:
             state_tasks = set()
+    from .config import load_run_artifacts
+
     acceptance = run_dir / "artifacts" / "acceptance.md"
     acceptance_text = acceptance.read_text(encoding="utf-8") if acceptance.exists() else ""
-    tests_root = run_dir / "product" / "tests"
-    tests_exist = tests_root.exists() and any(tests_root.rglob("*.py"))
+    run_artifacts = load_run_artifacts(run_dir).get("artifacts") or {}
+    code_roots: list[Path] = []
+    for key in ("product_tests", "product_src"):
+        raw = str((run_artifacts.get(key) or {}).get("path") or "").rstrip("/")
+        if raw and "{" not in raw:
+            code_roots.append(run_dir / raw)
+    if not code_roots:
+        code_roots = [run_dir / "product" / "tests"]
+    tests_exist = any(
+        root.is_dir()
+        and any(
+            item.is_file()
+            and "__pycache__" not in item.parts
+            and item.suffix not in {".pyc", ".pyo"}
+            for item in root.rglob("*")
+        )
+        for root in code_roots
+    )
     acceptance_rows = _table_rows(acceptance_text, "## 1. Матрица приёмки") if acceptance_text else []
     for req, item in requirements.items():
         for task in item.get("tasks", []):

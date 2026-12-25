@@ -152,7 +152,7 @@ def verification_policy_errors(  # noqa: C901
 
 def verify_run(run_dir: Path, stage_id: str | None = None, require_gate: bool = False) -> list[str]:  # noqa: C901
     from ..artifacts import validate_stage, validate_templates
-    from ..config import load_artifacts, load_pipeline
+    from ..config import load_artifacts, load_pipeline, load_run_artifacts
     from ..errors import FactoryError, RunError
     from ..journal import read_events, verify_chain
     from ..state import current_stage, find_stage, load_state, stage_list
@@ -165,7 +165,7 @@ def verify_run(run_dir: Path, stage_id: str | None = None, require_gate: bool = 
     except FactoryError as exc:
         state = None
         state_error = str(exc)
-    registry = load_artifacts(state["mode"] if state else None)
+    registry = load_run_artifacts(run_dir, state) if state else load_artifacts()
     errors.extend(validate_roles())
     errors.extend(validate_schemas())
     errors.extend(validate_templates())

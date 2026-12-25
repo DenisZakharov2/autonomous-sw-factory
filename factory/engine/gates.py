@@ -24,7 +24,7 @@ except ImportError:  # pragma: no cover - POSIX
     msvcrt = None  # type: ignore[assignment]
 
 from ..checkpoint import store_dir as checkpoint_store_dir
-from ..config import PACKAGE_ROOT, load_artifacts, load_budget, load_pipeline
+from ..config import PACKAGE_ROOT, load_budget, load_pipeline, load_run_artifacts
 from ..errors import RunError, VerificationError
 from ..journal import read_events, record_event, run_lock, utc_now
 from ..paths import run_dir as safe_run_dir
@@ -381,7 +381,7 @@ def gate_approve(  # noqa: C901
     approval = "hmac" if jti is not None else "role"
     with run_lock(run_dir):
         state = load_state(run_dir)
-        registry = load_artifacts(state["mode"])
+        registry = load_run_artifacts(run_dir, state)
         _require_current(state, pipeline, stage)
         _require_stage_status(state, stage, {"review"})
         errors = verify_run(run_dir, stage["id"], require_gate=False)
@@ -597,7 +597,7 @@ def gate_reject(  # noqa: RET503
     approval = "hmac" if jti is not None else "role"
     with run_lock(run_dir):
         state = load_state(run_dir)
-        registry = load_artifacts(state["mode"])
+        registry = load_run_artifacts(run_dir, state)
         _require_current(state, pipeline, stage)
         # Multi-approver logic for reject: validate gate status before writing any journal event
         gate = stage_gate(state, stage)
@@ -713,7 +713,7 @@ def accept_risk(
     approval = "hmac"
     with run_lock(run_dir):
         state = load_state(run_dir)
-        registry = load_artifacts(state["mode"])
+        registry = load_run_artifacts(run_dir, state)
         _require_current(state, pipeline, stage)
         status = state["stage_status"].get(stage["id"])
         if status not in {"escalated", "blocked"}:
@@ -856,7 +856,7 @@ def task_reset(
     stage = find_stage(pipeline, "s4_build")
     with run_lock(run_dir):
         state = load_state(run_dir)
-        registry = load_artifacts(state["mode"])
+        registry = load_run_artifacts(run_dir, state)
         _require_current(state, pipeline, stage)
         task = state["tasks"].get(task_id)
         if task is None:

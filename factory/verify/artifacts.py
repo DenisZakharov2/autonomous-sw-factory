@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Any
 
 from ..artifacts import resolve_recorded_path, sha256_dir
-from ..config import load_artifacts
+from ..config import load_run_artifacts
 from ..errors import ConfigError, FactoryError
 from ..journal import read_events, sha256_file
 
@@ -21,7 +21,7 @@ def _check_recorded_artifacts(
     if root_paths is None:
         root_paths = [
             str(spec["path"])
-            for spec in load_artifacts()["artifacts"].values()
+            for spec in load_run_artifacts(run_dir)["artifacts"].values()
             if spec.get("root")
         ]
     for entry in entries:
@@ -87,7 +87,7 @@ def artifact_integrity_errors(  # noqa: C901
     errors: list[str] = []
     root_paths = [
         str(spec["path"])
-        for spec in load_artifacts(state.get("mode"))["artifacts"].values()
+        for spec in load_run_artifacts(run_dir, state)["artifacts"].values()
         if spec.get("root")
     ]
     groups: list[tuple[str, list[dict[str, Any]]]] = []

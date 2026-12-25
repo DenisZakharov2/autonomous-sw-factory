@@ -54,6 +54,8 @@
         "--mode",
         "--run-id",
         "--runs-root",
+        "--src-dir",
+        "--tests-dir",
         "-h"
       ],
       "positionals": [],
@@ -89,6 +91,7 @@
       "help": "execute work orders with a runtime executor",
       "options": [
         "--allow-unsafe-no-sandbox",
+        "--autonomy-level",
         "--budget-minutes",
         "--budget-tokens",
         "--budget-usd",
@@ -115,6 +118,8 @@
         "--sandbox",
         "--sandbox-rw",
         "--spans-path",
+        "--src-dir",
+        "--tests-dir",
         "--timeout",
         "--yolo",
         "-h"

@@ -16,17 +16,29 @@ from pathlib import Path
 from typing import Any
 
 from .artifacts import _row_has_req, _table_rows, artifact_path, extract_req_ids
-from .config import load_artifacts, load_json, validate_instance
+from .config import load_json, load_run_artifacts, validate_instance
 from .errors import RunError
-from .state import load_state
 
 RS_FN_RE = re.compile(
     r"^[ \t]*(?:pub(?:\([^)]*\))?[ \t]+)?(?:async[ \t]+)?fn[ \t]+([A-Za-z_]\w*)[ \t]*[<(]",
     re.MULTILINE,
 )
-RS_TEST_ATTR_RE = re.compile(r"^#\[[ \t]*(?:tokio::)?test(?:[ \t]*\(|[ \t]*\])")
+# Accept standard Rust test macros: #[test], #[tokio::test], #[rstest],
+# #[async_std::test], #[sqlx::test], #[actix_rt::test], #[wasm_bindgen_test], etc.
+RS_TEST_ATTR_RE = re.compile(
+    r"^#\[[ \t]*(?:[A-Za-z_][A-Za-z0-9_]*::)*(?:test|rstest|wasm_bindgen_test)(?:[ \t]*\(|[ \t]*\])"
+)
 RS_ATTR_RE = re.compile(r"^#\[.*\]$")
 RS_COMMENT_RE = re.compile(r"^(?://|/\*|\*|\*/)")
+GO_FUNC_RE = re.compile(r"^[ \t]*func[ \t]+(?:\([^)]*\)[ \t]+)?([A-Za-z_]\w*)[ \t]*\(", re.MULTILINE)
+JS_TS_DECL_RE = re.compile(
+    r"(?:^[ \t]*(?:export[ \t]+)?(?:default[ \t]+)?(?:async[ \t]+)?function[ \t]+([A-Za-z_$][\w$]*)[ \t]*\("
+    r"|^[ \t]*(?:export[ \t]+)?(?:const|let|var|class)[ \t]+([A-Za-z_$][\w$]*)\b"
+    r"|\b(?:test|it|describe)(?:\.only|\.skip)?[ \t]*\([ \t]*['\"`]([^'\"`]+)['\"`])",
+    re.MULTILINE,
+)
+_LINE_COMMENT_RE = re.compile(r"//[^\n]*")
+_BLOCK_COMMENT_RE = re.compile(r"/\*.*?\*/", re.DOTALL)
 
 
 def _python_symbols(text: str) -> set[str]:
@@ -129,6 +141,10 @@ def _rust_test_attribute(text: str, offset: int) -> bool:
     return False
 
 
+def _strip_c_comments(text: str) -> str:
+    return _LINE_COMMENT_RE.sub("", _BLOCK_COMMENT_RE.sub("", text))
+
+
 def _symbol_declared(text: str, symbol: str, suffix: str) -> bool:
     if suffix in {".py", ".pyi"}:
         return symbol in _python_symbols(text)
@@ -137,7 +153,18 @@ def _symbol_declared(text: str, symbol: str, suffix: str) -> bool:
             if match.group(1) == symbol and _rust_test_attribute(text, match.start()):
                 return True
         return False
-    return re.search(rf"\b{re.escape(symbol)}\b", text) is not None
+    if suffix == ".go":
+        return symbol in set(GO_FUNC_RE.findall(_strip_c_comments(text)))
+    if suffix in {".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs"}:
+        cleaned = _strip_c_comments(text)
+        found = {
+            group
+            for groups in JS_TS_DECL_RE.findall(cleaned)
+            for group in groups
+            if group
+        }
+        return symbol in found
+    return re.search(rf"\b{re.escape(symbol)}\b", _strip_c_comments(text)) is not None
 
 
 def _test_problem(
@@ -178,19 +205,26 @@ def _test_exists(run_dir: Path, reference: str) -> bool:
     return _test_problem(run_dir, reference) is None
 
 
-def _tests_root(run_dir: Path) -> Path:
-    """Where this run's product tests live.
+def _code_roots(run_dir: Path) -> list[Path]:
+    """Where this run's product tests (and inline-test sources) live.
 
-    Greenfield uses `product/tests`; brownfield remaps the artifact to the
-    seeded tree (Rust tests may be inline in `src/`).  Reading the registry
-    keeps traceability honest instead of silently accepting any reference when
-    the greenfield path is absent.
+    Greenfield uses `product/tests` and `product/src`; brownfield remaps them
+    per run via `state.json` `artifact_paths`. Supporting both roots keeps
+    inline tests (Rust `#[cfg(test)] mod tests`, Go `*_test.go`) working even
+    when no separate `tests/` directory exists.
     """
-    try:
-        mode = str(load_state(run_dir).get("mode") or "")
-    except Exception:
-        mode = ""
-    spec = load_artifacts(mode or None)["artifacts"]["product_tests"]
+    artifacts = load_run_artifacts(run_dir)["artifacts"]
+    roots: list[Path] = []
+    for key in ("product_tests", "product_src"):
+        spec = artifacts.get(key)
+        if spec:
+            roots.append(artifact_path(run_dir, spec))
+    return roots
+
+
+def _tests_root(run_dir: Path) -> Path:
+    """Primary product test directory for this run."""
+    spec = load_run_artifacts(run_dir)["artifacts"]["product_tests"]
     return artifact_path(run_dir, spec)
 
 
@@ -200,9 +234,12 @@ def build_matrix(run_dir: Path) -> dict[str, Any]:
         raise RunError(f"spec not found: {spec}")
     reqs = sorted(extract_req_ids(spec.read_text(encoding="utf-8")))
     trace = load_traceability(run_dir)["requirements"]
-    tests_root = _tests_root(run_dir)
-    tests_present = tests_root.exists() and any(
-        item.is_file() and "__pycache__" not in item.parts for item in tests_root.rglob("*")
+    tests_present = any(
+        root.exists()
+        and any(
+            item.is_file() and "__pycache__" not in item.parts for item in root.rglob("*")
+        )
+        for root in _code_roots(run_dir)
     )
     acceptance = run_dir / "artifacts" / "acceptance.md"
     acceptance_rows = _table_rows(acceptance.read_text(encoding="utf-8"), "## 1. Матрица приёмки") if acceptance.exists() else []

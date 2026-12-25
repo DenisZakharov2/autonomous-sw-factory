@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from ..config import load_artifacts, load_pipeline
+from ..config import load_pipeline, load_run_artifacts
 from ..errors import RunError, VerificationError
 from ..journal import record_event, run_lock
 from ..paths import run_dir as safe_run_dir
@@ -96,7 +96,7 @@ def task_accept(run_id: str, task_id: str, *, root: str | Path | None = None) ->
     pipeline = load_pipeline()
     with run_lock(run_dir):
         state = load_state(run_dir)
-        registry = load_artifacts(state["mode"])
+        registry = load_run_artifacts(run_dir, state)
         _require_current(state, pipeline, find_stage(pipeline, "s4_build"))
         task = get_task(state, task_id)
         if task["status"] != "review":
@@ -149,7 +149,7 @@ def task_reject(run_id: str, task_id: str, reason: str, *, root: str | Path | No
     pipeline = load_pipeline()
     with run_lock(run_dir):
         state = load_state(run_dir)
-        registry = load_artifacts(state["mode"])
+        registry = load_run_artifacts(run_dir, state)
         _require_current(state, pipeline, find_stage(pipeline, "s4_build"))
         task = get_task(state, task_id)
         # A task that was never submitted, or already accepted, is not

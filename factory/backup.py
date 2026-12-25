@@ -53,7 +53,13 @@ EXCLUDED_GLOBS = (
     "**/*.pem",
     "**/id_*",
     "**/*.key",
+    "**/.git/**",
+    "**/node_modules/**",
+    "**/target/**",
+    "**/.venv/**",
+    "**/__pycache__/**",
 )
+_EXCLUDED_DIR_PARTS = frozenset({".git", "node_modules", "target", ".venv", "__pycache__"})
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
 
 
@@ -75,13 +81,32 @@ def load_backup_key(key_file: Path | None = None) -> bytes:
     return load_key()
 
 
-def _included(rel: str) -> bool:
-    return any(rel == root or rel.startswith(root + "/") for root in INCLUDED_GLOBS)
+def _included_roots(run_path: Path) -> tuple[str, ...]:
+    """Base control/artifact roots plus any per-run brownfield artifact paths."""
+    from .config import load_run_artifacts
+
+    roots = list(INCLUDED_GLOBS)
+    artifacts = load_run_artifacts(run_path).get("artifacts") or {}
+    for key in ("product_src", "product_tests"):
+        spec = artifacts.get(key) or {}
+        if spec.get("root"):
+            continue
+        raw = str(spec.get("path") or "").strip().rstrip("/")
+        if raw and "{" not in raw and raw not in roots:
+            roots.append(raw)
+    return tuple(roots)
+
+
+def _included(rel: str, roots: tuple[str, ...] = INCLUDED_GLOBS) -> bool:
+    return any(rel == root or rel.startswith(root + "/") for root in roots)
 
 
 def _excluded(rel: str) -> bool:
-    name = rel.rsplit("/", 1)[-1]
+    parts = rel.split("/")
+    name = parts[-1]
     if rel.startswith("runtime/agent/") or rel == "runtime/agent":
+        return True
+    if any(part in _EXCLUDED_DIR_PARTS for part in parts[:-1]):
         return True
     return (
         name == ".env"
@@ -92,18 +117,19 @@ def _excluded(rel: str) -> bool:
     )
 
 
-def _collect(run_path: Path) -> list[Path]:
+def _collect(run_path: Path, roots: tuple[str, ...] | None = None) -> list[Path]:
     """Regular files worth preserving, in a stable order.
 
     Symlinks are skipped: a link inside a run may point at a secret outside it,
     and a tar that stores a link is a traversal risk at restore time.
     """
+    effective_roots = roots if roots is not None else _included_roots(run_path)
     found: list[Path] = []
     for path in sorted(run_path.rglob("*")):
         if path.is_symlink() or not path.is_file():
             continue
         rel = path.relative_to(run_path).as_posix()
-        if _included(rel) and not _excluded(rel):
+        if _included(rel, effective_roots) and not _excluded(rel):
             found.append(path)
     return found
 
@@ -156,7 +182,8 @@ def create_backup(
         raise RunError(f"backup output already exists: {target}")
     target.parent.mkdir(parents=True, exist_ok=True)
 
-    files = _collect(run_path)
+    roots = _included_roots(run_path)
+    files = _collect(run_path, roots)
     if not files:
         raise RunError(f"run {run_id} has no files to back up")
     manifest = {
@@ -165,7 +192,7 @@ def create_backup(
         "factory_version": __version__,
         "created_at": utc_now(),
         "creator": f"{getpass.getuser()}@{socket.gethostname()}",
-        "included_globs": list(INCLUDED_GLOBS),
+        "included_globs": list(roots),
         "excluded_globs": list(EXCLUDED_GLOBS),
         "file_count": len(files),
         "payload_sha256": "",

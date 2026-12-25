@@ -16,7 +16,7 @@ from ..artifacts import (
     validate_sbom,
     validate_stage,
 )
-from ..config import load_artifacts, load_pipeline
+from ..config import load_pipeline, load_run_artifacts
 from ..errors import JournalError, RunError, VerificationError
 from ..journal import ARTIFACT_RECORDS, read_events, record_event, run_lock
 from ..paths import run_dir as safe_run_dir
@@ -51,7 +51,7 @@ def submit_work(
     stage = find_stage(pipeline, stage_id)
     with run_lock(run_dir):
         state = load_state(run_dir)
-        registry = load_artifacts(state["mode"])
+        registry = load_run_artifacts(run_dir, state)
         _require_current(state, pipeline, stage)
         _require_stage_status(state, stage, {"pending", "in_progress", "review"})
         if role not in effective_roles(pipeline, state["mode"], stage):
@@ -256,7 +256,7 @@ def artifact_rerecord(  # noqa: C901
     pipeline = load_pipeline()
     with run_lock(run_dir):
         state = load_state(run_dir)
-        registry = load_artifacts(state["mode"])
+        registry = load_run_artifacts(run_dir, state)
         roots = [
             str(spec["path"])
             for spec in registry["artifacts"].values()

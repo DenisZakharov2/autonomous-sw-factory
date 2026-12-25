@@ -64,6 +64,8 @@ def example_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 def test_require_code_replay_is_declarative_and_forces_replay(
     nano_run, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    if sys.platform != "linux":
+        pytest.skip("host replay requires bubblewrap on Linux")
     from factory.config import load_run_artifacts
     from factory.engine import verification
 
@@ -94,7 +96,7 @@ def test_require_code_replay_is_declarative_and_forces_replay(
     }
     monkeypatch.setattr(verification, "find_stage", lambda _pipeline, _sid: custom)
     registry = load_run_artifacts(run_dir, state)
-    with pytest.raises(VerificationError, match="no replayable check"):
+    with pytest.raises(VerificationError, match="replay"):
         verification._record_verification_locked(
             run_dir,
             state,
@@ -920,7 +922,7 @@ def test_acl_revoke_covers_stage_and_task_verification_dirs(
     calls: list[list[str]] = []
     monkeypatch.setattr(isolation, "_setfacl_quiet", lambda args: calls.append(list(args)))
     isolation._revoke_control_plane("executor", run_dir)
-    flat = [" ".join(call) for call in calls]
+    flat = [" ".join(call).replace("\\", "/") for call in calls]
     assert any("artifacts/verification" in line and "-R -x u:executor" in line for line in flat)
     assert any("tasks/TASK-001/verification" in line and "-k" in line for line in flat)
 

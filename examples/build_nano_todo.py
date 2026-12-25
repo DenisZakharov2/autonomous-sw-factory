@@ -311,6 +311,7 @@ def stage_artifacts() -> None:
     write(
         "product/src/todo.py",
         '''"""Minimal todo CLI: stdlib only."""
+# ruff: noqa: E702  # compact style for demo fixture
 from __future__ import annotations
 
 import argparse
@@ -527,7 +528,7 @@ def submit_and_gate(stage: str, role: str, gate: str, approver: str, evidence: s
             f"stage {stage}",
             [path.replace(str(EXAMPLE) + "/", "") for path in artifacts],
             stage,
-            replay=stage == "s4_build",
+            replay=stage in {"s4_build", "s5_acceptance"},
         )
         submit_work(
             RUN_ID, stage_id=stage, role="02-independent-verifier",

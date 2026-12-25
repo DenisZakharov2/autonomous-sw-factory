@@ -411,7 +411,7 @@ def test_next_exits_one_when_the_stage_is_escalated(tmp_path):
     assert order["action"] == "produce"
     
     # Reset and reject again
-    token_reset = make_approval_token(key=b"a" * 32, run_id="demo", subject="gate_s00", approver="human:reviewer", action="reset")
+    token_reset = make_approval_token(key=b"a" * 32, run_id="demo", subject="s00_intake", approver="human:reviewer", action="reset")
     reset_result = cli("stage", "reset", "--run-id", "demo", "--stage", "s00_intake", "--approver", "human:reviewer", "--reason", "retry", "--approval-token", token_reset, runs_root=tmp_path, env=env)
     assert reset_result.returncode == 0, f"Reset failed: {reset_result.stderr}"
     
@@ -421,7 +421,7 @@ def test_next_exits_one_when_the_stage_is_escalated(tmp_path):
     assert rejected.returncode == 0, rejected.stderr
     
     # Reset again
-    token_reset2 = make_approval_token(key=b"a" * 32, run_id="demo", subject="gate_s00", approver="human:reviewer", action="reset")
+    token_reset2 = make_approval_token(key=b"a" * 32, run_id="demo", subject="s00_intake", approver="human:reviewer", action="reset")
     reset_result2 = cli("stage", "reset", "--run-id", "demo", "--stage", "s00_intake", "--approver", "human:reviewer", "--reason", "retry again", "--approval-token", token_reset2, runs_root=tmp_path, env=env)
     assert reset_result2.returncode == 0, f"Reset failed: {reset_result2.stderr}"
     

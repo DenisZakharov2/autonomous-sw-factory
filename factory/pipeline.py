@@ -13,12 +13,24 @@ from .config import (
     project_root,
 )
 from .errors import ConfigError
+from .paths import ensure_within
 
 ROLE_DIR = PACKAGE_ROOT / "roles"
 
 
 def role_ids() -> list[str]:
     return sorted(path.stem for path in ROLE_DIR.glob("*.md"))
+
+
+def _all_known_role_ids() -> set[str]:
+    known = set(role_ids())
+    try:
+        from .plugins import plugin_role_cards
+
+        known.update(plugin_role_cards())
+    except ConfigError:
+        pass
+    return known
 
 
 def stage_map(pipeline: dict[str, Any]) -> dict[str, dict[str, Any]]:
@@ -57,9 +69,10 @@ def resolve_path(
 ) -> Path:
     path = str(artifact["path"])
     if artifact.get("root"):
-        return (project_root() / path).resolve()
+        root = project_root()
+        return ensure_within(root / path, root)
     path = substitute_path(path, task_id=task_id, stage_id=stage_id)
-    return (run_dir / path).resolve()
+    return ensure_within(run_dir / path, run_dir)
 
 
 def stage_artifacts(
@@ -104,8 +117,9 @@ def stage_artifacts(
 def validate_pipeline(pipeline: dict[str, Any] | None = None, registry: dict[str, Any] | None = None) -> list[str]:  # noqa: C901
     errors: list[str] = []
     pipeline = pipeline or load_pipeline()
+    registry_given = registry is not None
     registry = registry or load_artifacts()
-    roles = set(role_ids())
+    roles = _all_known_role_ids()
     stages = pipeline["stages"]
     ids = [stage["id"] for stage in stages]
     if len(ids) != len(set(ids)):
@@ -158,6 +172,13 @@ def validate_pipeline(pipeline: dict[str, Any] | None = None, registry: dict[str
         except ConfigError as exc:
             errors.append(str(exc))
             continue
+        if not registry_given:
+            try:
+                mode_registry = load_artifacts(mode)
+            except ConfigError as exc:
+                errors.append(f"mode {mode}: {exc}")
+                continue
+            registry = mode_registry
         for stage_id, selected in cfg.get("stage_roles", {}).items():
             if stage_id not in by_id:
                 errors.append(f"mode {mode}: stage_roles references unknown stage {stage_id}")

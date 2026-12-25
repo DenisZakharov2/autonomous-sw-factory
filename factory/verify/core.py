@@ -179,7 +179,9 @@ def verify_run(run_dir: Path, stage_id: str | None = None, require_gate: bool = 
     except FactoryError as exc:
         events = []
         errors.append(str(exc))
-    errors.extend(artifact_integrity_errors(run_dir, state, events, stage_id))
+    # Check every accepted stage, not only the requested one: tampering with an
+    # earlier accepted artifact must not be masked by verifying a later stage.
+    errors.extend(artifact_integrity_errors(run_dir, state, events))
     errors.extend(verification_policy_errors(state, events))
     policy = str(state.get("verification_policy") or "") or None
     if stage_id:

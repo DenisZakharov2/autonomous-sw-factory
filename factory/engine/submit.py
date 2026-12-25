@@ -10,15 +10,19 @@ from ..artifacts import (
     collect_artifact_entries,
     pattern_paths,
     resolve_recorded_path,
+    validate_artifact,
+    validate_json_artifact,
+    validate_markdown,
+    validate_sbom,
     validate_stage,
 )
 from ..config import load_artifacts, load_pipeline
-from ..errors import JournalError, RunError
+from ..errors import JournalError, RunError, VerificationError
 from ..journal import ARTIFACT_RECORDS, read_events, record_event, run_lock
 from ..paths import run_dir as safe_run_dir
 from ..pipeline import effective_owner, effective_roles
-from ..state import find_stage, load_state, save_state, submit_task
-from .common import _model_for, verification_policy
+from ..state import find_stage, load_state, save_state, stage_gate, submit_task
+from .common import VERIFIER, _model_for, verification_policy
 from .core import (
     _declared_artifact_base,
     _require_current,
@@ -89,6 +93,17 @@ def submit_work(
             run_dir, stage, registry, state["tasks"], verification_policy=verification_policy(state)
         )
         state["stage_status"][stage_id] = "review" if not errors else "in_progress"
+        if role != VERIFIER:
+            # A producer re-submission changes the bytes under review: any prior
+            # partial approvals on a multi-approver gate are now stale and must
+            # not carry over onto artifacts those approvers never reviewed.
+            gate = stage_gate(state, stage)
+            if gate.get("status") != "approved" and gate.get("approvals"):
+                gate["status"] = "pending"
+                gate["approvals"] = []
+                gate["decided_by"] = None
+                gate["decided_at"] = None
+                gate["evidence"] = []
         model = _model_for(role)
         event = record_event(
             run_dir,
@@ -111,21 +126,21 @@ def submit_work(
         return event
 
 
-def _declared_for_path(  # noqa: C901
+def _declared_specs_for_path(  # noqa: C901
     run_dir: Path,
     pipeline: dict[str, Any],
     registry: dict[str, Any],
     state: dict[str, Any],
     target: Path,
     preferred_stage: str | None = None,
-) -> list[tuple[dict[str, Any], str, str | None]]:
-    """Every declaration whose path is `target`: (stage, owner, task_id).
+) -> list[tuple[dict[str, Any], str, str | None, dict[str, Any]]]:
+    """Every declaration whose path is `target`: (stage, owner, task_id, spec).
 
     The registry is walked directly instead of through `stage_artifacts`,
     because per-task declarations (and their `{task.owner}`) are filtered out
     there unless a task id is already known.
     """
-    matches: list[tuple[dict[str, Any], str, str | None]] = []
+    matches: list[tuple[dict[str, Any], str, str | None, dict[str, Any]]] = []
 
     def scan(stages: list[dict[str, Any]]) -> None:
         for stage in stages:
@@ -139,13 +154,21 @@ def _declared_for_path(  # noqa: C901
                     for task in state["tasks"].values():
                         if task.get("stage") != stage["id"]:
                             continue
-                        base = artifact_path(run_dir, spec, task_id=str(task["task_id"]))
+                        base = artifact_path(
+                            run_dir, spec, task_id=str(task["task_id"]), stage_id=stage["id"]
+                        )
                         if base == target:
+                            resolved_owner = (
+                                str(task.get("owner") or owner)
+                                if owner == "{task.owner}"
+                                else owner
+                            )
                             matches.append(
                                 (
                                     stage,
-                                    str(task.get("owner") or owner),
+                                    resolved_owner,
                                     str(task["task_id"]),
+                                    spec,
                                 )
                             )
                     continue
@@ -155,17 +178,54 @@ def _declared_for_path(  # noqa: C901
                         if resolved == target or (
                             resolved.is_dir() and resolved in target.parents
                         ):
-                            matches.append((stage, owner, None))
+                            matches.append((stage, owner, None, spec))
                     continue
                 base, is_dir = _declared_artifact_base(run_dir, spec, stage_id=stage["id"])
                 if base == target or (is_dir and base in target.parents):
-                    matches.append((stage, owner, None))
+                    matches.append((stage, owner, None, spec))
 
     if preferred_stage:
         scan([stage for stage in pipeline["stages"] if stage["id"] == preferred_stage])
     if not matches:
         scan(pipeline["stages"])
     return matches
+
+
+def _declared_for_path(
+    run_dir: Path,
+    pipeline: dict[str, Any],
+    registry: dict[str, Any],
+    state: dict[str, Any],
+    target: Path,
+    preferred_stage: str | None = None,
+) -> list[tuple[dict[str, Any], str, str | None]]:
+    """Backward-compatible 3-tuple view of `_declared_specs_for_path`."""
+    return [
+        (stage, owner, task_id)
+        for stage, owner, task_id, _spec in _declared_specs_for_path(
+            run_dir, pipeline, registry, state, target, preferred_stage=preferred_stage
+        )
+    ]
+
+
+def _validate_rerecord_target(
+    run_dir: Path,
+    target: Path,
+    spec: dict[str, Any],
+    stage_id: str,
+    tasks: dict[str, Any],
+) -> list[str]:
+    """Validate the modified file on disk before re-recording its hash."""
+    if spec.get("directory"):
+        return validate_artifact(run_dir, spec, tasks, stage_id=stage_id)
+    errors: list[str] = []
+    if spec.get("schema"):
+        errors.extend(validate_json_artifact(target, Path(str(spec["schema"])).name))
+    if spec.get("id") == "sbom":
+        errors.extend(validate_sbom(target))
+    if spec.get("required_sections"):
+        errors.extend(validate_markdown(target, list(spec["required_sections"])))
+    return errors
 
 
 def artifact_rerecord(  # noqa: C901
@@ -222,12 +282,17 @@ def artifact_rerecord(  # noqa: C901
                 f"artifact {path!r} was never recorded in this journal; "
                 "submit it through its stage instead of re-recording it"
             )
-        matches = _declared_for_path(
+        matches = _declared_specs_for_path(
             run_dir, pipeline, registry, state, target, preferred_stage=previous_stage
         )
         if not matches:
             raise RunError(f"artifact {entry['path']!r} is not declared by any stage or task")
-        stage, owner, task_id = matches[0]
+        stage, owner, task_id, spec = matches[0]
+        if spec.get("report") == "verification":
+            raise JournalError(
+                f"verification report {entry['path']!r} cannot be re-recorded; "
+                "re-run independent verification instead"
+            )
         if owner and owner != role:
             raise JournalError(
                 f"artifact {entry['path']!r} is owned by {owner}, not {role}"
@@ -246,6 +311,14 @@ def artifact_rerecord(  # noqa: C901
         if old_hash == new_hash:
             raise RunError(
                 f"artifact {recorded_path!r} is unchanged ({new_hash[:8]}); nothing to re-record"
+            )
+        validation_errors = _validate_rerecord_target(
+            run_dir, target, spec, stage["id"], state["tasks"]
+        )
+        if validation_errors:
+            raise VerificationError(
+                f"cannot re-record invalid artifact {recorded_path!r}:\n- "
+                + "\n- ".join(validation_errors[:6])
             )
         model = _model_for(role)
         event = record_event(

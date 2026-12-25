@@ -157,7 +157,18 @@ def _jti_store_lock() -> Iterator[None]:
     path = _jti_store_path()
     lock_path = path.with_name(path.name + ".lock")
     lock_path.parent.mkdir(parents=True, exist_ok=True)
-    with lock_path.open("a+b") as handle:
+    if lock_path.is_symlink():
+        raise RunError(f"refusing symlinked approval JTI lock: {lock_path}")
+    if fcntl is not None:
+        flags = os.O_RDWR | os.O_CREAT | os.O_APPEND | getattr(os, "O_NOFOLLOW", 0)
+        try:
+            descriptor = os.open(lock_path, flags, 0o600)
+        except OSError as exc:
+            raise RunError(f"cannot open approval JTI lock {lock_path}: {exc}") from exc
+        handle = os.fdopen(descriptor, "a+b")
+    else:  # Windows has no O_NOFOLLOW
+        handle = lock_path.open("a+b")
+    with handle:
         if fcntl is not None:
             fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
         else:  # Windows

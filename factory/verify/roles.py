@@ -101,11 +101,18 @@ def validate_role_card(path: Path, pipeline: dict[str, Any] | None = None, model
     return errors
 
 
-def validate_roles() -> list[str]:
+def validate_roles() -> list[str]:  # noqa: C901
     pipeline = load_pipeline()
     models = load_models()
     errors: list[str] = []
-    paths = sorted((PACKAGE_ROOT / "roles").glob("*.md"))
+    try:
+        from ..plugins import plugin_role_cards
+
+        extra_cards = list(plugin_role_cards().values())
+    except ConfigError as exc:
+        errors.append(str(exc))
+        extra_cards = []
+    paths = sorted(set((PACKAGE_ROOT / "roles").glob("*.md")) | set(extra_cards))
     hashes: dict[str, str] = {}
     cards: dict[str, set[str]] = {}
     for path in paths:

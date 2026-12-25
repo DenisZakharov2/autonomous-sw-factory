@@ -441,9 +441,10 @@ def test_the_operator_secret_directories_are_empty_inside_the_sandbox(run, home_
 
 def test_home_mask_args_cover_every_secret_path(tmp_path, monkeypatch):
     """A secret directory gets a tmpfs, a credential file gets /dev/null."""
-    # The host's XDG_CONFIG_HOME adds an extra mask; pin the fixture home so
-    # the expected list is the only thing that decides the result.
+    # The host's XDG roots add extra masks; pin the fixture home so the
+    # expected list is the only thing that decides the result.
     monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
+    monkeypatch.delenv("XDG_DATA_HOME", raising=False)
     from factory.runtime.sandbox import (
         HERMES_HOME_PASSTHROUGH,
         SECRET_HOME_DIRS,

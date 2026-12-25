@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any
 
@@ -10,17 +11,21 @@ from ..artifacts import (
     collect_artifact_entries,
     pattern_paths,
     resolve_recorded_path,
+    validate_acceptance,
     validate_artifact,
     validate_json_artifact,
     validate_markdown,
+    validate_plan,
     validate_sbom,
     validate_stage,
+    validate_traceability,
 )
 from ..config import load_pipeline, load_run_artifacts
 from ..errors import JournalError, RunError, VerificationError
 from ..journal import ARTIFACT_RECORDS, read_events, record_event, run_lock
 from ..paths import run_dir as safe_run_dir
 from ..pipeline import effective_owner, effective_roles
+from ..quarantine import verify_lock
 from ..state import find_stage, load_state, save_state, stage_gate, submit_task
 from .common import VERIFIER, _model_for, verification_policy
 from .core import (
@@ -142,6 +147,30 @@ def _declared_specs_for_path(  # noqa: C901
     """
     matches: list[tuple[dict[str, Any], str, str | None, dict[str, Any]]] = []
 
+    def task_for_path(stage_id: str) -> dict[str, Any] | None:
+        """The task owning *target* under its artifacts/allowed_files, if any."""
+
+        def resolved(raw: Any) -> Path:
+            candidate = Path(str(raw))
+            return (candidate if candidate.is_absolute() else run_dir / candidate).resolve()
+
+        exact: list[dict[str, Any]] = []
+        broad: list[dict[str, Any]] = []
+        for task in (state.get("tasks") or {}).values():
+            if not isinstance(task, dict) or task.get("stage") != stage_id:
+                continue
+            if any(resolved(item) == target for item in task.get("artifacts") or []):
+                exact.append(task)
+                continue
+            for raw in task.get("allowed_files") or []:
+                entry = str(raw).strip().strip("`")
+                base = resolved(entry)
+                is_dir = entry.endswith("/") or base.is_dir()
+                if base == target or (is_dir and base in target.parents):
+                    broad.append(task)
+                    break
+        return exact[0] if exact else (broad[0] if broad else None)
+
     def scan(stages: list[dict[str, Any]]) -> None:
         for stage in stages:
             for artifact_id in stage["artifacts"]:
@@ -182,7 +211,18 @@ def _declared_specs_for_path(  # noqa: C901
                     continue
                 base, is_dir = _declared_artifact_base(run_dir, spec, stage_id=stage["id"])
                 if base == target or (is_dir and base in target.parents):
-                    matches.append((stage, owner, None, spec))
+                    task = task_for_path(stage["id"]) if is_dir else None
+                    if task is not None:
+                        matches.append(
+                            (
+                                stage,
+                                str(task.get("owner") or owner),
+                                str(task.get("task_id")),
+                                spec,
+                            )
+                        )
+                    else:
+                        matches.append((stage, owner, None, spec))
 
     if preferred_stage:
         scan([stage for stage in pipeline["stages"] if stage["id"] == preferred_stage])
@@ -208,7 +248,7 @@ def _declared_for_path(
     ]
 
 
-def _validate_rerecord_target(
+def _validate_rerecord_target(  # noqa: C901
     run_dir: Path,
     target: Path,
     spec: dict[str, Any],
@@ -225,6 +265,23 @@ def _validate_rerecord_target(
         errors.extend(validate_sbom(target))
     if spec.get("required_sections"):
         errors.extend(validate_markdown(target, list(spec["required_sections"])))
+    artifact_id = str(spec.get("id") or "")
+    if artifact_id in {"spec", "spec_human", "traceability"}:
+        errors.extend(validate_traceability(run_dir))
+    elif artifact_id == "plan":
+        errors.extend(validate_plan(run_dir))
+    elif artifact_id == "acceptance":
+        errors.extend(validate_acceptance(run_dir))
+    elif artifact_id == "api_contract":
+        try:
+            text = target.read_text(encoding="utf-8", errors="replace")
+        except OSError as exc:
+            errors.append(f"cannot read {artifact_id}: {exc}")
+        else:
+            if re.search(r"\b(TODO|FIXME)\b", text):
+                errors.append(f"{artifact_id} still contains TODO or FIXME")
+    elif artifact_id == "skills_lock":
+        errors.extend(verify_lock(target))
     return errors
 
 

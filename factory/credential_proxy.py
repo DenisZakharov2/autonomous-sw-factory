@@ -44,7 +44,7 @@ from urllib.parse import quote, unquote, urlsplit
 
 import yaml
 
-from .config import CREDENTIAL_PROXY_DEFAULT_KEYS, load_budget
+from .config import CREDENTIAL_PROXY_DEFAULT_KEYS, LOOPBACK_HOSTS, load_budget
 from .runtime.base import RuntimeFailure
 
 BRIDGE_MOUNT = "/tmp/factory-proxy"  # noqa: S108
@@ -297,7 +297,7 @@ def _operator_document() -> dict[str, Any]:
     return data if isinstance(data, dict) else {}
 
 
-_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+_LOOPBACK_HOSTS = LOOPBACK_HOSTS
 
 
 def _validate_endpoint(
@@ -381,7 +381,7 @@ def _opencode_source(model: str | None, env_model: str, env_upstream: str) -> _U
     )
 
 
-def load_settings(model: str | None = None, kind: str = "hermes") -> ProxySettings:
+def load_settings(model: str | None = None, kind: str = "hermes") -> ProxySettings:  # noqa: C901
     """Resolve the budget policy and the operator's upstream credential.
 
     `kind` names the adapter whose own configuration supplies the upstream:
@@ -440,8 +440,9 @@ def load_settings(model: str | None = None, kind: str = "hermes") -> ProxySettin
             f"credential proxy: {host} is not in credential_proxy.allowlist "
             "(factory/budget.yaml or ~/.config/factory/operator.yaml); add it or switch the operator model"
         )
+    loopback_without_key = allow_http_loopback and host in _LOOPBACK_HOSTS
     env_name = keys.get(host) or source.fallback_env or CREDENTIAL_PROXY_DEFAULT_KEYS.get(host, "")
-    if not env_name:
+    if not env_name and not loopback_without_key:
         raise RuntimeFailure(
             f"credential proxy: no key_env for {host}; add "
             f"credential_proxy.keys.{host} to ~/.config/factory/operator.yaml"
@@ -450,14 +451,16 @@ def load_settings(model: str | None = None, kind: str = "hermes") -> ProxySettin
     key = os.environ.get("FACTORY_PROXY_API_KEY", "").strip()
     if not key and not env_upstream:
         key = source.api_key
-    key = key or os.environ.get(env_name, "").strip()
-    if kind == "opencode":
-        key = key or _opencode_auth_key(source.provider)
-    else:
-        key = key or _dotenv_value(env_name)
-    if not key:
+    if env_name:
+        key = key or os.environ.get(env_name, "").strip()
+    if not key and not env_upstream:
+        if kind == "opencode":
+            key = key or _opencode_auth_key(source.provider)
+        elif env_name:
+            key = key or _dotenv_value(env_name)
+    if not key and not loopback_without_key:
         hint = "OpenCode config has no apiKey" if kind == "opencode" else "operator config has no model.api_key"
-        raise RuntimeFailure(f"credential proxy: {env_name} is empty and the {hint}")
+        raise RuntimeFailure(f"credential proxy: {env_name or 'provider key'} is empty and the {hint}")
     if not source.model:
         raise RuntimeFailure(
             "credential proxy: no model; pass --executor-model or set it in the operator config"
@@ -610,7 +613,7 @@ def _token_in_headers(headers: Any, token: str) -> bool:
 
 
 # Windows has no Unix domain sockets in socketserver.  The proxy itself is
-# Ubuntu-only, but `factory doctor` must still import this module there, so the
+# POSIX/Linux-only, but `factory doctor` must still import this module there, so the
 # class is defined only where its base exists and fails when actually started.
 _UNIX_STREAM_SERVER = getattr(socketserver, "ThreadingUnixStreamServer", None)
 
@@ -753,13 +756,14 @@ class _Handler(BaseHTTPRequestHandler):
             forwarded.append((name, value))
         forwarded.append(("Connection", "close"))
 
-        header_kind = settings.auth_header or _infer_auth_header(
-            settings.upstream_host, settings.transport, ""
-        )
-        if header_kind == "authorization":
-            forwarded.append(("Authorization", f"Bearer {settings.real_key}"))
-        else:
-            forwarded.append((header_kind, settings.real_key))
+        if settings.real_key:
+            header_kind = settings.auth_header or _infer_auth_header(
+                settings.upstream_host, settings.transport, ""
+            )
+            if header_kind == "authorization":
+                forwarded.append(("Authorization", f"Bearer {settings.real_key}"))
+            else:
+                forwarded.append((header_kind, settings.real_key))
 
         target = quote(path, safe="/:@&+$,") + (f"?{query}" if query else "")
         connection: http.client.HTTPConnection
@@ -778,7 +782,13 @@ class _Handler(BaseHTTPRequestHandler):
             )
         try:
             connection.putrequest(method, target, skip_host=True, skip_accept_encoding=True)
-            connection.putheader("Host", settings.upstream_host)
+            host_header = settings.upstream_host
+            default_port = 80 if settings.upstream_scheme == "http" else 443
+            if settings.upstream_port != default_port:
+                if ":" in host_header and not host_header.startswith("["):
+                    host_header = f"[{host_header}]"
+                host_header = f"{host_header}:{settings.upstream_port}"
+            connection.putheader("Host", host_header)
             for name, value in forwarded:
                 connection.putheader(name, value)
             connection.putheader("Content-Length", str(len(body)))

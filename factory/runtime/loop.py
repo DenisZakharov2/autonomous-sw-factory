@@ -237,7 +237,7 @@ def _writable_entries(  # noqa: C901
         for entry in task.get("allowed_files") or []:
             raw = str(entry)
             candidate = Path(raw) if Path(raw).is_absolute() else run / raw
-            if raw.endswith("/"):
+            if raw.endswith("/") or candidate.is_dir():
                 add(candidate, "tree")
             else:
                 add(candidate, "file")
@@ -674,15 +674,22 @@ def run_loop(  # noqa: C901
                 for a in order["gate"].get("approvers", [order["gate"].get("approver", "human")])
             ]
             is_human_gate = any(is_human_approver(a) for a in approvers)
-            # For the legacy marker use the runtime identity; named human
-            # approvers and role approvers keep their declared identity.
-            if "human" in approvers:
-                approver = "human:runtime"
-            else:
-                approver = next(
-                    (a for a in approvers if not is_human_approver(a)), approvers[0]
+            role_approvers = [a for a in approvers if not is_human_approver(a)]
+            if role_approvers:
+                gate_state = (load_state(run_dir).get("gate_status") or {}).get(
+                    str(order["gate"]["id"]), {}
                 )
-            if is_human_gate:
+                signed = {
+                    str(item.get("approver"))
+                    for item in gate_state.get("approvals") or []
+                    if isinstance(item, dict)
+                }
+                pending_role = [a for a in role_approvers if a not in signed]
+            else:
+                pending_role = []
+            if pending_role:
+                approver = pending_role[0]
+            elif is_human_gate:
                 path = evidence_store.write_human_stop(
                     order,
                     {
@@ -700,6 +707,8 @@ def run_loop(  # noqa: C901
                 )
                 result.evidence_path = str(path)
                 return result
+            else:
+                approver = role_approvers[0] if role_approvers else approvers[0]
 
             gate_errors = verify_run(run_dir, str(stage_id), require_gate=False)
             if gate_errors:
@@ -925,7 +934,17 @@ def run_loop(  # noqa: C901
         except FactoryError as exc:
             promote_note = promote_note or f"staging cleanup failed: {exc}"
 
-        drift = before.drift(after)
+        allowed_drift: set[str] = set()
+        if _is_verification_order(order):
+            resolved_run = run_dir.resolve()
+            for item in writable_entries:
+                if item.kind != "file" or item.root:
+                    continue
+                try:
+                    allowed_drift.add(item.target.relative_to(resolved_run).as_posix())
+                except ValueError:
+                    continue
+        drift = before.drift(after, allowed_paths=allowed_drift)
         usage: dict[str, Any] = dict(result.usage or {})
         ledger_step = ledger.next_step()
         ledger.append(

@@ -68,9 +68,15 @@ class Fingerprint:
                 entries.add(entry.name)
         return cls(files=files, entries=frozenset(entries), run_dir=run_dir)
 
-    def drift(self, later: Fingerprint) -> list[str]:
+    def drift(
+        self,
+        later: Fingerprint,
+        allowed_paths: frozenset[str] | set[str] = frozenset(),
+    ) -> list[str]:
         problems: list[str] = []
         for name, before in self.files.items():
+            if name in allowed_paths:
+                continue
             after = later.files.get(name)
             if before == after:
                 continue
@@ -81,6 +87,8 @@ class Fingerprint:
             else:
                 problems.append(f"executor modified protected file {name}")
         for name in sorted(set(later.files) - set(self.files)):
+            if name in allowed_paths:
+                continue
             problems.append(f"executor created protected file {name}")
         for name in sorted(later.entries - self.entries):
             problems.append(f"executor wrote outside the run directory: {name}")

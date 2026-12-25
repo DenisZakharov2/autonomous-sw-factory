@@ -7,6 +7,7 @@ from typing import Any
 from .artifacts import policy_allows, substitute_path
 from .config import (
     PACKAGE_ROOT,
+    is_human_approver,
     load_artifacts,
     load_pipeline,
     mode_roles,
@@ -152,7 +153,7 @@ def validate_pipeline(pipeline: dict[str, Any] | None = None, registry: dict[str
         # Check approvers (new format) or approver (legacy)
         approvers = gate.get("approvers", [gate.get("approver", "human")])
         for approver in approvers:
-            if approver != "human" and approver not in roles:
+            if not is_human_approver(str(approver)) and approver not in roles:
                 errors.append(f"{stage['id']}: gate approver {approver} is not a role")
         if not stage["exit"]:
             errors.append(f"{stage['id']}: exit criteria are empty")

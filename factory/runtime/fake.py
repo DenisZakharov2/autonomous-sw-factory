@@ -68,6 +68,23 @@ def _tests_rel(run_dir: Path) -> str:
     return raw.strip().rstrip("/") or "product/tests"
 
 
+def _plan_check_command(run_dir: Path) -> str:
+    """The plan's check command (6th column), ignoring trivial no-op commands."""
+    from ..artifacts import plan_rows
+
+    for row in plan_rows(run_dir):
+        if len(row) < 6 or not row[5].strip():
+            continue
+        claim = row[5].strip()
+        try:
+            argv = shlex.split(claim)
+        except ValueError:
+            continue
+        if argv and argv[0] not in {"true", ":"}:
+            return claim
+    return ""
+
+
 def _product_check_block(run_dir: Path) -> str:
     """The product's own test run, claimed verbatim, so the host can replay it.
 
@@ -80,32 +97,32 @@ def _product_check_block(run_dir: Path) -> str:
     replay and says so in evidence, so the fixture keeps its three-prose-check
     shape there.
     """
-    from ..artifacts import plan_rows
-
     tests_rel = _tests_rel(run_dir)
     product = run_dir / tests_rel
     if not product.is_dir():
         return ""
-    tests = [
-        path
-        for path in product.rglob("*.py")
-        if path.is_file()
-        and (path.name.startswith("test_") or path.name.endswith("_test.py"))
-    ]
-    if not tests:
+    if not any(
+        path.is_file()
+        and "__pycache__" not in path.parts
+        and path.suffix not in {".pyc", ".pyo"}
+        for path in product.rglob("*")
+    ):
         return ""
     command: list[str] = []
-    claim = ""
-    for row in plan_rows(run_dir):
-        if len(row) >= 6 and row[5].strip():
-            claim = row[5].strip()
-            command = shlex.split(claim)
-            if command:
-                if command[0] in {"python", "python3"}:
-                    command[0] = sys.executable
-                break
-            command = []
-    if not command:
+    claim = _plan_check_command(run_dir)
+    if claim:
+        command = shlex.split(claim)
+        if command[0] in {"python", "python3"}:
+            command[0] = sys.executable
+    else:
+        tests = [
+            path
+            for path in product.rglob("*.py")
+            if path.is_file()
+            and (path.name.startswith("test_") or path.name.endswith("_test.py"))
+        ]
+        if not tests:
+            return ""
         command = [sys.executable, "-m", "pytest", "-q", tests_rel]
         claim = f"python3 -m pytest -q {tests_rel}"
     env = dict(os.environ)
@@ -188,9 +205,14 @@ def _verification_report(
 PATH_TEMPLATE_CACHE: dict[str, str] = {}
 
 
-def _deliverable(task: dict[str, Any], tests_rel: str = "product/tests") -> str:
+def _deliverable(
+    task: dict[str, Any],
+    tests_rel: str = "product/tests",
+    check_command: str = "",
+) -> str:
     reqs = ", ".join(f"`{req}`" for req in task.get("reqs") or []) or "—"
     files = ", ".join(f"`{item}`" for item in task.get("allowed_files") or []) or "—"
+    command = check_command or f"python3 -m unittest discover -s {tests_rel}"
     return (
         f"# Отчёт о выполнении задачи\n\n"
         f"## 1. Что сделано\n"
@@ -201,7 +223,7 @@ def _deliverable(task: dict[str, Any], tests_rel: str = "product/tests") -> str:
         f"- Покрытые `REQ`: {reqs}\n"
         f"- Не покрытые: нет\n\n"
         f"## 3. Проверка\n"
-        f"```bash\npython3 -m unittest discover -s {tests_rel}\n```\n"
+        f"```bash\n{command}\n```\n"
         f"- Код возврата: `0`\n- Тесты: `3 passed`\n\n"
         f"## 4. Diff\n"
         f"```diff\n+ реализация задачи {task['task_id']}\n```\n\n"
@@ -298,7 +320,7 @@ class FakeExecutor:
             task_id = str(order.get("task_id") or "")
             task = state["tasks"].get(task_id, {})
             text = self._fixture(f"tasks/{task_id}/deliverable.md") or _deliverable(
-                task, _tests_rel(run_dir)
+                task, _tests_rel(run_dir), _plan_check_command(run_dir)
             )
             return [self._write(Path(raw), text, run_dir, staging)]
 

@@ -146,10 +146,12 @@ def _next_role(
         approvers = [
             str(a) for a in stage["gate"].get("approvers", [stage["gate"].get("approver", "human")])
         ]
-        # Any human approver ("human" or named "human:<id>") makes this a human gate.
-        if any(is_human_approver(a) for a in approvers):
+        # All-human gates stop for a human; a mixed gate first lets its role
+        # approver(s) sign, then stops for the human.
+        role_approvers = [a for a in approvers if not is_human_approver(a)]
+        if not role_approvers:
             return None
-        return approvers[0]
+        return role_approvers[0]
     if pending:
         owner = str(pending[0].get("owner") or "")
         if owner and not owner.startswith("{"):

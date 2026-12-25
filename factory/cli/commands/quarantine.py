@@ -48,6 +48,7 @@ def cmd_quarantine(args: argparse.Namespace) -> int:
         print("failed analyzers: " + ", ".join(result.failed_analyzers))
     if entry:
         print(f"lock entry written: {args.lock}")
+        human_approved = action == ESCALATE_HUMAN
         if args.run_id:
             run_dir = safe_run_dir(args.run_id, _runs_root(args))
             model = resolve_model("tier-2-balanced")
@@ -57,7 +58,11 @@ def cmd_quarantine(args: argparse.Namespace) -> int:
                 task_id=None,
                 role="00-orchestrator",
                 event_type="SKILL_INSTALL",
-                why="Quarantine scan auto-allowed the skill",
+                why=(
+                    f"Human ({args.approved_by}) approved CAUTION skill"
+                    if human_approved
+                    else "Quarantine scan auto-allowed the skill"
+                ),
                 for_what=f"Install {display}",
                 action=f"Installed {display} sha256={entry['sha256'][:12]}",
                 verdict_status="DRAFT",
@@ -68,6 +73,8 @@ def cmd_quarantine(args: argparse.Namespace) -> int:
                 reasoning_effort=model["effort"],
             )
             print(f"SKILL_INSTALL logged: {args.run_id}")
+        if human_approved:
+            return 0
     return {
         AUTO_ALLOW: 0,
         ESCALATE_HUMAN: 2,

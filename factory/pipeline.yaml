@@ -220,6 +220,7 @@ stages:
     max_attempts: 3
     rework_to: s4_build
     parallel: true
+    require_code_replay: true
 
   - id: s5_acceptance
     order: 80
@@ -235,6 +236,7 @@ stages:
       evidence: ["factory verify --stage s5_acceptance", "acceptance.md 100% PASS"]
     max_attempts: 3
     rework_to: s4_build
+    require_code_replay: true
 
   - id: s6_security
     order: 90

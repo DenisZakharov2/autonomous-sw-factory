@@ -148,6 +148,8 @@ def sign_run(
     key = load_key(key_file)
     target = store_path(run_dir.name, store)
     _refuse_store_inside_run(run_dir, store if store is not None else store_dir())
+    if target.is_symlink():
+        raise ConfigError(f"checkpoint store must not be a symlink: {target}")
 
     with run_lock(run_dir):
         chain_errors = verify_chain(run_dir / "blackbox.jsonl", run_dir / "state.json")
@@ -185,6 +187,8 @@ def sign_run(
 
 def read_store(run_id: str, store: Path | None = None) -> dict[str, Any] | None:
     path = store_path(run_id, store)
+    if path.is_symlink():
+        raise ConfigError(f"checkpoint store must not be a symlink: {path}")
     if not path.is_file():
         return None
     try:
@@ -193,7 +197,7 @@ def read_store(run_id: str, store: Path | None = None) -> dict[str, Any] | None:
         raise ConfigError(f"checkpoint store is not valid JSON: {path}: {exc}") from exc
 
 
-def checkpoint_state(run_dir: Path, store: Path | None = None) -> dict[str, Any]:
+def checkpoint_state(run_dir: Path, store: Path | None = None) -> dict[str, Any]:  # noqa: C901
     """Describe how the journal relates to its signed checkpoints.
 
     `signed` — the head is exactly the newest signature;
@@ -209,11 +213,14 @@ def checkpoint_state(run_dir: Path, store: Path | None = None) -> dict[str, Any]
     if document is None:
         run_copy = run_dir / RUN_COPY
         if run_copy.is_file() or run_copy.is_symlink():
-            return {
+            result = {
                 "status": "missing_store",
                 "checkpoints": 0,
                 "store": str(store_path(run_dir.name, store)),
             }
+            if run_copy.is_symlink():
+                result["run_copy_edited"] = True
+            return result
         return {"status": "unsigned", "checkpoints": 0}
     if document.get("run_id") != run_dir.name:
         return {
@@ -259,9 +266,11 @@ def checkpoint_state(run_dir: Path, store: Path | None = None) -> dict[str, Any]
             else:
                 result["status"] = "diverged"
     run_copy = run_dir / RUN_COPY
-    if run_copy.is_file() and run_copy.read_text(encoding="utf-8") != json.dumps(
-        document, indent=2, ensure_ascii=False, sort_keys=True
-    ) + "\n":
+    if run_copy.is_symlink() or (
+        run_copy.is_file()
+        and run_copy.read_text(encoding="utf-8")
+        != json.dumps(document, indent=2, ensure_ascii=False, sort_keys=True) + "\n"
+    ):
         result["run_copy_edited"] = True
     return result
 

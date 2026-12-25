@@ -18,7 +18,7 @@ blackbox_logging: "required"
 Проектирует и проверяет на стадии `s6_security` потоки импорта/экспорта и ETL-пайплайны продукта на идемпотентность и фильтрацию битых записей (`runs/<run_id>/artifacts/data-pipeline.md`).
 
 ## 2. Входы (Inputs)
-* `runs/<run_id>/artifacts/data-model.md`, `spec.md` и код обработки данных в `runs/<run_id>/product/`.
+* `runs/<run_id>/artifacts/data-model.md`, `spec.md` и код обработки данных в дереве продукта прогона.
 
 ## 3. Процедура (Procedure)
 1. Проверь, что повторный запуск пайплайна на тех же входных данных не порождает дублей.

@@ -25,7 +25,7 @@ blackbox_logging: "required"
 2. Проверь хранение секретов только в защищённом системном хранилище (Keychain/Keystore) и сдай `deliverable.md`.
 
 ## 4. Выходы (Outputs)
-* Код мобильного клиента в `runs/<run_id>/product/src/` и `runs/<run_id>/tasks/<task_id>/deliverable.md`.
+* Код мобильного клиента в каталоге исходников продукта (`Allowed Files`) и `runs/<run_id>/tasks/<task_id>/deliverable.md`.
 
 ## 5. Критерии готовности (Definition of Done)
 * Клиент не падает при обрыве сети и сохраняет несохранённый ввод при сворачивании приложения.

@@ -93,11 +93,11 @@ def _approval_token(key: bytes, run_id: str, gate_id: str, approver: str, action
 
 def _approve_intake(run: Path, key: bytes) -> dict:
     _submit_intake(run)
-    token = _approval_token(key, run.name, "gate_s00", "human:denis", "approve")
+    token = _approval_token(key, run.name, "gate_s00", "human:reviewer", "approve")
     return gate_approve(
         run.name,
         gate_id="gate_s00",
-        approver="human:denis",
+        approver="human:reviewer",
         evidence=["brief accepted"],
         root=run.parent,
         approval_token=token,
@@ -105,11 +105,11 @@ def _approve_intake(run: Path, key: bytes) -> dict:
 
 
 def _reject_intake(run: Path, key: bytes, evidence: list[str]) -> dict:
-    token = _approval_token(key, run.name, "gate_s00", "human:denis", "reject")
+    token = _approval_token(key, run.name, "gate_s00", "human:reviewer", "reject")
     return gate_reject(
         run.name,
         gate_id="gate_s00",
-        approver="human:denis",
+        approver="human:reviewer",
         evidence=evidence,
         root=run.parent,
         approval_token=token,
@@ -168,8 +168,8 @@ def test_stages_cannot_be_closed_out_of_order(nano_run, monkeypatch):
     key = b"a" * 32
     _approve_intake(run, key)
     with pytest.raises(RunError, match="not current"):
-        token = _approval_token(key, "run-01", "gate_s1", "human:denis", "approve")
-        gate_approve("run-01", gate_id="gate_s1", approver="human:denis",
+        token = _approval_token(key, "run-01", "gate_s1", "human:reviewer", "approve")
+        gate_approve("run-01", gate_id="gate_s1", approver="human:reviewer",
                      evidence=["spec ok"], root=run.parent, approval_token=token)
     with pytest.raises(RunError, match="not current"):
         gate_approve("run-01", gate_id="gate_s2", approver="02-independent-verifier",
@@ -181,8 +181,8 @@ def test_gate_requires_review_status(nano_run, monkeypatch):
     monkeypatch.setenv("FACTORY_APPROVAL_KEY", "a" * 32)
     key = b"a" * 32
     with pytest.raises(RunError, match="expected one of"):
-        token = _approval_token(key, "run-01", "gate_s00", "human:denis", "approve")
-        gate_approve("run-01", gate_id="gate_s00", approver="human:denis",
+        token = _approval_token(key, "run-01", "gate_s00", "human:reviewer", "approve")
+        gate_approve("run-01", gate_id="gate_s00", approver="human:reviewer",
                      evidence=["nothing submitted"], root=run.parent, approval_token=token)
 
 
@@ -191,8 +191,8 @@ def test_reject_returns_the_stage_to_produce(nano_run, monkeypatch):
     monkeypatch.setenv("FACTORY_APPROVAL_KEY", "a" * 32)
     key = b"a" * 32
     _submit_intake(run)
-    token = _approval_token(key, "run-01", "gate_s00", "human:denis", "reject")
-    gate_reject("run-01", gate_id="gate_s00", approver="human:denis",
+    token = _approval_token(key, "run-01", "gate_s00", "human:reviewer", "reject")
+    gate_reject("run-01", gate_id="gate_s00", approver="human:reviewer",
                 evidence=["rewrite the brief"], root=run.parent, approval_token=token)
     order = next_action("run-01", root=run.parent)
     assert order["action"] == "produce"
@@ -323,13 +323,13 @@ def test_accept_risk_unblocks_an_escalated_gate(nano_run, monkeypatch):
     monkeypatch.setenv("FACTORY_APPROVAL_KEY", "a" * 32)
     key = b"a" * 32
     for attempt in range(3):
-        token = _approval_token(key, "run-01", "gate_s00", "human:denis", "reject")
-        gate_reject("run-01", gate_id="gate_s00", approver="human:denis",
+        token = _approval_token(key, "run-01", "gate_s00", "human:reviewer", "reject")
+        gate_reject("run-01", gate_id="gate_s00", approver="human:reviewer",
                     evidence=[f"reject {attempt}"], root=run.parent, approval_token=token)
     assert load_state(run)["stage_status"]["s00_intake"] == "escalated"
-    token = _approval_token(key, "run-01", "gate_s00", "human:denis", "accept-risk")
+    token = _approval_token(key, "run-01", "gate_s00", "human:reviewer", "accept-risk")
     event = accept_risk(
-        "run-01", gate_id="gate_s00", approver="human:denis",
+        "run-01", gate_id="gate_s00", approver="human:reviewer",
         risk="Accept the brief as is", mitigation="Manual review later",
         root=run.parent, approval_token=token,
     )
@@ -345,11 +345,11 @@ def test_stage_reset_unblocks_and_preserves_attempts(nano_run, monkeypatch):
     monkeypatch.setenv("FACTORY_APPROVAL_KEY", "a" * 32)
     key = b"a" * 32
     for attempt in range(3):
-        token = _approval_token(key, "run-01", "gate_s00", "human:denis", "reject")
-        gate_reject("run-01", gate_id="gate_s00", approver="human:denis",
+        token = _approval_token(key, "run-01", "gate_s00", "human:reviewer", "reject")
+        gate_reject("run-01", gate_id="gate_s00", approver="human:reviewer",
                     evidence=[f"reject {attempt}"], root=run.parent, approval_token=token)
-    token = _approval_token(key, "run-01", "s00_intake", "human:denis", "reset")
-    stage_reset("run-01", stage_id="s00_intake", approver="human:denis",
+    token = _approval_token(key, "run-01", "s00_intake", "human:reviewer", "reset")
+    stage_reset("run-01", stage_id="s00_intake", approver="human:reviewer",
                 reason="Retry with a better brief", root=run.parent, approval_token=token)
     state = load_state(run)
     assert state["stage_status"]["s00_intake"] == "pending"
@@ -376,17 +376,17 @@ def test_human_gate_requires_a_token_when_key_is_set(nano_run, monkeypatch):
     _submit_intake(run)
     monkeypatch.setenv("FACTORY_APPROVAL_KEY", bytes(range(32)).hex())
     with pytest.raises(RunError, match="approval-token"):
-        gate_approve("run-01", gate_id="gate_s00", approver="human:denis",
+        gate_approve("run-01", gate_id="gate_s00", approver="human:reviewer",
                      evidence=["ok"], root=run.parent)
     key = approval_key_bytes()
     assert key is not None
     approve = make_approval_token(
-        key=key, run_id="run-01", subject="gate_s00", approver="human:denis", action="approve"
+        key=key, run_id="run-01", subject="gate_s00", approver="human:reviewer", action="approve"
     )
     with pytest.raises(RunError, match="does not match"):
-        gate_reject("run-01", gate_id="gate_s00", approver="human:denis",
+        gate_reject("run-01", gate_id="gate_s00", approver="human:reviewer",
                     evidence=["no"], root=run.parent, approval_token=approve)
-    gate_approve("run-01", gate_id="gate_s00", approver="human:denis",
+    gate_approve("run-01", gate_id="gate_s00", approver="human:reviewer",
                  evidence=["ok"], root=run.parent, approval_token=approve)
 
 
@@ -395,7 +395,7 @@ def test_short_approval_key_is_refused(nano_run, monkeypatch):
     _submit_intake(run)
     monkeypatch.setenv("FACTORY_APPROVAL_KEY", "secret")
     with pytest.raises(RunError, match="at least 32"):
-        gate_approve("run-01", gate_id="gate_s00", approver="human:denis",
+        gate_approve("run-01", gate_id="gate_s00", approver="human:reviewer",
                      evidence=["ok"], root=run.parent)
 
 
@@ -406,11 +406,11 @@ def test_expired_approval_token_is_refused(nano_run, monkeypatch):
     key = approval_key_bytes()
     assert key is not None
     stale = make_approval_token(
-        key=key, run_id="run-01", subject="gate_s00", approver="human:denis",
+        key=key, run_id="run-01", subject="gate_s00", approver="human:reviewer",
         action="approve", ttl_s=60, now=0,
     )
     with pytest.raises(RunError, match="expired"):
-        gate_approve("run-01", gate_id="gate_s00", approver="human:denis",
+        gate_approve("run-01", gate_id="gate_s00", approver="human:reviewer",
                      evidence=["ok"], root=run.parent, approval_token=stale)
 
 
@@ -543,8 +543,8 @@ def test_task_reset_unblocks_an_escalated_task(nano_run, monkeypatch):
                     ["product/src/todo.py"], root=run.parent)
         task_reject("run-01", "TASK-001", f"attempt {attempt}", root=run.parent)
     assert load_state(run)["tasks"]["TASK-001"]["status"] == "escalated"
-    token = _approval_token(key, "run-01", "TASK-001", "human:denis", "task-reset")
-    task_reset("run-01", task_id="TASK-001", approver="human:denis",
+    token = _approval_token(key, "run-01", "TASK-001", "human:reviewer", "task-reset")
+    task_reset("run-01", task_id="TASK-001", approver="human:reviewer",
                reason="retry", root=run.parent, approval_token=token)
     task = load_state(run)["tasks"]["TASK-001"]
     assert task["status"] == "pending"

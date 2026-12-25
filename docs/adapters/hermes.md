@@ -63,5 +63,5 @@ hermes -z "<prompt>" --in <run_dir> --usage-file <runtime>/usage.json \
 parent: factory next --run-id demo
 parent: delegate_task(goal="Execute s00_intake as 01-smart-interviewer", context="work order ...")
 child: writes artifacts/interview-brief.md, artifacts/GLOSSARY.md
-parent: factory submit ... ; factory verify ... ; factory gate approve --approver human:denis
+parent: factory submit ... ; factory verify ... ; factory gate approve --approver human:your-name
 ```

@@ -25,7 +25,7 @@ blackbox_logging: "required"
 2. Собери `Eval Dataset` (минимум 20 кейсов, включая 5 adversarial prompt-injection атак) и прогони его на `s5_acceptance/s6_security`.
 
 ## 4. Выходы (Outputs)
-* `runs/<run_id>/artifacts/ai-design.md` и тесты `runs/<run_id>/product/tests/ai_evals/`.
+* `runs/<run_id>/artifacts/ai-design.md` и тесты в каталоге тестов продукта (`product_tests` по `work order`).
 
 ## 5. Критерии готовности (Definition of Done)
 * Все вызовы LLM валидируются по схеме, имеют `Fallback` и проходят 100% защитных тестов от инъекций.

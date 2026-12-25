@@ -65,7 +65,7 @@ def test_operator_name_cannot_break_the_polkit_rule():
     with pytest.raises(HelperError, match="operator"):
         prepare(["install-policy", 'x"; polkit.addRule(function(){return 1;}); //'])
     assert not OPERATOR_NAME_RE.fullmatch('a"b')
-    assert OPERATOR_NAME_RE.fullmatch("anony")
+    assert OPERATOR_NAME_RE.fullmatch("operator")
     assert OPERATOR_NAME_RE.fullmatch("first.last")
 
 

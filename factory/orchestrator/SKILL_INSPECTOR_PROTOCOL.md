@@ -1,4 +1,4 @@
-# SKILL_INSPECTOR_PROTOCOL.md — карантин SkillSpector 2.12.0
+# SKILL_INSPECTOR_PROTOCOL.md — карантин SkillSpector
 
 ## 1. Команда
 
@@ -58,7 +58,7 @@ Fail-closed: если поле отсутствует, считается `DO_NO
       "model_invocable": true,
       "scanner": {
         "name": "skillspector",
-        "version": "2.12.0",
+        "version": "<scanner-version>",
         "severity": "LOW",
         "recommendation": "SAFE",
         "is_complete": true,
@@ -89,4 +89,4 @@ factory quarantine verify-lock --lock skills-lock.json --skills-root .
 
 ## 6. Ограничения
 
-`skillspector 2.12.0` может падать на семантических анализаторах без LLM-ключа. Это не «безопасно»: это `BLOCK_INCOMPLETE`. Запускайте с `--no-llm` для быстрой статической проверки или настройте провайдера; в обоих случаях решение принимает таблица, а не текст отчёта.
+`skillspector` может падать на семантических анализаторах без LLM-ключа. Это не «безопасно»: это `BLOCK_INCOMPLETE`. Запускайте с `--no-llm` для быстрой статической проверки или настройте провайдера; в обоих случаях решение принимает таблица, а не текст отчёта.

@@ -21,7 +21,7 @@ def test_install_policy_refuses_overwrite_via_pkexec(tmp_path, monkeypatch):
     monkeypatch.setenv("PKEXEC_UID", "1000")
 
     with pytest.raises(root_helper.HelperError, match="refusing to overwrite"):
-        root_helper._install_policy("anony")
+        root_helper._install_policy("operator")
     assert rule.read_text(encoding="utf-8") == "original"
 
 
@@ -38,21 +38,21 @@ def test_install_policy_refuses_dangling_symlink_via_pkexec(tmp_path, monkeypatc
     monkeypatch.setenv("PKEXEC_UID", "1000")
 
     with pytest.raises(root_helper.HelperError, match="refusing to overwrite"):
-        root_helper._install_policy("anony")
+        root_helper._install_policy("operator")
 
 
 def test_install_policy_is_idempotent_over_identical_rule_via_pkexec(tmp_path, monkeypatch):
     from factory.runtime import root_helper
 
     rule = tmp_path / "49-factory-root-helper.rules"
-    expected = root_helper.POLKIT_RULE_TEMPLATE % "anony"
+    expected = root_helper.POLKIT_RULE_TEMPLATE % "operator"
     # Write exact bytes: on Windows text mode would turn \n into \r\n, while
     # the helper compares the installed policy byte-for-byte.
     rule.write_bytes(expected.encode("utf-8"))
     monkeypatch.setattr(root_helper, "POLKIT_RULE_PATH", rule)
     monkeypatch.setenv("PKEXEC_UID", "1000")
 
-    root_helper._install_policy("anony")
+    root_helper._install_policy("operator")
     assert rule.read_bytes() == expected.encode("utf-8")
 
 

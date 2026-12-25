@@ -11,7 +11,7 @@ import pytest
 # These tests run on POSIX only.
 POSIX_ONLY = pytest.mark.skipif(
     not hasattr(os, "fork"),
-    reason="credential proxy requires Unix domain sockets (Ubuntu)",
+    reason="credential proxy requires Unix domain sockets (Linux/POSIX)",
 )
 
 

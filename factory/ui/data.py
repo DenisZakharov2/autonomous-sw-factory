@@ -369,7 +369,7 @@ def _usage_up_to_stage(usage_records: list[dict[str, Any]], stage: str | None, f
     """Sum usage field for all records up to and including the given stage (cumulative)."""
     if not stage:
         return None
-    pipeline = load_pipeline()
+    pipeline = _pipeline()
     stage_order = {s["id"]: s["order"] for s in pipeline["stages"]}
     target_order = stage_order.get(stage, 0)
     total = 0
@@ -859,8 +859,8 @@ def timeseries_data(run_id: str, root: str | Path | None = None,
 def compare_timeseries_revision(run_id_a: str, run_id_b: str, root: str | Path | None = None,
                                 metrics: list[str] | None = None, bucket: str = "stage") -> str | None:
     """ETag for /api/compare/timeseries: two timeseries revisions + metrics."""
-    rev_a = timeseries_revision(run_id_a, root, bucket)
-    rev_b = timeseries_revision(run_id_b, root, bucket)
+    rev_a = timeseries_revision(run_id_a, root, bucket, metrics)
+    rev_b = timeseries_revision(run_id_b, root, bucket, metrics)
     if not rev_a or not rev_b:
         return None
     metrics_key = ",".join(metrics or TIMESERIES_METRICS)
@@ -1057,7 +1057,10 @@ def run_payload(run_id: str, root: str | Path | None = None,
                 and not (stage_id == "s_in" and mode != "brownfield"),
                 "gate": gate_id,
                 "gate_status": gate.get("status"),
-                "gate_approver": gate.get("approver"),
+                "gate_approver": (
+                    gate.get("approver")
+                    or (", ".join(str(a) for a in gate.get("approvers") or []) or None)
+                ),
                 "gate_decided_by": gate.get("decided_by"),
                 "gate_decided_at": gate.get("decided_at"),
                 "gate_evidence": gate.get("evidence", []),

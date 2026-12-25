@@ -407,7 +407,7 @@ def _install_env(user: str, dest: str) -> None:
     try:
         os.fchown(fd, 0, gid)
         os.fchmod(fd, 0o640)
-        os.write(fd, data)
+        _write_all(fd, data)
     finally:
         os.close(fd)
 
@@ -738,7 +738,7 @@ def _run_as(user: str, env_file: str, pid_file: str, command: list[str]) -> None
     try:
         os.fchown(fd, 0, gid)
         os.fchmod(fd, 0o644)
-        os.write(fd, str(os.getpid()).encode("ascii"))
+        _write_all(fd, str(os.getpid()).encode("ascii"))
     finally:
         os.close(fd)
 

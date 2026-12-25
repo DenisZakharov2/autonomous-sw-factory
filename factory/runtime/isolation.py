@@ -229,7 +229,7 @@ def grant_run_tree(user: str, run_dir: Path) -> None:
     (см. docs/runtime.md §6).
     """
     ensure_traverse(user, run_dir)
-    for relative in EXECUTOR_WRITE_DIRS:
+    for relative in _executor_write_dirs(run_dir):
         target = run_dir / relative
         if not target.is_dir():
             continue
@@ -246,21 +246,45 @@ def grant_run_tree(user: str, run_dir: Path) -> None:
                 raise ExecutorUserError(
                     f"не удалось выдать грант на {target}: {'; '.join(lines[:3])}"
                 )
-        # Каталоги, которые движок создаст позже (каталог отчёта стадии,
-        # каталог задачи), должны оставаться доступными исполнителю: без
-        # default-ACL новый каталог будет его, и запись в него не пройдёт.
+        # Каталоги, которые движок создаст позже (каталог задачи), должны
+        # оставаться доступными исполнителю; witness-каталоги отзываются ниже.
         _setfacl(["-d", "-m", f"u:{user}:rwX", "-d", "-m", "m::rwX", str(target)])
     _revoke_control_plane(user, run_dir)
 
 
+def _executor_write_dirs(run_dir: Path) -> tuple[str, ...]:
+    """Writable run subtrees for the executor, honoring per-run brownfield roots."""
+    from ..config import load_run_artifacts
+
+    dirs: list[str] = ["artifacts", "tasks", "runtime/agent"]
+    artifacts = load_run_artifacts(run_dir).get("artifacts") or {}
+    added_code = False
+    for key in ("product_src", "product_tests"):
+        spec = artifacts.get(key) or {}
+        if spec.get("root"):
+            continue
+        raw = str(spec.get("path") or "").strip().rstrip("/")
+        if not raw or "{" in raw:
+            continue
+        top = raw.split("/", 1)[0]
+        candidate = "product" if top == "product" else raw
+        if candidate not in dirs:
+            dirs.append(candidate)
+        added_code = True
+    if not added_code and "product" not in dirs:
+        dirs.append("product")
+    return tuple(dirs)
+
+
 def _revoke_control_plane(user: str, run_dir: Path) -> None:
-    """Убрать доступ исполнителя к control plane.
+    """Убрать доступ исполнителя к control plane и каталогам свидетелей верификатора.
 
     Те же файлы и каталоги, что `bwrap` монтирует read-only: `state.json`,
     журнал, `checkpoint.json`, `runtime/usage.jsonl`, `runtime/evidence`,
-    `checks`.  Чтение остаётся (файлы 0644), запись — нет.
+    `checks`, а также `artifacts/verification` и `tasks/*/verification`.
+    Чтение остаётся (файлы 0644), запись — нет.
     """
-    from .sandbox import CONTROL_PLANE_DIRS, CONTROL_PLANE_FILES
+    from .sandbox import CONTROL_PLANE_DIRS, CONTROL_PLANE_FILES, verification_candidates
 
     for name in CONTROL_PLANE_FILES:
         target = run_dir / name
@@ -270,6 +294,11 @@ def _revoke_control_plane(user: str, run_dir: Path) -> None:
         target = run_dir / name
         if target.is_dir():
             _setfacl_quiet(["-R", "-x", f"u:{user}", str(target)])
+            _setfacl_quiet(["-R", "-k", str(target)])
+    for witness_dir in verification_candidates(run_dir):
+        if witness_dir.is_dir():
+            _setfacl_quiet(["-R", "-x", f"u:{user}", str(witness_dir)])
+            _setfacl_quiet(["-R", "-k", str(witness_dir)])
 
 
 def _env_escape(value: str) -> str:

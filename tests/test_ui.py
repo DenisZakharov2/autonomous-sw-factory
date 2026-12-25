@@ -1627,13 +1627,13 @@ def test_loopback_hosts_are_allowed(served):
     status, _headers, _body = raw_get(base, "/api/runs", host="::1")
     assert status == 200
     status, _headers, _body = raw_get(base, "/api/runs", send_host=False)
-    assert status == 200
+    assert status == 403
 
 
 def test_allowed_host_unit_rules():
     from factory.ui.server import _allowed_host
 
-    assert _allowed_host(None, "127.0.0.1") is True
+    assert _allowed_host(None, "127.0.0.1") is False
     assert _allowed_host("", "127.0.0.1") is False
     assert _allowed_host("[::1", "127.0.0.1") is False
     assert _allowed_host("[::1]evil", "127.0.0.1") is False

@@ -130,6 +130,7 @@ class HermesExecutor:
             seq=seq,
             network=credential_proxy is None,
             credential_proxy=credential_proxy,
+            include_hermes=True,
         )
 
     def _stop_executor(self, context: RunContext) -> str:
@@ -149,7 +150,14 @@ class HermesExecutor:
 
     def execute(self, _order: dict[str, Any], context: RunContext) -> ExecutionResult:
         transcript = context.path_in_runtime()
-        usage_path = context.path_in_executor(f"usage-{context.sequence or context.step}.json")
+        task_tag = (
+            f"{context.task['task_id']}-"
+            if isinstance(context.task, dict) and context.task.get("task_id")
+            else ""
+        )
+        usage_path = context.path_in_executor(
+            f"usage-{task_tag}{context.sequence or context.step}.json"
+        )
         proxy: CredentialProxy | None = None
         if self.sandbox:
             if self.executor_user:

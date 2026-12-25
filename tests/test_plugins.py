@@ -42,7 +42,8 @@ def _helper_plugin(root: Path, **overrides):
         "stages": {"s4_build": ["90-helper"]},
     }
     manifest.update(overrides)
-    return _write_plugin(root, manifest, {"roles/90-helper.md": "# 90-helper\n\nРоль из плагина.\n"})
+    card = '---\nrole_id: "90-helper"\ntitle: "Helper"\ndefault_model_tier: "tier-3-frontier"\nreasoning_effort: "high"\nactive_stages: ["s4_build"]\nwrite_scopes: ["own_artifacts"]\nveto_type: "advisory"\nveto_scope: "s4_build"\nblackbox_logging: "required"\n---\n\n# Helper\n\n## 1. Назначение\nПомогает основной команде разработки.\n\n## 2. Входы\nЗадачи и спецификация продукта.\n\n## 3. Процедура\nПроверяет и уточняет результат работы.\n\n## 4. Выходы\nОтчёт и рекомендации команде.\n\n## 5. Критерии готовности\nВсе проверки успешно завершены.\n\n## 6. Право вето\nСоветующее вето без блокировки.\n\n## 7. Запреты\nНе менять чужие артефакты.\n\n## 8. Эскалация\nСообщить лидеру команды.\n'
+    return _write_plugin(root, manifest, {"roles/90-helper.md": card})
 
 
 def test_valid_plugin_roles_merge_into_pipeline(plugins_dir):

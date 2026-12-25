@@ -53,8 +53,10 @@ def _first_line(path: Path) -> str:
 
 
 def _role_card(role: str) -> tuple[str, str]:
-    path = PACKAGE_ROOT / "roles" / f"{role}.md"
-    if not path.is_file():
+    from ..plugins import resolve_role_card
+
+    path = resolve_role_card(role)
+    if path is None or not path.is_file():
         return role, ""
     text = path.read_text(encoding="utf-8")
     if text.startswith("---"):

@@ -347,28 +347,18 @@ def _polkit_warnings(warnings: list[str]) -> list[str]:
     ]
 
 
-def test_doctor_probes_when_the_rules_directory_is_unreadable(tmp_path, monkeypatch):
-    """Каталог правил polkit закрыт (`0750 root:polkitd`) — наличие файла не проверить.
-
-    Тогда спрашиваем polkit напрямую: если транзиентный юнит запускается без
-    пароля, root у оператора есть, даже если файл правила ему не виден.
-    """
+def test_doctor_does_not_probe_root_or_systemd(tmp_path, monkeypatch):
+    """Штатный doctor не запускает sudo -n/systemd-run (алерты на хостах)."""
     from factory import verify
     from factory.runtime import isolation
 
     monkeypatch.setattr(isolation, "LEGACY_POLKIT_RULE", tmp_path / "absent.rules")
-    monkeypatch.setattr(verify, "_transient_units_allowed", lambda: True)
-    monkeypatch.setattr(verify, "_has_passwordless_sudo", lambda: False)
-    warnings = verify.doctor_report()["warnings"]
-    assert any("транзиентные systemd-юниты" in warning for warning in warnings), warnings
 
-    # Root, выданный администратором машины через sudo, — не наша находка.
-    # Проверяем именно polkit-предупреждение: остальные границы (песочница,
-    # ACL корня прогона) предупреждают о своём и не молчат.
-    monkeypatch.setattr(verify, "_has_passwordless_sudo", lambda: True)
-    assert not _polkit_warnings(verify.doctor_report()["warnings"])
+    def forbidden(*_args, **_kwargs):
+        raise AssertionError("doctor must not probe privileged commands")
 
-    monkeypatch.setattr(verify, "_transient_units_allowed", lambda: False)
+    monkeypatch.setattr(verify, "_transient_units_allowed", forbidden)
+    monkeypatch.setattr(verify, "_has_passwordless_sudo", forbidden)
     assert not _polkit_warnings(verify.doctor_report()["warnings"])
 
 

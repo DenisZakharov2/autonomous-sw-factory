@@ -64,16 +64,22 @@ def verification_policy_errors(  # noqa: C901
 
     if str(state.get("verification_policy") or "") != "role":
         return []
+    from ..config import is_human_approver
+
     pipeline = load_pipeline()
+
+    def _is_human(item: str) -> bool:
+        return is_human_approver(item)
+
     # Gate approvers can be a list (new format) or single approver (legacy)
     approvers = {}
     for stage in pipeline["stages"]:
         gate = stage["gate"]
-        apprs = gate.get("approvers", [gate.get("approver", "human")])
-        if not apprs or apprs == ["human"]:
+        apprs = [str(a) for a in gate.get("approvers", [gate.get("approver", "human")])]
+        if not apprs or all(_is_human(a) for a in apprs):
             approvers[stage["id"]] = "human"
         else:
-            non_human = [str(a) for a in apprs if a != "human"]
+            non_human = [a for a in apprs if not _is_human(a)]
             approvers[stage["id"]] = non_human[0] if non_human else "human"
     errors: list[str] = []
     # The newest verdict per subject, cleared whenever the judged work is
@@ -336,25 +342,14 @@ def _executor_boundary_errors() -> list[str]:
 
 
 def _executor_boundary_warnings() -> list[str]:
-    """Root без пароля, которого оператор не выдавал сам себе через sudo.
+    """Контекстные предупреждения границы привилегий без активных проб.
 
-    Если `sudo -n` не проходит, а транзиентный systemd-юнит запускается —
-    root даёт polkit-правило, которого не писал оператор. Ровно это было
-    правилом `50-factory-transient-units.rules`.
+    Штатный `factory doctor` не запускает `sudo -n` и `systemd-run`: эти
+    пробы выглядят как попытка повышения привилегий и триггерят алерты на
+    корпоративных хостах. Оставшееся старое polkit-правило проверяется
+    файловой ошибкой в `_executor_boundary_errors()`.
     """
-    from ..runtime.isolation import LEGACY_POLKIT_RULE
-
-    if _legacy_rule_installed():
-        return []  # уже сказано в ошибках
-    if not _pkg_attr("_transient_units_allowed", _transient_units_allowed)():
-        return []
-    if _pkg_attr("_has_passwordless_sudo", _has_passwordless_sudo)():
-        return []  # root без пароля выдан администратором машины осознанно
-    return [
-        "транзиентные systemd-юниты запускаются без пароля, хотя sudo оператору "
-        "не выдан: root доступен любому его процессу. Проверьте polkit-правила и "
-        f"удалите старое: sudo rm -f {LEGACY_POLKIT_RULE}"
-    ]
+    return []
 
 
 def _sandbox_boundary_warnings() -> list[str]:
@@ -496,7 +491,13 @@ def _check_resource_limits() -> list[str]:
 
 def doctor_report() -> dict[str, Any]:
     from ..artifacts import validate_templates
-    from ..config import load_artifacts, load_budget, load_pipeline, project_root
+    from ..config import (
+        PACKAGE_ROOT,
+        load_artifacts,
+        load_budget,
+        load_pipeline,
+        project_root,
+    )
     from ..credential_proxy import CREDENTIAL_PROXY_DEFAULT_KEYS, load_settings
     from ..errors import ConfigError
     from ..eval import validate_cases
@@ -601,8 +602,8 @@ def doctor_report() -> dict[str, Any]:
 
     return {
         "roles": len(roles),
-        "templates": len(list((project_root() / "factory" / "templates").glob("*.tmpl"))),
-        "schemas": len(list((project_root() / "factory" / "schemas").glob("*.json"))),
+        "templates": len(list((PACKAGE_ROOT / "templates").rglob("*.tmpl"))),
+        "schemas": len(list((PACKAGE_ROOT / "schemas").glob("*.json"))),
         "stages": len(pipeline["stages"]),
         "modes": sorted(pipeline["modes"]),
         "artifacts": len(registry["artifacts"]),

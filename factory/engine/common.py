@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from ..config import PACKAGE_ROOT, resolve_model
+from ..config import resolve_model
 from ..verify import parse_role
 
 VERIFIER = "02-independent-verifier"
@@ -16,9 +16,11 @@ def verification_policy(state: dict[str, Any]) -> str | None:
 
 
 def _model_for(role: str, fallback: str = "tier-2-balanced") -> dict[str, str]:
-    """Resolve the model tier declared by the role card, not a hard-coded one."""
-    path = PACKAGE_ROOT / "roles" / f"{role}.md"
-    if path.exists():
+    """Resolve the model tier declared by the role card (builtin or plugin)."""
+    from ..plugins import resolve_role_card
+
+    path = resolve_role_card(role)
+    if path is not None and path.exists():
         try:
             frontmatter, _ = parse_role(path)
             tier = str(frontmatter.get("default_model_tier", fallback))

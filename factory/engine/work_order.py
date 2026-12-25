@@ -141,15 +141,15 @@ def _next_role(
     if order.get("action") == "verify":
         return VERIFIER
     if order.get("action") == "gate":
-        approvers = stage["gate"].get("approvers", [stage["gate"].get("approver", "human")])
-        # For backward compatibility, if "human" is in approvers, return None (means human gate)
-        if "human" in approvers:
+        from ..config import is_human_approver
+
+        approvers = [
+            str(a) for a in stage["gate"].get("approvers", [stage["gate"].get("approver", "human")])
+        ]
+        # Any human approver ("human" or named "human:<id>") makes this a human gate.
+        if any(is_human_approver(a) for a in approvers):
             return None
-        # Return first non-human approver, or first approver
-        for a in approvers:
-            if a != "human":
-                return str(a)
-        return str(approvers[0])
+        return approvers[0]
     if pending:
         owner = str(pending[0].get("owner") or "")
         if owner and not owner.startswith("{"):
@@ -272,9 +272,14 @@ def _stage_work_order(
     )
     gate = state["gate_status"].get(stage["gate"]["id"], {})
     status = state["stage_status"].get(stage["id"])
-    approvers = stage["gate"].get("approvers", [stage["gate"].get("approver", "human")])
-    # For backward compatibility, if "human" is in approvers, treat as human gate
-    approver = "human" if "human" in approvers else str(approvers[0])
+    from ..config import is_human_approver
+
+    approvers = [
+        str(a) for a in stage["gate"].get("approvers", [stage["gate"].get("approver", "human")])
+    ]
+    has_human = any(is_human_approver(a) for a in approvers)
+    has_role = any(not is_human_approver(a) for a in approvers)
+    approver = "human" if has_human else approvers[0]
     feedback: list[str] = []
     report_path, report_errors, report_verdict, _reason = (
         verification_report(run_dir, registry, stage_id=stage["id"])
@@ -283,7 +288,7 @@ def _stage_work_order(
     )
     declares_witness = (
         policy == "role"
-        and (VERIFIER in approvers or (approvers and approvers != ["human"]))
+        and (VERIFIER in approvers or has_role)
         and stage_declares_verification(registry, stage)
     )
 

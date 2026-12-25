@@ -247,6 +247,15 @@ def apply_plugins(pipeline: dict[str, Any], root: Path | None = None) -> dict[st
     builtin = _builtin_role_ids(pipeline)
     plugin_roles = _declared_plugin_roles(plugins, builtin)
     _validate_plugin_refs(pipeline, plugins, builtin, plugin_roles)
+    from .verify.roles import validate_role_card
+
+    for plugin in plugins:
+        for role in plugin["roles"]:
+            card_errors = validate_role_card(Path(role["card"]), pipeline)
+            if card_errors:
+                raise ConfigError(
+                    f"plugin {plugin['name']}: invalid role card: " + "; ".join(card_errors)
+                )
     for plugin in plugins:
         _merge_plugin(pipeline, plugin)
     return pipeline

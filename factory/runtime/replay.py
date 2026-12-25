@@ -59,8 +59,8 @@ def _snapshot(root: Path, *, workspace: bool) -> dict[str, bytes]:
             continue
         relpath = path.relative_to(root).as_posix()
         if workspace and (
-            relpath.startswith("runtime/")
-            or relpath in {"state.json", "blackbox.jsonl"}
+            relpath.startswith(("runtime/", "checks/"))
+            or relpath in {"state.json", "blackbox.jsonl", "AUDIT_TRAIL.md", "checkpoint.json"}
             or relpath.endswith(".lock")
         ):
             continue
@@ -87,16 +87,26 @@ def _order_identity(
 
 
 def _refuse_protected(area: str, relpath: str) -> None:
-    """A cassette must never name a control-plane file, in either area.
+    """A cassette must never name a control-plane or un-staged witness path.
 
     Recording already excludes these from its snapshot; a hand-made or
     tampered cassette naming one fails closed at load time instead of
-    writing through the engine's own bookkeeping.
+    writing through the engine's own bookkeeping or bypassing staging.
     """
     parts = Path(relpath).parts
     normalized = parts[1:] if parts[:1] == ("_root",) else parts
     joined = "/".join(normalized)
-    if joined in PROTECTED_FILES or (area == "run" and parts[:1] == ("runtime",)):
+    is_checks = normalized[:1] == ("checks",)
+    is_run_witness = area == "run" and (
+        normalized[:2] == ("artifacts", "verification")
+        or (len(normalized) >= 3 and normalized[0] == "tasks" and normalized[2] == "verification")
+    )
+    if (
+        joined in PROTECTED_FILES
+        or is_checks
+        or is_run_witness
+        or (area == "run" and parts[:1] == ("runtime",))
+    ):
         raise RuntimeFailure(
             f"replay cassette names a protected control-plane path: {relpath!r} (area {area!r})"
         )

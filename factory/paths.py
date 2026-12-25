@@ -78,7 +78,9 @@ def ensure_within(path: Path, parent: Path) -> Path:
     return resolved
 
 
-def write_bytes_nofollow(path: Path, data: bytes, *, append: bool = False) -> None:  # noqa: C901
+def write_bytes_nofollow(  # noqa: C901
+    path: Path, data: bytes, *, append: bool = False, mode: int = 0o644
+) -> None:  # noqa: C901
     """Write bytes without following any symlink in the path.
 
     Opens the run root with O_DIRECTORY|O_NOFOLLOW once, then walks each
@@ -156,7 +158,7 @@ def write_bytes_nofollow(path: Path, data: bytes, *, append: bool = False) -> No
                     tmp_name = f".{component}.{os.getpid()}.{threading.get_ident()}.{secrets.token_hex(4)}.tmp"
                     flags = os.O_WRONLY | os.O_NOFOLLOW | os.O_CREAT | os.O_EXCL
                     try:
-                        tmp_fd = os.open(tmp_name, flags, 0o644, dir_fd=current_fd)
+                        tmp_fd = os.open(tmp_name, flags, mode, dir_fd=current_fd)
                     except OSError as exc:
                         if exc.errno == errno.ELOOP:
                             raise JournalError(f"refusing to write through symlink: {path}") from exc
@@ -166,6 +168,8 @@ def write_bytes_nofollow(path: Path, data: bytes, *, append: bool = False) -> No
                     renamed = False
                     try:
                         try:
+                            if hasattr(os, "fchmod"):
+                                os.fchmod(tmp_fd, mode)
                             _write_all(tmp_fd, data)
                             os.fsync(tmp_fd)
                         finally:

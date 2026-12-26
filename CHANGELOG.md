@@ -4,6 +4,25 @@ All notable changes are recorded here. From `1.0.0` the project follows Semantic
 
 ---
 
+## [1.2.1] — 2026-12-26
+
+Fix-kit пост-фикс аудита v1.2.0 (`Audit/post-fix-audit-v1-2-0.md`): укрепление read-only MCP-сервера и проверка относительных ссылок в Markdown.
+
+### Безопасность
+- `factory/mcp_server.py`: `arguments.runs_root` больше не может выйти за `--runs-root`, заданный при запуске сервера, и не может быть симлинком.
+- `factory/mcp_server.py`: неожиданные исключения санитизируются (`internal error (<Type>)`), чтобы не раскрывать пути и детали хоста.
+- `factory/mcp_server.py`: строка JSON-RPC длиннее 1 MiB отклоняется с ошибкой `-32700` с дренированием остатка строки; сервер продолжает обслуживать следующие запросы.
+
+### Исправлено
+- `factory/mcp_server.py`: `arguments` неверного типа (`[]`, `false`, `0`, `""`) возвращает JSON-RPC `-32602` вместо молчаливой коэрции в `{}`.
+- `scripts/check_text_hygiene.py`: проверяет битые относительные Markdown-ссылки вне fenced-блоков (внешние схемы игнорируются).
+- JSON-схемы инструментов MCP получили `additionalProperties: false`; `docs/mcp.md` описывает ограничения `runs_root` и лимит строки.
+
+### Проверено
+- `ruff check factory/ tests/ scripts/check_text_hygiene.py`, `mypy`, `python scripts/check_text_hygiene.py` — чисто; полный локальный `pytest` — 972 passed, 2 skipped, 0 failed (974 collected); CI PR #43 зелёный.
+
+---
+
 ## [1.2.0] — 2026-12-26
 
 Эргономика для ИИ-агентов по разделу 6 отчёта v1.1.1 (`Audit/specs/agent-ergonomics-mcp.md`): read-only MCP-сервер, единый `--json` конверт диагностических команд и CI-проверка текстовой/версионной гигиены.

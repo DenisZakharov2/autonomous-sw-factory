@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 from typing import Any, TextIO
@@ -67,22 +68,43 @@ def _require_run_id(arguments: dict[str, Any]) -> str:
     return value
 
 
-def _runs_root(arguments: dict[str, Any], default: str | None) -> str | None:
+def _allowed_runs_root(default: str | None) -> Path:
+    """The server's trust anchor: --runs-root, FACTORY_RUNS_ROOT or ./runs.
+
+    It is computed even when --runs-root was not given, so a client-supplied
+    `runs_root` can never escape the directory the server was started for.
+    """
+    raw = default or os.environ.get("FACTORY_RUNS_ROOT") or "./runs"
+    return Path(raw).expanduser().resolve()
+
+
+def _reject_symlinks_between(allowed_root: Path, candidate: Path) -> None:
+    """Refuse any symlink component between the anchor and the candidate."""
+    absolute = Path(os.path.abspath(candidate))
+    if absolute != allowed_root and allowed_root not in absolute.parents:
+        raise ValueError("runs_root must stay within the server's configured --runs-root")
+    current = allowed_root
+    for part in absolute.relative_to(allowed_root).parts:
+        current = current / part
+        if current.is_symlink():
+            raise ValueError(f"runs_root must not contain a symlink: {current}")
+
+
+def _runs_root(arguments: dict[str, Any], default: str | None) -> str:
+    allowed_root = _allowed_runs_root(default)
     value = arguments.get("runs_root")
     if value is None:
-        return default
+        return str(allowed_root)
     if not isinstance(value, str) or not value.strip():
         raise ValueError("runs_root must be a non-empty string")
     candidate = Path(value).expanduser()
     if candidate.is_symlink():
         raise ValueError("runs_root must not be a symlink")
-    if default is not None:
-        allowed_root = Path(default).expanduser().resolve()
-        resolved = candidate.resolve()
-        if not resolved.is_relative_to(allowed_root):
-            raise ValueError("runs_root must stay within the server's configured --runs-root")
-        return str(resolved)
-    return value
+    _reject_symlinks_between(allowed_root, candidate)
+    resolved = candidate.resolve()
+    if not resolved.is_relative_to(allowed_root):
+        raise ValueError("runs_root must stay within the server's configured --runs-root")
+    return str(resolved)
 
 
 def _tool_doctor(arguments: dict[str, Any], runs_root: str | None) -> dict[str, Any]:
@@ -109,7 +131,7 @@ def _tool_verify(arguments: dict[str, Any], runs_root: str | None) -> dict[str, 
     stage = arguments.get("stage")
     if stage is not None and not isinstance(stage, str):
         raise ValueError("stage must be a string")
-    require_gate = bool(arguments.get("require_gate", False))
+    require_gate = arguments.get("require_gate", False)
     run_dir = safe_run_dir(run_id, _runs_root(arguments, runs_root))
     errors = verify_run(run_dir, stage, require_gate=require_gate)
     errors.extend(verify_checkpoint(run_dir))
@@ -203,6 +225,27 @@ _HANDLERS = {
     "factory_verify": _tool_verify,
     "factory_reliability_check": _tool_reliability,
 }
+_TOOL_SCHEMAS = {tool["name"]: tool["inputSchema"] for tool in TOOLS}
+
+
+def _validate_tool_arguments(name: str, arguments: dict[str, Any]) -> None:
+    """Enforce the advertised schema: no extra keys, exact JSON types."""
+    schema = _TOOL_SCHEMAS[name]
+    properties = schema.get("properties") or {}
+    unknown = sorted(set(arguments) - set(properties))
+    if unknown:
+        raise ValueError(
+            f"unknown argument(s) for {name}: {', '.join(unknown)}"
+        )
+    for required in schema.get("required") or []:
+        if required not in arguments:
+            raise ValueError(f"missing required argument for {name}: {required}")
+    for key, value in arguments.items():
+        expected = (properties.get(key) or {}).get("type")
+        if expected == "boolean" and not isinstance(value, bool):
+            raise ValueError(f"argument {key!r} must be a boolean")
+        if expected == "string" and not isinstance(value, str):
+            raise ValueError(f"argument {key!r} must be a string")
 
 
 class _ProtocolError(Exception):
@@ -225,6 +268,7 @@ def _call_tool(name: str, arguments: dict[str, Any], runs_root: str | None) -> d
     if handler is None:
         raise _ProtocolError(-32602, f"unknown tool: {name} (this server is read-only)")
     try:
+        _validate_tool_arguments(name, arguments)
         return handler(arguments, runs_root)
     except (FactoryError, ValueError) as exc:
         return _envelope(False, errors=[str(exc)])
@@ -292,12 +336,16 @@ def serve(stream_in: TextIO, stream_out: TextIO, *, runs_root: str | None = None
         raw = stream_in.readline(MAX_MESSAGE_BYTES + 1)
         if not raw:
             break
-        if len(raw) > MAX_MESSAGE_BYTES and not raw.endswith("\n"):
+        # readline() counts characters for a TextIO stream; UTF-8 can take 4
+        # bytes per character, so the limit has to be enforced in bytes.
+        oversized = len(raw.encode("utf-8")) > MAX_MESSAGE_BYTES
+        if oversized and not raw.endswith("\n"):
             # Drain remainder of the oversized frame so the next line parses cleanly.
             while True:
                 chunk = stream_in.readline(MAX_MESSAGE_BYTES + 1)
                 if not chunk or chunk.endswith("\n"):
                     break
+        if oversized:
             response: dict[str, Any] | None = _error_response(
                 None, -32700, f"Parse error: message exceeds {MAX_MESSAGE_BYTES} bytes"
             )

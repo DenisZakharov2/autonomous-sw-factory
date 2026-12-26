@@ -26,7 +26,8 @@ from pathlib import Path
 from typing import Any
 
 from .config import _read_yaml, validate_against_schema
-from .errors import ConfigError
+from .errors import ConfigError, RunError
+from .paths import ensure_within
 
 PLUGINS_DIR_ENV = "FACTORY_PLUGINS_DIR"
 
@@ -45,29 +46,54 @@ def plugins_fingerprint(root: Path | None = None) -> tuple[tuple[str, int, int],
         return ()
     stamps: list[tuple[str, int, int]] = []
     for path in sorted(base.rglob("*")):
-        if path.is_file() and "__pycache__" not in path.parts:
+        if path.is_symlink() or "__pycache__" in path.parts:
+            continue
+        try:
+            if not path.is_file():
+                continue
             stat = path.stat()
-            stamps.append((str(path.relative_to(base)), stat.st_size, stat.st_mtime_ns))
+        except OSError:
+            # A dangling link or a directory removed mid-walk must not crash
+            # the cache-key computation.
+            continue
+        stamps.append((str(path.relative_to(base)), stat.st_size, stat.st_mtime_ns))
     return tuple(stamps)
 
 
-def discover_plugins(root: Path | None = None) -> list[dict[str, Any]]:
+def discover_plugins(root: Path | None = None) -> list[dict[str, Any]]:  # noqa: C901
     """Validate every plugin under the root; fail closed on the first bad one."""
     base = root if root is not None else plugins_root()
+    if base.is_symlink():
+        raise ConfigError(f"plugins root must not be a symlink: {base}")
     if not base.is_dir():
         return []
     plugins: list[dict[str, Any]] = []
-    for entry in sorted(child for child in base.iterdir() if child.is_dir()):
+    seen_names: set[str] = set()
+    for entry in sorted(base.iterdir()):
+        if entry.is_symlink():
+            raise ConfigError(f"plugin entry must not be a symlink: {entry}")
+        if not entry.is_dir():
+            continue
         manifest = entry / "plugin.yaml"
+        if manifest.is_symlink():
+            raise ConfigError(f"plugin {entry.name}: plugin.yaml must not be a symlink")
         if not manifest.is_file():
             continue
         data = _read_yaml(manifest)
         if not isinstance(data, dict):
             raise ConfigError(f"plugin {entry.name}: plugin.yaml must be a mapping")
         validate_against_schema(data, "plugin.schema.json", f"plugin {entry.name}")
+        if data["name"] in seen_names:
+            raise ConfigError(f"duplicate plugin name: {data['name']!r}")
+        seen_names.add(data["name"])
         roles: list[dict[str, Any]] = []
         for role in data["roles"]:
-            card = (entry / str(role["card"])).resolve()
+            card_raw = entry / str(role["card"])
+            if card_raw.is_symlink():
+                raise ConfigError(
+                    f"plugin {data['name']}: card {role['card']!r} must not be a symlink"
+                )
+            card = card_raw.resolve()
             if entry.resolve() not in card.parents:
                 raise ConfigError(
                     f"plugin {data['name']}: card {role['card']!r} escapes the plugin directory"
@@ -169,7 +195,8 @@ def _validate_assignment_availability(
     builtin: set[str],
     own_roles: set[str],
 ) -> None:
-    for mode in plugin["modes"] or list(pipeline["modes"]):
+    modes = plugin["modes"] if plugin["modes"] is not None else list(pipeline["modes"])
+    for mode in modes:
         cfg = pipeline["modes"][mode]
         available = builtin if (cfg.get("roles") or []) == ["*"] else {str(r) for r in cfg.get("roles") or []}
         available |= own_roles
@@ -206,7 +233,7 @@ def _merge_mode(cfg: dict[str, Any], plugin: dict[str, Any], new_role_ids: list[
 
 
 def _merge_plugin(pipeline: dict[str, Any], plugin: dict[str, Any]) -> None:
-    modes = plugin["modes"] or list(pipeline["modes"])
+    modes = plugin["modes"] if plugin["modes"] is not None else list(pipeline["modes"])
     new_role_ids = [role["id"] for role in plugin["roles"]]
     for mode in modes:
         _merge_mode(pipeline["modes"][mode], plugin, new_role_ids)
@@ -230,7 +257,14 @@ def resolve_role_card(role_id: str, *, root: Path | None = None) -> Path | None:
     """Resolve a role card path across builtin roles and installed plugins."""
     from .config import PACKAGE_ROOT
 
+    if not role_id or "/" in role_id or "\\" in role_id or ".." in role_id:
+        return None
+    roles_dir = (PACKAGE_ROOT / "roles").resolve()
     builtin = PACKAGE_ROOT / "roles" / f"{role_id}.md"
+    try:
+        ensure_within(builtin, roles_dir)
+    except RunError:
+        return None
     if builtin.is_file():
         return builtin
     try:

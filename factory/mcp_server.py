@@ -19,6 +19,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from pathlib import Path
 from typing import Any, TextIO
 
 from . import __version__
@@ -32,6 +33,7 @@ from .verify import rerecord_summary, verify_run
 
 PROTOCOL_VERSION = "2024-11-05"
 SERVER_NAME = "autonomous-sw-factory"
+MAX_MESSAGE_BYTES = 1024 * 1024  # 1 MiB per JSON-RPC message line
 
 _RUN_ID_SCHEMA = {
     "type": "string",
@@ -69,8 +71,17 @@ def _runs_root(arguments: dict[str, Any], default: str | None) -> str | None:
     value = arguments.get("runs_root")
     if value is None:
         return default
-    if not isinstance(value, str):
-        raise ValueError("runs_root must be a string")
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError("runs_root must be a non-empty string")
+    candidate = Path(value).expanduser()
+    if candidate.is_symlink():
+        raise ValueError("runs_root must not be a symlink")
+    if default is not None:
+        allowed_root = Path(default).expanduser().resolve()
+        resolved = candidate.resolve()
+        if not resolved.is_relative_to(allowed_root):
+            raise ValueError("runs_root must stay within the server's configured --runs-root")
+        return str(resolved)
     return value
 
 
@@ -134,6 +145,7 @@ def _schema(
         "type": "object",
         "properties": properties,
         "required": list(required or []),
+        "additionalProperties": False,
     }
 
 
@@ -214,11 +226,11 @@ def _call_tool(name: str, arguments: dict[str, Any], runs_root: str | None) -> d
         raise _ProtocolError(-32602, f"unknown tool: {name} (this server is read-only)")
     try:
         return handler(arguments, runs_root)
-    except FactoryError as exc:
+    except (FactoryError, ValueError) as exc:
         return _envelope(False, errors=[str(exc)])
     except Exception as exc:
-        # A bad argument or an unreadable run is a tool result, not a crash.
-        return _envelope(False, errors=[str(exc)])
+        # Do not leak raw internal paths or trace details from unexpected errors.
+        return _envelope(False, errors=[f"internal error ({type(exc).__name__})"])
 
 
 def handle_message(message: Any, runs_root: str | None = None) -> dict[str, Any] | None:  # noqa: C901
@@ -252,7 +264,8 @@ def handle_message(message: Any, runs_root: str | None = None) -> dict[str, Any]
         if not isinstance(params, dict):
             return _error_response(msg_id, -32602, "params must be an object")
         name = params.get("name")
-        arguments = params.get("arguments") or {}
+        raw_args = params.get("arguments")
+        arguments = {} if raw_args is None else raw_args
         if not isinstance(name, str) or not name:
             return _error_response(msg_id, -32602, "tool name is required")
         if not isinstance(arguments, dict):
@@ -275,22 +288,37 @@ def handle_message(message: Any, runs_root: str | None = None) -> dict[str, Any]
 
 def serve(stream_in: TextIO, stream_out: TextIO, *, runs_root: str | None = None) -> None:
     """Read newline-delimited JSON-RPC messages until EOF; never die on bad input."""
-    for raw in stream_in:
+    while True:
+        raw = stream_in.readline(MAX_MESSAGE_BYTES + 1)
+        if not raw:
+            break
+        if len(raw) > MAX_MESSAGE_BYTES and not raw.endswith("\n"):
+            # Drain remainder of the oversized frame so the next line parses cleanly.
+            while True:
+                chunk = stream_in.readline(MAX_MESSAGE_BYTES + 1)
+                if not chunk or chunk.endswith("\n"):
+                    break
+            response: dict[str, Any] | None = _error_response(
+                None, -32700, f"Parse error: message exceeds {MAX_MESSAGE_BYTES} bytes"
+            )
+            stream_out.write(json.dumps(response, ensure_ascii=False) + "\n")
+            stream_out.flush()
+            continue
         line = raw.strip()
         if not line:
             continue
         try:
             message = json.loads(line)
         except json.JSONDecodeError as exc:
-            response: dict[str, Any] | None = _error_response(
-                None, -32700, f"Parse error: {exc.msg}"
-            )
+            response = _error_response(None, -32700, f"Parse error: {exc.msg}")
         else:
             try:
                 response = handle_message(message, runs_root)
             except Exception as exc:  # pragma: no cover - defensive net
                 msg_id = message.get("id") if isinstance(message, dict) else None
-                response = _error_response(msg_id, -32603, f"Internal error: {exc}")
+                response = _error_response(
+                    msg_id, -32603, f"Internal error ({type(exc).__name__})"
+                )
         if response is not None:
             stream_out.write(json.dumps(response, ensure_ascii=False) + "\n")
             stream_out.flush()

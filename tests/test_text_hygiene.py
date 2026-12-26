@@ -81,6 +81,21 @@ def test_mixed_cyrillic_latin_homoglyph_is_reported(tmp_path):
     assert "Сnapshot" in result.stdout
 
 
+def test_broken_relative_markdown_link_is_reported(tmp_path):
+    _make_repo(tmp_path)
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "note.md").write_text(
+        "[Верх](../README.md)\n\n[Битая](missing.md)\n\n"
+        "```\n[в коде](nope.md)\n```\n",
+        encoding="utf-8",
+    )
+    result = _run(tmp_path)
+    assert result.returncode == 1
+    assert "docs/note.md:3:" in result.stdout
+    assert "broken relative markdown link 'missing.md'" in result.stdout
+    assert "nope.md" not in result.stdout
+
+
 def test_version_mismatch_is_reported(tmp_path):
     _make_repo(tmp_path, "1.2.3")
     (tmp_path / "HANDOFF.md").write_text(

@@ -4,6 +4,7 @@
 Checks:
 - stray CJK / Devanagari / Arabic characters in Markdown;
 - mixed Cyrillic-Latin tokens (homoglyphs such as `Сnapshot`);
+- broken relative Markdown links outside fenced code blocks;
 - the version in VERSION matches README.md, README.en.md, PROJECT_STATUS.md and HANDOFF.md.
 
 Prints `path:line: message` for every violation and exits 1 if any are found.
@@ -42,6 +43,8 @@ STRAY_RE = re.compile("[" + "".join(ranges for _, ranges in _STRAY_RANGES) + "]"
 LATIN_RE = re.compile(r"[A-Za-z]")
 CYRILLIC_RE = re.compile(r"[\u0400-\u04ff]")
 TOKEN_RE = re.compile(r"[A-Za-z\u0400-\u04ff]+")
+LINK_RE = re.compile(r"\[[^\]]+\]\(([^)#\s]+)(?:#[^)]*)?\)")
+EXTERNAL_SCHEMES = ("http://", "https://", "mailto:", "data:")
 
 VERSION_DECLARATIONS: dict[str, tuple[re.Pattern[str], ...]] = {
     "README.md": (
@@ -100,6 +103,30 @@ def check_markdown(path: Path, root: Path) -> list[str]:
                 f"{rel}:{lineno}: mixed Cyrillic/Latin token {token!r} "
                 "(possible homoglyph)"
             )
+    errors.extend(_link_errors(path, root, text, rel))
+    return errors
+
+
+def _link_errors(path: Path, root: Path, text: str, rel: str) -> list[str]:
+    errors: list[str] = []
+    in_fence = False
+    for lineno, line in enumerate(text.splitlines(), 1):
+        stripped = line.lstrip()
+        if stripped.startswith(("```", "~~~")):
+            in_fence = not in_fence
+            continue
+        if in_fence:
+            continue
+        for match in LINK_RE.finditer(line):
+            target = match.group(1)
+            if target.startswith(EXTERNAL_SCHEMES):
+                continue
+            resolved_local = (path.parent / target).resolve()
+            resolved_root = (root / target.lstrip("/")).resolve()
+            if not resolved_local.exists() and not resolved_root.exists():
+                errors.append(
+                    f"{rel}:{lineno}: broken relative markdown link {target!r}"
+                )
     return errors
 
 

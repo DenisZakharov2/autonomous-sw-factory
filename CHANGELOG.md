@@ -4,6 +4,26 @@ All notable changes are recorded here. From `1.0.0` the project follows Semantic
 
 ---
 
+## [1.2.0] — 2026-12-26
+
+Эргономика для ИИ-агентов по разделу 6 отчёта v1.1.1 (`Audit/specs/agent-ergonomics-mcp.md`): read-only MCP-сервер, единый `--json` конверт диагностических команд и CI-проверка текстовой/версионной гигиены.
+
+### Добавлено
+- `factory/mcp_server.py` — опциональный read-only MCP-сервер поверх stdio (JSON-RPC 2.0, только стандартная библиотека, без демона и сети). Инструменты: `factory_doctor`, `factory_status`, `factory_next`, `factory_verify`, `factory_reliability_check`. Мутирующие операции (`gate_approve`, `accept_risk`, `stage_reset`, `task_reset`, `quarantine scan --approved-by human:*` и др.) не выставляются: неизвестный инструмент возвращает `-32602`; ошибки инструментов не роняют сервер. Запуск: `python -m factory.mcp_server [--runs-root PATH]`. Документация подключения — `docs/mcp.md`.
+- Единый `--json` конверт `{ok, errors, warnings, details}` для `factory doctor`, `factory quarantine scan`, `factory quarantine verify-lock` и `factory lock check`; человекочитаемый вывод и коды возврата сохранены. `factory doctor --json` теперь отдаёт конверт, прежние плоские поля перенесены в `details` (включая `strict`).
+- `scripts/check_text_hygiene.py` + шаг `Text hygiene` в CI job `lint`: запрет stray CJK/Devanagari/Arabic, поиск смешанных кириллическо-латинских токенов (гомоглифов), проверка совпадения версии в `VERSION`, `README.md`, `README.en.md`, `PROJECT_STATUS.md`, `HANDOFF.md`. Скрипт печатает `файл:строка` и возвращает 1 при нарушениях; принудительно включает UTF-8 на Windows-консолях.
+- Тесты: `tests/test_diagnostics_json.py`, `tests/test_mcp_server.py`, `tests/test_text_hygiene.py`; обновлены `tests/test_cli.py`, `tests/test_invariants.py`, снимок `tests/snapshots/cli_surface.json` (`quarantine --json`).
+
+### Исправлено
+- Два смешанных кириллическо-латинских токена в цитатах `CHANGELOG.md` переформулированы, чтобы текущее дерево проходило новую проверку.
+- `MANIFEST.in` включает `PROJECT_STATUS.md` и `HANDOFF.md` — sdist проходит `check_text_hygiene.py` и тесты в чистом окружении.
+
+### Проверено
+- `ruff check factory/ tests/`, `mypy`, `python -m compileall -q factory/ tests/`, `python scripts/sync_nano_fixture.py --check`, `python scripts/check_text_hygiene.py` — чисто.
+- Полный локальный `pytest` — 963 passed, 2 skipped, 0 failed (965 collected); CI PR #42 зелёный на Linux/Windows/macOS, включая lint, eval, integration и build.
+
+---
+
 ## [1.1.2] — 2026-12-26
 
 Fix-kit пост-ревью v1.1.1 (`Audit/`): закрыты подтверждённые находки Batch A (безопасность), Batch B (надёжность) и Batch C (документация/Unicode).

@@ -1,10 +1,10 @@
 # PROJECT_STATUS — снимок состояния проекта
 
 **Дата снимка:** 2026-12-26  \
-**Версия:** 1.1.2 (ветка `main`, fix-kit пост-ревью v1.1.1 закрыт)  \
-**Коммит `main`:** `4721c78` (fix-kit, merge PR #41)  \
-**Последний релиз:** [v1.1.2](https://github.com/DenisZakharov2/autonomous-sw-factory/releases/tag/v1.1.2)  \
-**Состояние репозитория:** v1.1.2 — закрыты находки пост-ревью v1.1.1 (Batch A/B/C fix-kit).
+**Версия:** 1.2.0 (ветка `main`, рекомендации раздела 6 отчёта v1.1.1 закрыты)  \
+**Коммит `main`:** `971355f` (feat agent-ergonomics, merge PR #42)  \
+**Последний релиз:** [v1.2.0](https://github.com/DenisZakharov2/autonomous-sw-factory/releases/tag/v1.2.0)  \
+**Состояние репозитория:** v1.2.0 — read-only MCP-сервер, единый `--json` конверт диагностики, `check_text_hygiene` в CI.
 
 > Это снимок «как есть» на указанную дату. Плановый документ — `HANDOFF.md`, история изменений — `CHANGELOG.md`.
 
@@ -18,8 +18,9 @@
 - **Multi-approver gates завершён (v1.0.31):** `approvers[]`, `required_approvals`, частичные аппрувы, JTI, reset с сохранением attempts.
 - **Rework-цикл исправлен (v1.0.32):** повторные reject'ы при доработке снова считаются, fresh PASS открывает новый цикл аппрува, старые аппрувы не переносятся; 4 упавших теста 1.0.31 починены без ослабления инвариантов.
 - **Backup/Restore завершён (v1.0.33):** подписанные бандлы, `factory backup`/`factory restore`, 11 тестов, `docs/backup-restore.md`.
-- **Текущая версия репозитория:** `v1.1.2` (fix-kit пост-ревью v1.1.1; ранее v1.1.1 — Batch 6, v1.1.0 — батчи 1–5). Подробности — в `CHANGELOG.md`.
-- **Фазы 1–3 плана:** закрыты полностью (включая задачу 3.5 — Hosted runtime docker-compose, v1.0.45); дальнейшие работы — технический долг и рекомендации раздела 6 отчёта v1.1.1 (read-only MCP, `--json`, `check_text_hygiene`).
+- **Текущая версия репозитория:** `v1.2.0` (read-only MCP-сервер, единый `--json` конверт диагностики, `scripts/check_text_hygiene.py` в CI; ранее v1.1.2 — fix-kit пост-ревью v1.1.1). Подробности — в `CHANGELOG.md`.
+- **Эргономика для ИИ-агентов (v1.2.0):** опциональный read-only MCP-сервер `factory/mcp_server.py` (stdio, только stdlib) с инструментами `factory_doctor`, `factory_status`, `factory_next`, `factory_verify`, `factory_reliability_check` и без мутирующих операций; единый конверт `{ok, errors, warnings, details}` для `doctor`, `quarantine scan`, `quarantine verify-lock`, `lock check`; CI-проверка текстовой и версионной гигиены.
+- **Фазы 1–3 плана:** закрыты полностью (включая задачу 3.5 — Hosted runtime docker-compose, v1.0.45); рекомендации раздела 6 отчёта v1.1.1 (read-only MCP, `--json`, `check_text_hygiene`) реализованы в v1.2.0; дальнейшие работы — технический долг.
 
 ---
 
@@ -47,6 +48,7 @@
 
 | Версия | Что вошло |
 |---|---|
+| **1.2.0** | Read-only MCP-сервер (stdio, 5 read-only инструментов), единый `--json` конверт `{ok, errors, warnings, details}` для `doctor`/`quarantine scan`/`quarantine verify-lock`/`lock check`, `scripts/check_text_hygiene.py` в CI lint |
 | **1.1.2** | Fix-kit пост-ревью v1.1.1: HMAC для `human`-гейтов и карантина, симлинк-защита UI, lock checkpoint, https-only webhook, явные ошибки политик, umask сокета, документация/Unicode |
 | **1.1.1** | Batch 6: остатки аудита, `require_code_replay`, семантический re-record, смешанные гейты, симлинк-защиты, UI-оптимизация, `tests/test_batch6_hardening.py` |
 | **1.1.0** | Закрытие независимого аудита v1.0.49 (батчи 1–5): гейты, brownfield, операторский конфиг, границы доверия, плагины, UI, документация |

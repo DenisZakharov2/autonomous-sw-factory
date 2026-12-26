@@ -1,6 +1,6 @@
 # Handoff — план работ и развития Autonomous Software Factory
 
-**Версия репозитория:** 1.1.2
+**Версия репозитория:** 1.2.0
 **Статус:** актуальный план разработки (Фаза 1 завершена: задачи 1.1–1.7; Фаза 2: задачи 2.1–2.7; Фаза 3: задачи 3.1–3.5; все три фазы закрыты)  
 **Авторы:** пользователь + Hermes Agent (совместно, без подрядчиков)  
 **Режим:** не торопимся, но системно и постоянно
@@ -39,7 +39,7 @@
 
 ---
 
-## 3. Текущее состояние (v1.0.33)
+## 3. Текущее состояние (v1.2.0)
 
 | Компонент | Состояние | Замечание |
 |-----------|-----------|-----------|
@@ -58,7 +58,9 @@
 | `factory/ui/static/index.html` | 2636 строк inline JS + CSS | CSP содержит `unsafe-inline` | Готово (v1.0.30) |
 | `factory/engine/gates.py` | Есть | Мульти-аппрувер + rework-цикл без обхода эскалации | **Готово (v1.0.32)** |
 | `factory/verify/` (пакет) vs `factory/engine/verification.py` | Предикатное дублирование (probe 2026-12-12) | Целиком не дублируют: пакет — read-only аудит, verification.py — запись VERIFY и live freshness-guards; общих имён функций нет, импортов друг в друга нет, поведенческих расхождений probe не нашёл. Дублируются предикаты: выбор новейшего VERIFY по (stage, task) — 4 реализации при общем `journal.in_verdict_scope`; привязка по хэшам артефактов — 5 вариаций; вывод approvers гейта — 2 копии (`gates.py`, `verify/core.py`) | Отложено осознанно: консолидировать при следующей функциональной правке verification-зоны; предполагаемый владелец общего предиката — `journal.py` |
-| Тесты | 946 passed, 2 skipped (948 collected, v1.1.2) | Полный локальный прогон 2026-12-26; CI на PR #41 зелёный | Актуально |
+| `factory/mcp_server.py` | Новый файл (v1.2.0) | Read-only MCP-сервер (stdio, JSON-RPC 2.0, stdlib): `factory_doctor`, `factory_status`, `factory_next`, `factory_verify`, `factory_reliability_check`; мутирующие операции не выставляются; `docs/mcp.md`, `tests/test_mcp_server.py` | Готово |
+| `scripts/check_text_hygiene.py` | Новый файл (v1.2.0) | Проверка stray CJK/Devanagari/Arabic, смешанных кириллическо-латинских токенов и версии в VERSION/README/README.en/PROJECT_STATUS/HANDOFF; шаг в CI lint; `tests/test_text_hygiene.py` | Готово |
+| Тесты | 963 passed, 2 skipped (965 collected, v1.2.0) | Полный локальный прогон 2026-12-26; CI на PR #42 зелёный | Актуально |
 | JTI-токены для гейтов | Внедрены | `FACTORY_APPROVAL_KEY` required, spent JTI store | Есть |
 | Credential proxy | Есть | E2E интеграционные тесты созданы | Есть |
 

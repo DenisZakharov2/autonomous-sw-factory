@@ -261,6 +261,7 @@ def test_policies_refuses_symlinked_artifact(tmp_path: Path) -> None:
 
 def test_quarantine_human_can_approve_caution_and_verify_lock_rejects_symlink(
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     skill = tmp_path / "skill-a"
     skill.mkdir()
@@ -286,6 +287,18 @@ def test_quarantine_human_can_approve_caution_and_verify_lock_rejects_symlink(
         )
         return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
 
+    from factory.engine.gates import make_approval_token
+
+    key = b"k" * 32
+    monkeypatch.setenv("FACTORY_APPROVAL_KEY", key.decode("ascii"))
+    monkeypatch.setenv("FACTORY_CHECKPOINT_DIR", str(tmp_path / "cp"))
+    token = make_approval_token(
+        key=key,
+        run_id="quarantine",
+        subject="skill-a",
+        approver="human:reviewer",
+        action="quarantine-approve",
+    )
     action, _res, entry = quarantine_skill(
         skill,
         name="skill-a",
@@ -294,6 +307,7 @@ def test_quarantine_human_can_approve_caution_and_verify_lock_rejects_symlink(
         license="MIT",
         lock_path=lock,
         approved_by="human:reviewer",
+        approval_token=token,
         runner=fake_runner,
     )
     assert action == ESCALATE_HUMAN

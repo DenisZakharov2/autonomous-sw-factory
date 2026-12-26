@@ -24,7 +24,7 @@ except ImportError:  # pragma: no cover - POSIX
     msvcrt = None  # type: ignore[assignment]
 
 from ..checkpoint import store_dir as checkpoint_store_dir
-from ..config import load_budget, load_pipeline, load_run_artifacts
+from ..config import is_human_approver, load_budget, load_pipeline, load_run_artifacts
 from ..errors import RunError, VerificationError
 from ..journal import read_events, record_event, run_lock, utc_now
 from ..paths import run_dir as safe_run_dir
@@ -62,7 +62,7 @@ from .verification import (
     verification_report,
 )
 
-APPROVAL_ACTIONS = frozenset({"approve", "reject", "accept-risk", "reset", "task-reset"})
+APPROVAL_ACTIONS = frozenset({"approve", "reject", "accept-risk", "reset", "task-reset", "quarantine-approve"})
 MAX_APPROVAL_TTL_S = 24 * 60 * 60
 DEFAULT_APPROVAL_TTL_S = 15 * 60
 MIN_APPROVAL_KEY_BYTES = 32
@@ -201,6 +201,10 @@ def _spend_jti(jti: str) -> None:
     first (cheap, lock-free) and spend it inside the run lock after every
     precondition of the decision has passed, so a decision that fails its
     preconditions does not burn the operator's token.
+
+    The spend is persisted before the decision event and state are written:
+    a crash between the two burns the token without recording the decision.
+    That fail-closed trade-off is intentional — a replay must never be possible.
     """
     with _jti_store_lock():
         jtis = _read_jti_store()
@@ -346,7 +350,7 @@ def _check_gate_approver(stage: dict[str, Any], approver: str) -> None:
     # countersignature, not human-only.
     if approver in approvers:
         return
-    if "human" in approvers and approver.startswith("human:"):
+    if "human" in approvers and is_human_approver(approver):
         return
     if "human" in approvers:
         raise RunError(
@@ -386,7 +390,7 @@ def gate_approve(  # noqa: C901
     # must not burn the operator's single-use token.
     jti = (
         _verify_approval_token(run_id, gate_id, approver, approval_token, "approve")
-        if approver.startswith("human:")
+        if is_human_approver(approver)
         else None
     )
     approval = "hmac" if jti is not None else "role"
@@ -531,8 +535,8 @@ def gate_approve(  # noqa: C901
             set_current_stage(state, pipeline)
             
             prepared_plan = _prepare_plan(run_dir, state) if stage["id"] == "s3_plan" else None
-            model = _model_for("00-orchestrator" if approver.startswith("human:") else approver, "tier-3-frontier")
-            role = "00-orchestrator" if approver.startswith("human:") else approver
+            model = _model_for("00-orchestrator" if is_human_approver(approver) else approver, "tier-3-frontier")
+            role = "00-orchestrator" if is_human_approver(approver) else approver
             event = record_event(
                 run_dir,
                 state,
@@ -560,8 +564,8 @@ def gate_approve(  # noqa: C901
             # Partial approval - gate stays pending
             gate["status"] = "pending"
             # Record partial approval event
-            model = _model_for("00-orchestrator" if approver.startswith("human:") else approver, "tier-3-frontier")
-            role = "00-orchestrator" if approver.startswith("human:") else approver
+            model = _model_for("00-orchestrator" if is_human_approver(approver) else approver, "tier-3-frontier")
+            role = "00-orchestrator" if is_human_approver(approver) else approver
             event = record_event(
                 run_dir,
                 state,
@@ -602,7 +606,7 @@ def gate_reject(  # noqa: RET503
     _check_gate_approver(stage, approver)
     jti = (
         _verify_approval_token(run_id, gate_id, approver, approval_token, "reject")
-        if approver.startswith("human:")
+        if is_human_approver(approver)
         else None
     )
     approval = "hmac" if jti is not None else "role"
@@ -670,8 +674,8 @@ def gate_reject(  # noqa: RET503
                 _reopen_stage_tasks(state, stage["id"])
             summary = f"Gate {gate_id} rejected by {approver}; rework returned to {stage['rework_to']}"
         set_current_stage(state, pipeline)
-        model = _model_for("00-orchestrator" if approver.startswith("human:") else approver)
-        role = "00-orchestrator" if approver.startswith("human:") else approver
+        model = _model_for("00-orchestrator" if is_human_approver(approver) else approver)
+        role = "00-orchestrator" if is_human_approver(approver) else approver
         if jti is not None:
             _spend_jti(jti)
         event = record_event(
@@ -984,18 +988,22 @@ def veto(
 
 
 def _validate_gate_external_webhook(gate: dict[str, Any]) -> None:
-    """external_webhook, если задан, должен быть валидным HTTP(S) URL."""
+    """Validate reserved `external_webhook` field (not yet invoked by the engine).
+
+    Requires HTTPS so future webhook dispatch cannot downgrade to plaintext HTTP;
+    see specs/gate-webhooks-and-ttl.md before wiring an HTTP client.
+    """
     webhook = gate.get("external_webhook")
     if webhook is None:
         return
     if not isinstance(webhook, str) or not webhook:
         raise RunError(f"external_webhook must be a non-empty string, got {webhook!r}")
     parsed = urlparse(webhook)
-    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
-        raise RunError(f"external_webhook must be a valid http(s) URL: {webhook!r}")
+    if parsed.scheme != "https" or not parsed.netloc:
+        raise RunError(f"external_webhook must be a valid https URL: {webhook!r}")
 
 def _validate_gate_approval_ttl(gate: dict[str, Any]) -> None:
-    """approval_ttl_seconds, если задан, должен быть неотрицательным целым."""
+    """Validate reserved `approval_ttl_seconds` field (not yet enforced by the engine)."""
     ttl = gate.get("approval_ttl_seconds")
     if ttl is None:
         return

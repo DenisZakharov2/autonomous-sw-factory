@@ -39,6 +39,7 @@ def cmd_quarantine(args: argparse.Namespace) -> int:
     action, result, entry = quarantine_skill(
         Path(args.path), name=args.name, pack=args.pack, commit=args.commit,
         license=args.license, lock_path=Path(args.lock), approved_by=args.approved_by,
+        approval_token=args.approval_token, run_id=args.run_id,
         scanner=args.scanner, min_coverage=args.min_coverage, no_llm=args.no_llm,
     )
     display = args.name or result.skill_name or Path(args.path).name
@@ -100,6 +101,11 @@ def register(sub: argparse._SubParsersAction) -> None:
         "--approved-by",
         default="auto:skillspector",
         help="lock approver: 'human:<id>' or 'auto:skillspector' (enforced by the lock schema)",
+    )
+    parser.add_argument(
+        "--approval-token",
+        default=None,
+        help="HMAC approval token (exp.jti.hmac) required when --approved-by human:<id> approves a CAUTION skill",
     )
     parser.add_argument("--scanner", default="skillspector")
     parser.add_argument("--min-coverage", type=float, default=95.0)

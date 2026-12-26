@@ -155,7 +155,10 @@ def _eval_sections(
     spec = entries.get(artifact_id) or {}
     raw = str(spec.get("path") or f"artifacts/{artifact_id}")
     if "{" in raw:
-        raw = f"artifacts/{artifact_id}"
+        return [
+            f"{pid}: artifact {artifact_id!r} uses a templated path {raw!r}; "
+            "policies require a static artifact path"
+        ]
     base = project_root().resolve() if spec.get("root") else run_dir.resolve()
     raw_target = base / raw
     try:

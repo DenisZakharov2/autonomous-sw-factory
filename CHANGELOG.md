@@ -555,8 +555,8 @@ Batch 6: закрыты остатки независимого аудита v1.
 
 ### Тесты
 
-- **`tests/test_invariants.py`.** すべて инварианты INV-01..08 + DOC-01/DOC-02, включая сценарий удаления роли (`test_deleting_a_role_card_fails_doctor`) и strict JSON (`test_strict_json_reports_ok_false`).
-- **`tests/test_cli_layout.py`.** 3 новых теста для `quickstart`: non-interactive создаёт run, `--yes` требует `--run-id`, некорректный run_id отвергается. Сnapshot CLI-поверхности обновлён (28 команд, порядок зафиксирован).
+- **`tests/test_invariants.py`.** Все инварианты INV-01..08 + DOC-01/DOC-02, включая сценарий удаления роли (`test_deleting_a_role_card_fails_doctor`) и strict JSON (`test_strict_json_reports_ok_false`).
+- **`tests/test_cli_layout.py`.** 3 новых теста для `quickstart`: non-interactive создаёт run, `--yes` требует `--run-id`, некорректный run_id отвергается. Snapshot CLI-поверхности обновлён (28 команд, порядок зафиксирован).
 
 ### Исправлено
 
@@ -660,13 +660,13 @@ Batch 6: закрыты остатки независимого аудита v1.
 
 ## [1.0.18] — 2026-11-22
 
-Закрывает остаток P0-3 (часть 3) и PR-C2/PR-F после релиза `1.0.17`: credential proxy получен сквозной E2E-покрытие, eval-हारнес авто-апрувит гейты JTI-токеном, человеческие гейты требуют токены подтверждения.
+Закрывает остаток P0-3 (часть 3) и PR-C2/PR-F после релиза `1.0.17`: credential proxy получен сквозной E2E-покрытие, eval-харнес авто-апрувит гейты JTI-токеном, человеческие гейты требуют токены подтверждения.
 
 ### Инструменты
 
 - **Credential proxy E2E-тесты.** `tests/test_credential_proxy_integration.py` — 17 тестов: генерация конфига с одноразовым токеном (не реальный ключ), валидация allowlist/пуска/токена, сквозная цепочка хост → `proxy_bridge` → Unix-сокет → `CredentialProxy` → фейковый HTTPS-апстрим с самоподписанным сертификатом. Проверяется, что апстрим получает `Authorization: Bearer <real-key>`, а не sandbox-токен; чужой хост — 403, путь вне префикса — 403, отсутствие токена — 401.
-- **PR-F: человеческие гейты требуют токен подтверждения.** 4 файла тестов обновлены на `FACTORY_APPROVAL_KEY` + `make_approval_token(...)` + `gate_approve(..., approval_token=token)`: `tests/test_v012_regressions.py` (8 тестов), `tests/test_verdict_freshness.py` (2), `tests/test_quarantine.py` (1), `tests/test_runtime_standard.py` (1). Паттерн уже ثبت в `tests/test_runtime_loop.py`.
-- **Eval harness.** Гейты авто-апрувятся JTI-токеном, фейк-исполнитель пробежал 7 раннов, все гейты `gate_s00/gate_s0/gate_s1/gate_s7/gate_s9` approuvenы через approval token, финал `complete`, exit 0, `factory doctor` → `DOCTOR OK`, артефакты в `runs/hermes-int-1/`.
+- **PR-F: человеческие гейты требуют токен подтверждения.** 4 файла тестов обновлены на `FACTORY_APPROVAL_KEY` + `make_approval_token(...)` + `gate_approve(..., approval_token=token)`: `tests/test_v012_regressions.py` (8 тестов), `tests/test_verdict_freshness.py` (2), `tests/test_quarantine.py` (1), `tests/test_runtime_standard.py` (1). Паттерн уже зафиксирован в `tests/test_runtime_loop.py`.
+- **Eval harness.** Гейты авто-апрувятся JTI-токеном, фейк-исполнитель пробежал 7 раннов, все гейты `gate_s00/gate_s0/gate_s1/gate_s7/gate_s9` одобрены через approval token, финал `complete`, exit 0, `factory doctor` → `DOCTOR OK`, артефакты в `runs/hermes-int-1/`.
 
 ### Исправлено
 

@@ -328,6 +328,8 @@ def quarantine_skill(
     license: str,
     lock_path: Path,
     approved_by: str = "auto:skillspector",
+    approval_token: str | None = None,
+    run_id: str | None = None,
     scanner: str = "skillspector",
     min_coverage: float = 95.0,
     no_llm: bool = False,
@@ -348,6 +350,17 @@ def quarantine_skill(
         and approved_by.startswith("human:")
         and result.severity in {"LOW", "MEDIUM"}
     )
+    if human_approved_caution:
+        from .engine.gates import _spend_jti, _verify_approval_token
+
+        jti = _verify_approval_token(
+            run_id or "quarantine",
+            effective_name,
+            approved_by,
+            approval_token,
+            "quarantine-approve",
+        )
+        _spend_jti(jti)
     if action == AUTO_ALLOW or human_approved_caution:
         try:
             relative = Path(os.path.relpath(skill_dir, lock_path.parent))

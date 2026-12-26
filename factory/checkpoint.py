@@ -21,9 +21,20 @@ import hashlib
 import hmac
 import json
 import os
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+
+try:  # Linux/macOS
+    import fcntl
+except ImportError:  # pragma: no cover - Windows
+    fcntl = None  # type: ignore[assignment]
+try:  # Windows
+    import msvcrt
+except ImportError:  # pragma: no cover - POSIX
+    msvcrt = None  # type: ignore[assignment]
 
 from .errors import ConfigError, RunError
 from .journal import canonical_json, read_events, run_lock, verify_chain
@@ -124,6 +135,47 @@ def _refuse_key_inside_run(run_dir: Path, key_file: Path | None) -> None:
     )
 
 
+
+
+@contextmanager
+def _store_lock(target: Path) -> Iterator[None]:
+    """Exclusive lock around read-append-write of a checkpoint store file."""
+    lock_path = target.with_name(target.name + ".lock")
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    if lock_path.is_symlink():
+        raise ConfigError(f"checkpoint store lock must not be a symlink: {lock_path}")
+    if fcntl is not None:
+        flags = os.O_RDWR | os.O_CREAT | os.O_APPEND | getattr(os, "O_NOFOLLOW", 0)
+        try:
+            descriptor = os.open(lock_path, flags, 0o600)
+        except OSError as exc:
+            raise ConfigError(f"cannot open checkpoint store lock {lock_path}: {exc}") from exc
+        handle = os.fdopen(descriptor, "a+b")
+    else:  # Windows
+        handle = lock_path.open("a+b")
+    with handle:
+        if fcntl is not None:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+        elif msvcrt is not None:
+            import time
+
+            handle.seek(0)
+            while True:
+                try:
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+                    break
+                except OSError:
+                    time.sleep(0.05)
+        try:
+            yield
+        finally:
+            if fcntl is not None:
+                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+            elif msvcrt is not None:
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+
+
 def _refuse_store_inside_run(run_dir: Path, store: Path) -> None:
     try:
         ensure_within(store, run_dir)
@@ -169,16 +221,19 @@ def sign_run(
     entry["hmac"] = _signature(key, entry)
 
     document: dict[str, Any] = {"run_id": run_dir.name, "key_id": entry["key_id"], "checkpoints": []}
-    if target.is_file():
-        try:
-            previous = json.loads(target.read_text(encoding="utf-8"))
-        except json.JSONDecodeError as exc:
-            raise ConfigError(f"checkpoint store is not valid JSON: {target}: {exc}") from exc
-        if previous.get("run_id") != run_dir.name:
-            raise ConfigError(f"checkpoint store belongs to another run: {target}")
-        document["checkpoints"] = list(previous.get("checkpoints") or [])
-    document["checkpoints"].append(entry)
-    _write_atomic(target, document, 0o600)
+    with _store_lock(target):
+        if target.is_symlink():
+            raise ConfigError(f"checkpoint store must not be a symlink: {target}")
+        if target.is_file():
+            try:
+                previous = json.loads(target.read_text(encoding="utf-8"))
+            except json.JSONDecodeError as exc:
+                raise ConfigError(f"checkpoint store is not valid JSON: {target}: {exc}") from exc
+            if previous.get("run_id") != run_dir.name:
+                raise ConfigError(f"checkpoint store belongs to another run: {target}")
+            document["checkpoints"] = list(previous.get("checkpoints") or [])
+        document["checkpoints"].append(entry)
+        _write_atomic(target, document, 0o600)
 
     run_copy = run_dir / RUN_COPY
     _write_atomic(run_copy, document, 0o644)

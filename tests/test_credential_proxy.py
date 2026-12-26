@@ -125,7 +125,7 @@ class TestOpenCodeSettings:
         self._isolate(tmp_path, monkeypatch)
         self._budget(monkeypatch)
 
-        with pytest.raises(RuntimeFailure, match="must use https"):
+        with pytest.raises(RuntimeFailure, match="not configured"):
             load_settings(kind="opencode")
 
     def test_opencode_env_placeholder_and_explicit_model(

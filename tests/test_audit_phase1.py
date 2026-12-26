@@ -304,7 +304,7 @@ def test_mcp_runs_root_always_anchored(tmp_path: Path, monkeypatch) -> None:
     allowed.mkdir()
     monkeypatch.setenv("FACTORY_RUNS_ROOT", str(allowed))
     with pytest.raises(ValueError, match="configured --runs-root"):
-        mcp_server._runs_root({"runs_root": "/etc"}, None)
+        mcp_server._runs_root({"runs_root": str(tmp_path.parent)}, None)
     with pytest.raises(ValueError, match="configured --runs-root"):
         mcp_server._runs_root({"runs_root": str(tmp_path / "outside")}, None)
     assert mcp_server._runs_root({}, None) == str(allowed.resolve())

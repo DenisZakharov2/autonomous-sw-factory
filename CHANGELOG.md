@@ -4,6 +4,30 @@ All notable changes are recorded here. From `1.0.0` the project follows Semantic
 
 ---
 
+## [1.1.2] — 2026-12-26
+
+Fix-kit пост-ревью v1.1.1 (`Audit/`): закрыты подтверждённые находки Batch A (безопасность), Batch B (надёжность) и Batch C (документация/Unicode).
+
+### Безопасность
+- `gate_approve()`/`gate_reject()` больше не пропускают голую строку `approver="human"` без HMAC-токена `FACTORY_APPROVAL_KEY`; проверка идёт через `is_human_approver()` на всех 6 человеческих гейтах.
+- `quarantine_skill()` для `CAUTION`-скилла с `approved_by="human:<id>"` требует JTI-токен действия `quarantine-approve`; CLI `factory quarantine scan` получил `--approval-token`.
+- `factory/ui/data.py:_read_artifact()` отклоняет симлинки и выход за пределы каталога прогона.
+
+### Надёжность и диагностика
+- `checkpoint.py:sign_run()` берёт эксклюзивный lock на append в checkpoint store; store защищён от симлинков.
+- `credential_proxy.load_settings()` при пустом upstream выдаёт `not configured` вместо ложной ошибки про `https`.
+- `external_webhook` валидируется только как `https://`; `external_webhook`/`approval_ttl_seconds` помечены reserved в схемах и docstring.
+- `policies.py` сообщает ошибку для шаблонных путей артефактов вместо молчаливой подстановки; Unix-сокет proxy создаётся под ограничивающей umask; `Dockerfile` копирует `scripts/`.
+
+### Документация и тесты
+- Исправлены 5 Unicode/текстовых дефектов в `CHANGELOG.md`; синхронизированы версии в `HANDOFF.md`, `PROJECT_STATUS.md`, `AGENTS.md`.
+- Добавлены регрессионные наборы `tests/test_v111_security_fixes.py`, `tests/test_v111_reliability_fixes.py`; обновлён снимок CLI-поверхности.
+
+### Проверено
+- `ruff check factory/ tests/`, `mypy`, `scripts/sync_nano_fixture.py --check` — чисто; полный локальный `pytest -q` — 946 passed, 2 skipped, 0 failed (948 collected); CI PR #41 и `main` — зелёные.
+
+---
+
 ## [1.1.1] — 2026-12-25
 
 Batch 6: закрыты остатки независимого аудита v1.0.49 (`P0-06`, `P0-07`, `P1-12`, `P1-13`, `P1-15`, `P1-18`, `P1-20`, `P1-24`, `P2-03`, `P2-05`, `P2-08`), новые находки `NEW-01`–`NEW-12` и 8 пробелов тестового покрытия; сборка sdist теперь включает `scripts/`.

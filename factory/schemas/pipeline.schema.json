@@ -68,8 +68,16 @@
               "required_approvals": {"type": "integer", "minimum": 1},
               "blocking": {"type": "boolean"},
               "evidence": {"type": "array", "items": {"type": "string"}},
-              "external_webhook": {"type": "string", "minLength": 1},
-              "approval_ttl_seconds": {"type": "integer", "minimum": 0}
+              "external_webhook": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Reserved for future use; validated as HTTPS but not invoked by the engine."
+              },
+              "approval_ttl_seconds": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Reserved for future use; validated but not enforced by the engine."
+              }
             }
           },
           "max_attempts": {"type": "integer", "minimum": 1},

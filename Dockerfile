@@ -19,6 +19,7 @@ WORKDIR /app
 # .dockerignore as well, but the image must not depend on it alone.
 COPY pyproject.toml VERSION README.md LICENSE ./
 COPY factory ./factory
+COPY scripts ./scripts
 
 RUN pip install --no-cache-dir ".[xlsx]" \
     && rm -rf ./build ./*.egg-info

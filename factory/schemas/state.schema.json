@@ -290,11 +290,13 @@
         },
         "external_webhook": {
           "type": ["string", "null"],
-          "format": "uri"
+          "format": "uri",
+          "description": "Reserved for future use; validated as HTTPS but not invoked by the engine."
         },
         "approval_ttl_seconds": {
           "type": ["integer", "null"],
-          "minimum": 0
+          "minimum": 0,
+          "description": "Reserved for future use; validated but not enforced by the engine."
         }
       }
     }

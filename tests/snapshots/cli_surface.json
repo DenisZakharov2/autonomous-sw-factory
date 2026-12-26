@@ -445,6 +445,7 @@
       "name": "quarantine",
       "help": "SkillSpector gate",
       "options": [
+        "--approval-token",
         "--approved-by",
         "--commit",
         "--help",

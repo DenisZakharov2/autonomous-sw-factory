@@ -48,7 +48,7 @@ factory next --run-id <id>
 
 | Scope | Можно | Нельзя |
 | :--- | :--- | :--- |
-| `code` | `product/src`, `product/tests`, `product/docs`, `product/README.md` в рамках `Allowed Files` | чужие задачи, `api-contract.md`, `spec.md` |
+| `code` | `product/src`, `product/tests`, `product/docs`, `product/README.md` (или per-run `artifact_paths` через `--src-dir`/`--tests-dir` в `brownfield`) в рамках `Allowed Files` | чужие задачи, `api-contract.md`, `spec.md` |
 | `own_artifacts` | свои артефакты стадии и `tasks/<task_id>/deliverable.md` | артефакты других ролей, `state.json`, `blackbox.jsonl` |
 | `factory_state` | `skills-lock.json`, `state.json`/журнал через CLI | продуктовый код |
 

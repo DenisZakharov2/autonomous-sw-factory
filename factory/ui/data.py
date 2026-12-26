@@ -938,10 +938,25 @@ def _artifact_path(run_path: Path, name: str) -> Path:
 
 
 def _read_artifact(run_path: Path, name: str) -> list[str] | None:
-    """Read artifact lines, or None if file does not exist."""
+    """Read artifact lines, or None if missing or escaping run_path via symlink."""
+    if name not in ARTIFACT_NAMES:
+        return None
+    root = run_path.resolve()
+    rel = Path(ARTIFACT_FILES[name])
+    probe = root
+    for part in rel.parts:
+        probe = probe / part
+        if probe.is_symlink():
+            return None
     path = _artifact_path(run_path, name)
     try:
-        text = path.read_text(encoding="utf-8")
+        resolved = path.resolve()
+    except OSError:
+        return None
+    if not resolved.is_relative_to(root) or not resolved.is_file():
+        return None
+    try:
+        text = resolved.read_text(encoding="utf-8")
     except OSError:
         return None
     return text.splitlines()

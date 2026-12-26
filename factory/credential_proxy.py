@@ -419,6 +419,11 @@ def load_settings(model: str | None = None, kind: str = "hermes") -> ProxySettin
         else _hermes_source(model, env_model, env_upstream)
     )
 
+    if not source.base:
+        raise RuntimeFailure(
+            "credential proxy: upstream base URL is not configured "
+            "(set FACTORY_PROXY_UPSTREAM or configure a provider in the operator config)"
+        )
     parts = urlsplit(source.base)
     _validate_endpoint(
         parts,
@@ -874,7 +879,11 @@ class CredentialProxy:
         shutil.copyfile(source, bridge)
         os.chmod(bridge, 0o644)
         socket_path = directory / SOCKET_NAME
-        self._server = _Server(str(socket_path), self.settings)
+        old_umask = os.umask(0o177)
+        try:
+            self._server = _Server(str(socket_path), self.settings)
+        finally:
+            os.umask(old_umask)
         os.chmod(socket_path, 0o600)
         self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
         self._thread.start()

@@ -138,6 +138,15 @@ def check_versions(root: Path) -> list[str]:
 
 
 def main(argv: list[str] | None = None) -> int:
+    # Windows consoles default to a legacy code page; violations may contain
+    # CJK, Arabic or Cyrillic characters, so pin UTF-8 on both streams.
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is not None:
+            try:  # noqa: SIM105
+                reconfigure(encoding="utf-8")
+            except (OSError, ValueError):  # pragma: no cover - exotic stream
+                pass
     parser = argparse.ArgumentParser(description="Check Markdown text and version hygiene.")
     parser.add_argument(
         "root",

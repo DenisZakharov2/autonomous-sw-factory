@@ -85,6 +85,8 @@ jobs:
           python -m pip install -e ".[dev]"
       - name: Ruff
         run: ruff check factory/ tests/
+      - name: Text hygiene
+        run: python scripts/check_text_hygiene.py
       - name: Mypy
         run: mypy
 

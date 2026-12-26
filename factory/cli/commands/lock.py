@@ -5,7 +5,7 @@ import argparse
 from pathlib import Path
 
 from ...pinning import build_lock, check_lock, default_lock_path, write_lock
-from ..common import _print_json
+from ..common import _json_envelope, _print_json
 
 
 def _lock_path(args: argparse.Namespace) -> Path:
@@ -29,8 +29,12 @@ def cmd_lock(args: argparse.Namespace) -> int:
         return 0
     if args.lock_command == "check":
         result = check_lock(lock_path=path)
-        _print_json(result)
-        return 0 if result["status"] in {"ok", "absent"} else 1
+        ok = result["status"] in {"ok", "absent"}
+        if getattr(args, "json", False):
+            _print_json(_json_envelope(ok, errors=result["problems"], details=result))
+        else:
+            _print_json(result)
+        return 0 if ok else 1
     raise SystemExit("factory lock requires a subcommand: generate or check")
 
 
@@ -47,4 +51,10 @@ def register(sub: argparse._SubParsersAction) -> None:
             "--lock",
             help="factory.lock path (default: factory/factory.lock next to pipeline.yaml)",
         )
+        if name == "check":
+            subparser.add_argument(
+                "--json",
+                action="store_true",
+                help="stable envelope: {ok, errors, warnings, details}",
+            )
         subparser.set_defaults(func=cmd_lock)

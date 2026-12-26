@@ -193,8 +193,9 @@ def test_strict_json_reports_ok_false(monkeypatch, capsys):
     )
     assert doctor_module.cmd_doctor(argparse.Namespace(json=True, strict=True)) == 1
     payload = json.loads(capsys.readouterr().out)
-    assert payload["strict"] is True
+    assert payload["details"]["strict"] is True
     assert payload["ok"] is False
+    assert payload["warnings"] == ["inventory drift"]
 
 
 def test_the_invariant_ids_are_the_documented_ones():

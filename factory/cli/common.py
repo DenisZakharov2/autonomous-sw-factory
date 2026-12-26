@@ -13,6 +13,22 @@ def _print_json(data: object) -> None:
     print(json.dumps(data, indent=2, ensure_ascii=False))
 
 
+def _json_envelope(
+    ok: bool,
+    *,
+    errors: list[str] | None = None,
+    warnings: list[str] | None = None,
+    details: dict | None = None,
+) -> dict:
+    """Stable shape for diagnostic `--json` output and the read-only MCP server."""
+    return {
+        "ok": bool(ok),
+        "errors": list(errors or []),
+        "warnings": list(warnings or []),
+        "details": dict(details or {}),
+    }
+
+
 def _runs_root(args: argparse.Namespace) -> Path | None:
     value = getattr(args, "runs_root", None)
     return Path(value) if value else None

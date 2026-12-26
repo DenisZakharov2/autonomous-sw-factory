@@ -9,6 +9,8 @@ include AUDIT.md
 include DESIGN.md
 include PIPELINE.md
 include ROSTER.md
+include PROJECT_STATUS.md
+include HANDOFF.md
 include AGENTS.md
 include SECURITY.md
 include skills-lock.json

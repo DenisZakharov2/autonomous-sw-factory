@@ -449,6 +449,7 @@
         "--approved-by",
         "--commit",
         "--help",
+        "--json",
         "--license",
         "--lock",
         "--min-coverage",

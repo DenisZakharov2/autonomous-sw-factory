@@ -432,6 +432,7 @@ def test_setup_executor_detects_stale_helper(tmp_path: Path, monkeypatch) -> Non
     helper = tmp_path / "factory-root-helper"
     helper.write_text("old helper", encoding="utf-8")
     monkeypatch.setattr(isolation, "HELPER_PATH", helper)
+    monkeypatch.setattr(isolation, "render_helper_script", lambda: "new helper")
     with pytest.raises(isolation.ExecutorUserError, match="устарел"):
         isolation.setup_executor_user("factory-executor", "alice")
 

@@ -168,5 +168,6 @@ factory verify --run-id nano-todo --stage s9_learn --require-gate
 - [Техническая документация](TECHNICAL_README.md) — архитектура, стадии, гейты, роли, журнал, безопасность (для разработчиков и интеграторов).
 - [PIPELINE.md](PIPELINE.md) — полное описание стадий, гейтов, режимов и задач.
 - [Быстрый старт](docs/quickstart.md) — команды окружения, сдача артефактов, проверка эталонного прогона.
+- [MCP-сервер](docs/mcp.md) — опциональный read-only MCP-сервер (stdio) с инструментами `factory_doctor`, `factory_status`, `factory_next`, `factory_verify`, `factory_reliability_check`; мутирующих операций в нём нет.
 - [Пример прогона](examples/nano-todo/) — эталонный прогон `nano-todo`: 49 событий, 2 задачи, 3 требования с тестами.
 - [Лицензия](LICENSE) — MIT.

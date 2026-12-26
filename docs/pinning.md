@@ -24,6 +24,7 @@ tree-sha256 поверх per-file sha256. Оператор генерирует 
 factory lock generate                 # записать factory/factory.lock
 factory lock generate --lock PATH     # записать в другое место
 factory lock check                    # сравнить лок с диском (JSON)
+factory lock check --json             # стабильный конверт {ok, errors, warnings, details}
 factory lock check --lock PATH        # exit 1 при расхождении/битом локе
 ```
 

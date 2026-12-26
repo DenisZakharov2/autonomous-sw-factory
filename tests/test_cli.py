@@ -52,8 +52,13 @@ def test_doctor_json(tmp_path):
     result = cli("doctor", "--json", runs_root=tmp_path)
     # Doctor may fail if root-helper is not installed; accept that
     data = json.loads(result.stdout)
-    assert data["roles"] == 22
-    masks = data["executor_masks"]
+    assert set(data) == {"ok", "errors", "warnings", "details"}
+    assert isinstance(data["ok"], bool)
+    assert isinstance(data["errors"], list)
+    assert isinstance(data["warnings"], list)
+    details = data["details"]
+    assert details["roles"] == 22
+    masks = details["executor_masks"]
     assert ".hermes" in masks["secret_home_paths"]
     assert ".netrc" in masks["secret_home_paths"]
     assert ".config/opencode" in masks["secret_home_paths"]
@@ -62,7 +67,7 @@ def test_doctor_json(tmp_path):
     assert masks["env_allowed_prefixes"] == ["LC_"]
     assert masks["hermes"]["home"] == ".hermes"
     assert masks["hermes"]["passthrough"] == ["cache", "logs", "installs"]
-    verify = data["host_verify"]
+    verify = details["host_verify"]
     assert isinstance(verify["available"], bool)
     assert isinstance(verify["installed"], bool)
     assert "detail" in verify
@@ -113,7 +118,10 @@ def test_doctor_does_not_compare_a_foreign_project_with_the_package(tmp_path, mo
     monkeypatch.setattr(doctor_module, "doctor_report", lambda: _doctor_report())
 
     assert doctor_module.cmd_doctor(argparse.Namespace(json=True)) == 0
-    assert json.loads(capsys.readouterr().out)["errors"] == []
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["ok"] is True
+    assert payload["errors"] == []
+    assert payload["details"]["roles"] == 22
 
 
 def test_doctor_checks_the_package_repository_against_its_version(tmp_path, monkeypatch, capsys):

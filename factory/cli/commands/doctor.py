@@ -7,10 +7,11 @@ import re
 from ... import __version__
 from ...config import PACKAGE_ROOT, project_root
 from ...verify import doctor_report
-from ..common import _print_json
+from ..common import _json_envelope, _print_json
 
 
-def cmd_doctor(args: argparse.Namespace) -> int:  # noqa: C901
+def collect_doctor_report(*, strict: bool = False, strict_lock: bool = False) -> dict:  # noqa: C901
+    """Build the doctor result once for both the CLI and the MCP server."""
     report = doctor_report()
     errors = list(report["errors"])
     project = project_root()
@@ -35,8 +36,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:  # noqa: C901
             errors.append("LICENSE is missing the MIT grant text")
     report["errors"] = errors
     warnings = list(report.get("warnings") or [])
-    strict = bool(getattr(args, "strict", False))
-    if bool(getattr(args, "strict_lock", False)):
+    if strict_lock:
         # Pipeline pinning (INV-09): a drifted factory.lock is normally a
         # warning; --strict-lock promotes it to a failure on its own,
         # without --strict's wider inventory sweep.
@@ -47,11 +47,23 @@ def cmd_doctor(args: argparse.Namespace) -> int:  # noqa: C901
                     warnings.remove(message)
                 if message not in errors:
                     errors.append(message)
-        report["errors"] = errors
-        report["warnings"] = warnings
+    details = {key: value for key, value in report.items() if key not in {"errors", "warnings"}}
+    details["strict"] = strict
     failed = bool(errors) or (strict and bool(warnings))
+    return _json_envelope(not failed, errors=errors, warnings=warnings, details=details)
+
+
+def cmd_doctor(args: argparse.Namespace) -> int:  # noqa: C901
+    strict = bool(getattr(args, "strict", False))
+    envelope = collect_doctor_report(
+        strict=strict, strict_lock=bool(getattr(args, "strict_lock", False))
+    )
+    report = envelope["details"]
+    errors = envelope["errors"]
+    warnings = envelope["warnings"]
+    failed = not envelope["ok"]
     if args.json:
-        _print_json({**report, "strict": strict, "ok": not failed})
+        _print_json(envelope)
     else:
         print(
             f"roles={report['roles']} templates={report['templates']} schemas={report['schemas']} "

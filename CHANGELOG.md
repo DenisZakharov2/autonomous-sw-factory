@@ -468,7 +468,7 @@ Batch 6: закрыты остатки независимого аудита v1.
 
 - **`factory/engine/gates.py`:** повторный `gate_reject` больше не запрещён, пока стадия открыта на доработку: каждый reject фиксируется и увеличивает `attempts` до эскалации. Fresh `VERIFY PASS` после доработки начинает новый цикл аппрува — старые частичные аппрувы не переносятся.
 - **`factory/engine/core.py`:** `_reset_rework_chain()` очищает `approvals`/`rejections` у переоткрытых гейтов, чтобы прошлый аппрувер мог решить заново; счётчик attempts сохраняется.
-- **`stage_reset`:** очищает `approvals`/`rejections` приhuman reset, сохраняя `attempts` (обход эскалации через reset невозможен).
+- **`stage_reset`:** очищает `approvals`/`rejections` при human reset, сохраняя `attempts` (обход эскалации через reset невозможен).
 - **`tests/test_v012_regressions.py`:** тест reset использует правильный subject токена (`gate_s00`, а не `s00_intake`) и проверяет сохранение attempts.
 
 ### Проверено
@@ -771,7 +771,7 @@ Batch 6: закрыты остатки независимого аудита v1.
 - **`doctor` больше не сверяет чужой проект со своей версией.** `VERSION`, `pyproject.toml` и `LICENSE` проверяются только когда `FACTORY_ROOT` указывает на репозиторий самого пакета; у чужого проекта эти файлы не имеют отношения к делу.
 - **Песочница закрывает системную шину и systemd.** К сессионным сокетам добавились `/run/dbus/system_bus_socket`, `/run/systemd/private` и `/run/systemd/journal/socket`: они маскируются, если существуют.
 - **Тесты не зависят от `FACTORY_ROOT` оператора.** `autouse`-фикстура убирает `FACTORY_ROOT` и `FACTORY_RUNS_ROOT` на время каждого теста и возвращает их после; тест на сам механизм проверяет обе половины.
-- **Опечатки.** «дробирования» → «дробления» в `loop.py`, «silenzного» → «тихого» в регрессионном тесте.
+- **Опечатки.** «дробирования» → «дробления» в `loop.py`, слово с латиницей внутри кириллицы заменено на «тихого» в регрессионном тесте.
 
 ### Документация
 - **`TECHNICAL.md` показывает всё дерево.** В дереве не было `config.py`, `paths.py`, `state.py`, `checkpoint.py`, `verify.py`, `retrieval.py`, `trace.py`, `metrics.py`, `usage_report.py`, `compare.py`, `eval.py`, `ui/export.py`, `runtime/isolation.py` и `runtime/worktree.py` — модули, которые несут основную логику.

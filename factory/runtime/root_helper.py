@@ -42,6 +42,8 @@ OPERATOR_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9._-]{0,63}$")
 ENV_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,80}\.env$")
 PID_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,80}\.pid$")
 ENV_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+_UNESCAPE_MAP = {"n": "\n", "r": "\r", '"': '"', "\\": "\\"}
+_UNESCAPE_RE = re.compile(r'\\([nr"\\])')
 DROPPED_ENV = {"LD_PRELOAD", "LD_LIBRARY_PATH", "PYTHONPATH", "BASH_ENV", "ENV", "SHELLOPTS"}
 IDENTITY_ENV = {"PATH", "USER", "LOGNAME", "SHELL"}
 SAFE_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
@@ -308,12 +310,11 @@ def _parse_env_file(path: Path) -> dict[str, str]:
         if not sep or not ENV_KEY_RE.fullmatch(key):
             raise HelperError(f"refusing env line {key!r}")
         if len(value) >= 2 and value[0] == value[-1] == '"':
-            value = (
-                value[1:-1]
-                .replace("\\n", "\n")
-                .replace("\\r", "\r")
-                .replace('\\"', '"')
-                .replace("\\\\", "\\")
+            # Single pass: chained .replace() turns an escaped literal `\n`
+            # into a backslash plus a newline instead of keeping `\n`.
+            value = _UNESCAPE_RE.sub(
+                lambda match: _UNESCAPE_MAP[match.group(1)],
+                value[1:-1],
             )
         env[key] = value
     return env

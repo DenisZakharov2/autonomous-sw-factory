@@ -5,6 +5,7 @@ import copy
 import json
 import os
 import re
+import threading
 from collections import OrderedDict
 from pathlib import Path
 from typing import Any
@@ -40,16 +41,21 @@ LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 # successful checks are cached; a broken schema still raises every time.
 _CHECKED_SCHEMAS: OrderedDict[str, bool] = OrderedDict()
 _CHECKED_SCHEMAS_LIMIT = 128
+# All module-level caches are mutated from worker threads (worktree runs) and
+# OrderedDict is not thread-safe: every read/popitem pair runs under one lock.
+_CACHE_LOCK = threading.RLock()
 
 
 def check_schema_cached(cls: Any, schema: dict[str, Any]) -> None:
     key = json.dumps(schema, sort_keys=True, ensure_ascii=False, default=str)
-    if key in _CHECKED_SCHEMAS:
-        return
+    with _CACHE_LOCK:
+        if key in _CHECKED_SCHEMAS:
+            return
     cls.check_schema(schema)
-    _CHECKED_SCHEMAS[key] = True
-    while len(_CHECKED_SCHEMAS) > _CHECKED_SCHEMAS_LIMIT:
-        _CHECKED_SCHEMAS.popitem(last=False)
+    with _CACHE_LOCK:
+        _CHECKED_SCHEMAS[key] = True
+        while len(_CHECKED_SCHEMAS) > _CHECKED_SCHEMAS_LIMIT:
+            _CHECKED_SCHEMAS.popitem(last=False)
 
 
 def project_root() -> Path:
@@ -66,13 +72,19 @@ def project_root() -> Path:
     return candidate
 
 
-def _file_key(path: Path) -> tuple[str, int, int]:
-    """The identity of a file's content: its path, mtime and size."""
+# Identity is (path, mtime_ns, size, st_dev, st_ino).  mtime+size alone misses
+# an atomic rewrite that lands in the same clock tick with the same byte count;
+# the inode changes on every rename, so it pins the content to this file.
+_FILE_KEY = tuple[str, int, int, int, int]
+
+
+def _file_key(path: Path) -> _FILE_KEY:
+    """The identity of a file's content: path, mtime, size, device, inode."""
     try:
         stat = path.stat()
     except OSError as exc:
         raise ConfigError(f"cannot read config file {path}: {exc}") from exc
-    return (str(path), stat.st_mtime_ns, stat.st_size)
+    return (str(path), stat.st_mtime_ns, stat.st_size, stat.st_dev, stat.st_ino)
 
 
 # The router asks for the pipeline and the artifact registry on every order,
@@ -81,8 +93,8 @@ def _file_key(path: Path) -> tuple[str, int, int]:
 # runtime, and the reason a loaded CI runner could cross the job timeout.
 # The cache is keyed by the file's identity, so a changed file is read again;
 # only successful loads are cached.
-_YAML_CACHE: OrderedDict[tuple[str, int, int], dict[str, Any]] = OrderedDict()
-_JSON_CACHE: OrderedDict[tuple[str, int, int], Any] = OrderedDict()
+_YAML_CACHE: OrderedDict[_FILE_KEY, dict[str, Any]] = OrderedDict()
+_JSON_CACHE: OrderedDict[_FILE_KEY, Any] = OrderedDict()
 _CONFIG_CACHE_LIMIT = 32
 
 
@@ -90,35 +102,46 @@ def _read_yaml(path: Path) -> dict[str, Any]:
     if not path.exists():
         raise ConfigError(f"missing config file: {path}")
     key = _file_key(path)
-    cached = _YAML_CACHE.get(key)
-    if cached is not None:
-        return copy.deepcopy(cached)
+    with _CACHE_LOCK:
+        cached = _YAML_CACHE.get(key)
+        if cached is not None:
+            return copy.deepcopy(cached)
     try:
         data = yaml.safe_load(path.read_text(encoding="utf-8"))
     except yaml.YAMLError as exc:
         raise ConfigError(f"invalid YAML in {path}: {exc}") from exc
     if not isinstance(data, dict):
         raise ConfigError(f"{path} must contain a mapping")
-    _YAML_CACHE[key] = copy.deepcopy(data)
-    while len(_YAML_CACHE) > _CONFIG_CACHE_LIMIT:
-        _YAML_CACHE.popitem(last=False)
+    with _CACHE_LOCK:
+        _YAML_CACHE[key] = copy.deepcopy(data)
+        while len(_YAML_CACHE) > _CONFIG_CACHE_LIMIT:
+            _YAML_CACHE.popitem(last=False)
     return data
 
 
-def load_json(path: Path) -> Any:
+def load_json(path: Path, *, use_cache: bool = True) -> Any:
+    if not use_cache:
+        try:
+            return json.loads(path.read_text(encoding="utf-8"))
+        except FileNotFoundError as exc:
+            raise ConfigError(f"missing file: {path}") from exc
+        except json.JSONDecodeError as exc:
+            raise ConfigError(f"invalid JSON in {path}: {exc}") from exc
     key = _file_key(path)
-    cached = _JSON_CACHE.get(key)
-    if cached is not None:
-        return copy.deepcopy(cached)
+    with _CACHE_LOCK:
+        cached = _JSON_CACHE.get(key)
+        if cached is not None:
+            return copy.deepcopy(cached)
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError as exc:
         raise ConfigError(f"missing file: {path}") from exc
     except json.JSONDecodeError as exc:
         raise ConfigError(f"invalid JSON in {path}: {exc}") from exc
-    _JSON_CACHE[key] = copy.deepcopy(data)
-    while len(_JSON_CACHE) > _CONFIG_CACHE_LIMIT:
-        _JSON_CACHE.popitem(last=False)
+    with _CACHE_LOCK:
+        _JSON_CACHE[key] = copy.deepcopy(data)
+        while len(_JSON_CACHE) > _CONFIG_CACHE_LIMIT:
+            _JSON_CACHE.popitem(last=False)
     return data
 
 
@@ -174,9 +197,10 @@ def load_pipeline() -> dict[str, Any]:
 
     path = PACKAGE_ROOT / "pipeline.yaml"
     key = (_file_key(path), plugins_fingerprint())
-    cached = _PIPELINE_CACHE.get(key)
-    if cached is not None:
-        return copy.deepcopy(cached)
+    with _CACHE_LOCK:
+        cached = _PIPELINE_CACHE.get(key)
+        if cached is not None:
+            return copy.deepcopy(cached)
     data = _read_yaml(path)
     validate_against_schema(data, "pipeline.schema.json", "factory/pipeline.yaml")
     # Normalize gates to support both old and new formats
@@ -184,9 +208,10 @@ def load_pipeline() -> dict[str, Any]:
         if "gate" in stage:
             stage["gate"] = _normalize_gate(stage["gate"])
     apply_plugins(data)
-    _PIPELINE_CACHE[key] = copy.deepcopy(data)
-    while len(_PIPELINE_CACHE) > _CONFIG_CACHE_LIMIT:
-        _PIPELINE_CACHE.popitem(last=False)
+    with _CACHE_LOCK:
+        _PIPELINE_CACHE[key] = copy.deepcopy(data)
+        while len(_PIPELINE_CACHE) > _CONFIG_CACHE_LIMIT:
+            _PIPELINE_CACHE.popitem(last=False)
     return data
 
 
@@ -201,6 +226,11 @@ def _validate_artifact_path_override(label: str, raw: Any) -> str:
     parts = [part for part in cleaned.split("/") if part not in {"", "."}]
     if not parts or ".." in parts:
         raise ConfigError(f"{label} path escapes the run directory: {raw!r}")
+    from .artifacts import unsafe_producer_path
+
+    reason = unsafe_producer_path(cleaned)
+    if reason is not None:
+        raise ConfigError(f"{label} path is not producer-safe: {reason}")
     return cleaned
 
 
@@ -227,9 +257,10 @@ def load_artifacts(  # noqa: C901
         )
     else:
         cache_key = (_file_key(path), None, run_overrides_key)
-    cached = _ARTIFACTS_CACHE.get(cache_key)
-    if cached is not None:
-        return copy.deepcopy(cached)
+    with _CACHE_LOCK:
+        cached = _ARTIFACTS_CACHE.get(cache_key)
+        if cached is not None:
+            return copy.deepcopy(cached)
     data = _read_yaml(path)
     artifacts = data.get("artifacts")
     if not isinstance(artifacts, dict) or not artifacts:
@@ -283,9 +314,10 @@ def load_artifacts(  # noqa: C901
                 raise ConfigError(f"artifact {artifact_id}: missing schema {schema}")
         if not spec.get("directory") and not spec.get("schema") and not spec.get("required_sections"):
             raise ConfigError(f"artifact {artifact_id}: needs schema, required_sections or directory=true")
-    _ARTIFACTS_CACHE[cache_key] = copy.deepcopy(data)
-    while len(_ARTIFACTS_CACHE) > _CONFIG_CACHE_LIMIT:
-        _ARTIFACTS_CACHE.popitem(last=False)
+    with _CACHE_LOCK:
+        _ARTIFACTS_CACHE[cache_key] = copy.deepcopy(data)
+        while len(_ARTIFACTS_CACHE) > _CONFIG_CACHE_LIMIT:
+            _ARTIFACTS_CACHE.popitem(last=False)
     return data
 
 

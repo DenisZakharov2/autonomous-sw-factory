@@ -167,6 +167,34 @@ def _matches(argv: list[str], prefix: list[str]) -> bool:
     return len(argv) >= len(prefix) and argv[: len(prefix)] == prefix
 
 
+# A PASS must rest on a command that actually ran the tests.  Flags that only
+# print metadata/collect tests, and flags that replace the runner's config with
+# an empty one, exit 0 without exercising the product; they are refused before
+# anything is replayed, on every platform.
+_NOOP_FLAGS = frozenset(
+    {
+        "--help", "-h", "--version", "-V", "--collect-only", "--co",
+        "--fixtures", "--markers", "--list",
+    }
+)
+_CONFIG_OVERRIDE_FLAGS = frozenset({"-c", "-o", "--override-ini", "--noconftest"})
+
+
+def _forbidden_execution_flag(argv: list[str]) -> str | None:
+    for part in argv:
+        if part == "--":
+            break
+        flag = part.split("=", 1)[0]
+        if flag in _NOOP_FLAGS:
+            return flag
+        if flag in _CONFIG_OVERRIDE_FLAGS:
+            return flag
+        for short in ("-c", "-o"):
+            if part.startswith(short) and len(part) > 2 and not part.startswith("--"):
+                return short
+    return None
+
+
 def _product_has_files(run_dir: Path, registry: dict[str, Any] | None = None) -> bool:
     """Does the run carry a product tree at all?
 
@@ -222,6 +250,7 @@ def _output_mismatch(claimed: str, actual: str) -> str | None:
     """The first claimed line the command never printed, if any."""
     actual_lines = _normalise(actual)
     position = 0
+    matched = 0
     for line in _normalise(claimed):
         if OMISSION_RE.match(line):
             continue
@@ -233,7 +262,13 @@ def _output_mismatch(claimed: str, actual: str) -> str | None:
                 "the report claims the command printed "
                 f"{line!r}, but the host's run did not produce that line"
             )
+        matched += 1
         position = found + 1
+    if actual_lines and matched == 0:
+        return (
+            "the report's output is only an omission marker; it claims no line "
+            "the host's run printed"
+        )
     return None
 
 
@@ -313,6 +348,9 @@ def _sandboxed(argv: list[str], run_dir: Path) -> list[str]:
     separator = len(command) - len(argv) - 1
     for path in sorted(hidden, key=lambda item: len(item.parts)):
         command[separator:separator] = ["--ro-bind", str(path), str(path)]
+        # Keep the parent bind before its child: a later mount shadows the
+        # earlier one, so child-before-parent would hide the child.
+        separator += 3
     return command
 
 
@@ -412,6 +450,14 @@ def replay_report(  # noqa: C901
         if argv is None or not any(_matches(argv, prefix) for prefix in cfg["commands"]):
             result.skipped += 1
             continue
+        forbidden = _forbidden_execution_flag(argv)
+        if forbidden is not None:
+            result.errors.append(
+                f"verification check {check.number} ({' '.join(argv)}): "
+                f"forbidden flag {forbidden!r} cannot be evidence for PASS "
+                "(no-op and config-override flags skip the real run)"
+            )
+            continue
         key = tuple(argv)
         if key in seen:
             result.evidence.append(
@@ -421,6 +467,8 @@ def replay_report(  # noqa: C901
         seen.add(key)
         planned.append((check, argv))
 
+    if result.errors:
+        return result
     if not planned:
         if require_executable and cfg["require_for_pass"] and _product_has_files(run_dir, registry):
             if not cfg["commands"]:

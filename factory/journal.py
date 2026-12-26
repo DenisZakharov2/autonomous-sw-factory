@@ -84,7 +84,17 @@ def _locked(lock_path: Path) -> Iterator[None]:
     if fcntl is None and msvcrt is None:  # pragma: no cover - no known platform
         raise JournalError("no file locking primitive is available on this platform")
     lock_path.parent.mkdir(parents=True, exist_ok=True)
-    with lock_path.open("a+b") as handle:
+    if lock_path.is_symlink():
+        raise JournalError(f"refusing symlinked lock file: {lock_path}")
+    if hasattr(os, "O_NOFOLLOW"):
+        try:
+            fd = os.open(lock_path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o644)
+        except OSError as exc:
+            raise JournalError(f"refusing to open lock file {lock_path}: {exc}") from exc
+        handle = os.fdopen(fd, "a+b")
+    else:
+        handle = lock_path.open("a+b")
+    with handle:
         if fcntl is not None:
             fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
         else:  # Windows
@@ -346,6 +356,19 @@ def record_event(
     events = read_events(log_path)
     seq = len(events) + 1
     prev_hash = events[-1]["hash"] if events else GENESIS_PREV_HASH
+    if state is not None and (
+        state.get("event_count") != len(events) or state.get("last_event_hash") != prev_hash
+    ):
+        # A later CLI command that trusted its own stale state would otherwise
+        # overwrite the anchor with a lower seq after a tail truncation and
+        # launder the truncation.  The journal is the source of truth: a state
+        # that disagrees with its head is a broken run, not a fresh start.
+        raise JournalError(
+            "state anchor does not match the journal head: "
+            f"state event_count={state.get('event_count')!r}, journal has {len(events)} events; "
+            f"state last_event_hash={state.get('last_event_hash')!r}, "
+            f"journal head is {prev_hash!r}"
+        )
     payload: dict[str, Any] = {
         "event_id": f"EVT-{seq:06d}",
         "run_id": run_dir.name,
@@ -402,7 +425,7 @@ def record_event(
         state["updated_at"] = event["timestamp_utc"]
     try:
         append_audit_row(run_dir, event)
-    except OSError as exc:
+    except (OSError, JournalError) as exc:
         # The mirror is a view of the journal, not a second source of truth.
         # Its failure must not undo a committed event: the event is in the
         # journal and the anchor has moved.  The mirror is rebuilt from the
@@ -526,6 +549,8 @@ def verify_chain(log_path: Path, state_path: Path | None = None) -> list[str]:  
         if recorded != expected:
             errors.append(f"{label}: hash mismatch")
         prev_hash = str(recorded)
+    if state_path is not None and not state_path.exists():
+        errors.append(f"state.json not found: {state_path}")
     if state_path is not None and state_path.exists():
         state_loaded = False
         state: Any = None

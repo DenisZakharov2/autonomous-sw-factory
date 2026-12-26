@@ -132,7 +132,9 @@ def test_the_report_may_omit_lines_but_not_invent_them():
     actual = "collecting\n1 passed in 0.02s\n"
     assert _output_mismatch("collecting\n1 passed in 0.01s", actual) is None
     assert _output_mismatch("1 passed in 0.01s", actual) is None
-    assert _output_mismatch("...", actual) is None
+    # An output block that is only an omission marker claims nothing that was
+    # printed: under strict comparison that cannot be evidence for PASS.
+    assert _output_mismatch("...", actual) is not None
     assert _output_mismatch("all 42 requirements covered", actual) is not None
 
 

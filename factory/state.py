@@ -165,7 +165,9 @@ def load_state(run_dir: Path) -> dict[str, Any]:
     path = state_path(run_dir)
     if not path.exists():
         raise RunError(f"run state not found: {path}")
-    state: dict[str, Any] = load_json(path)
+    # state.json is the journal anchor and changes on every mutation; reading
+    # it through the shared JSON cache risks handing back the previous anchor.
+    state: dict[str, Any] = load_json(path, use_cache=False)
     validate_against_schema(state, "state.schema.json", str(path))
     return state
 

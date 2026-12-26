@@ -12,6 +12,8 @@ import errno
 import os
 import re
 import secrets
+import stat
+import tempfile
 import threading
 from pathlib import Path
 
@@ -64,7 +66,10 @@ def runs_root(path: str | Path | None = None) -> Path:
 def run_dir(run_id: str, root: str | Path | None = None) -> Path:
     validate_run_id(run_id)
     base = runs_root(root)
-    candidate = (base / run_id).resolve()
+    raw = base / run_id
+    if raw.is_symlink():
+        raise RunError(f"refusing symlinked run directory: {raw}")
+    candidate = raw.resolve()
     if candidate.parent != base:
         raise RunError(f"refusing path outside runs root: {candidate}")
     return candidate
@@ -78,16 +83,70 @@ def ensure_within(path: Path, parent: Path) -> Path:
     return resolved
 
 
+def _split_anchor(
+    abs_path: Path, anchor: Path | None
+) -> tuple[Path, tuple[str, ...]]:
+    """Directory to start the O_NOFOLLOW walk from, plus relative components.
+
+    The anchor must be a directory the caller trusts (the run root, the store
+    directory, a project root).  Without an explicit anchor the run root is
+    found from outside in: the configured `FACTORY_RUNS_ROOT` / `./runs`
+    first, then the outermost `runs/<run_id>/...` segmentation.  Anything
+    else is walked from the filesystem root, except paths under the platform
+    temp dir, where the real temp dir is the anchor because macOS `/var`
+    (and `/tmp`) are symlinks by design.
+    """
+    if anchor is not None:
+        base = Path(os.path.abspath(Path(anchor).expanduser()))
+        try:
+            relative = abs_path.relative_to(base)
+        except ValueError as exc:
+            raise JournalError(f"path escapes the write anchor: {abs_path}") from exc
+        if not relative.parts:
+            raise JournalError(f"path equals the write anchor: {abs_path}")
+        return base, relative.parts
+
+    candidates: list[Path] = []
+    env_root = os.environ.get("FACTORY_RUNS_ROOT")
+    if env_root:
+        candidates.append(Path(os.path.abspath(Path(env_root).expanduser())))
+    candidates.append(Path(os.path.abspath(Path.cwd() / "runs")))
+    for root in candidates:
+        if root in abs_path.parents:
+            return root, abs_path.relative_to(root).parts
+
+    parts = abs_path.parts
+    for index, part in enumerate(parts):
+        if part != "runs" or len(parts) - index < 3:
+            continue
+        base = Path(*parts[:index]) if index else Path(abs_path.anchor or os.sep)
+        return base, tuple(parts[index:])
+
+    temp_dir = Path(os.path.abspath(tempfile.gettempdir()))
+    if temp_dir in abs_path.parents:
+        relative = abs_path.relative_to(temp_dir)
+        return Path(os.path.realpath(temp_dir)), relative.parts
+
+    root = Path(abs_path.anchor or os.sep)
+    return root, abs_path.relative_to(root).parts
+
+
 def write_bytes_nofollow(  # noqa: C901
-    path: Path, data: bytes, *, append: bool = False, mode: int = 0o644
+    path: Path,
+    data: bytes,
+    *,
+    append: bool = False,
+    mode: int = 0o644,
+    anchor: Path | None = None,
 ) -> None:  # noqa: C901
     """Write bytes without following any symlink in the path.
 
-    Opens the run root with O_DIRECTORY|O_NOFOLLOW once, then walks each
-    component using os.open with dir_fd, verifying every directory is a real
-    directory.
+    Opens the anchor directory with O_DIRECTORY|O_NOFOLLOW once, then walks
+    each component using os.open with dir_fd, verifying every directory is a
+    real directory.  Callers that own a trusted base directory pass it as
+    `anchor`; without it the anchor is derived (see `_split_anchor`).
 
-    For append: opens the leaf with O_NOFOLLOW|O_APPEND and writes.
+    For append: opens the leaf with O_NOFOLLOW|O_APPEND|O_CREAT and writes.
     For overwrite: creates a temp file in the same directory with O_NOFOLLOW|
     O_CREAT|O_EXCL, writes data, fsyncs, then atomically renames over the
     target using os.rename with dir_fd.
@@ -110,31 +169,22 @@ def write_bytes_nofollow(  # noqa: C901
             os.replace(tmp, path)
         return
 
-    # Resolve the run root: the directory containing the path must be within
-    # the run directory. We open the run root with O_DIRECTORY|O_NOFOLLOW.
     abs_path = Path(os.path.abspath(path))
-    run_root = _run_root_for_path(abs_path)
-    run_root_fd = os.open(run_root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    anchor_path, components = _split_anchor(abs_path, anchor)
+    run_root_fd = os.open(anchor_path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     current_fd = run_root_fd
     try:
-        # Walk each component relative to run_root without pre-resolving leaf symlinks
-        rel_path = abs_path.relative_to(run_root)
-        components = rel_path.parts
-
         for i, component in enumerate(components):
             is_last = (i == len(components) - 1)
 
             if is_last:
                 if append:
-                    # Append: open existing file with O_NOFOLLOW|O_APPEND
-                    flags = os.O_WRONLY | os.O_NOFOLLOW | os.O_APPEND
+                    flags = os.O_WRONLY | os.O_NOFOLLOW | os.O_APPEND | os.O_CREAT
                     try:
-                        fd = os.open(component, flags, dir_fd=current_fd)
+                        fd = os.open(component, flags, mode, dir_fd=current_fd)
                     except OSError as exc:
                         if exc.errno == errno.ELOOP:
                             raise JournalError(f"refusing to append through symlink: {path}") from exc
-                        if exc.errno == errno.ENOENT:
-                            raise JournalError(f"file does not exist for append: {path}") from exc
                         raise JournalError(f"refusing to append {path}: {exc}") from exc
                     try:
                         _write_all(fd, data)
@@ -142,17 +192,21 @@ def write_bytes_nofollow(  # noqa: C901
                     finally:
                         os.close(fd)
                 else:
-                    # Overwrite: first check if target is a symlink by trying to open it
-                    # with O_NOFOLLOW. If it's a symlink, this fails with ELOOP.
+                    # lstat, not an O_RDONLY probe: a directory or device is not
+                    # a valid overwrite target, and a symlink must be refused
+                    # before the atomic rename can replace it.
                     try:
-                        probe_fd = os.open(component, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=current_fd)
-                        os.close(probe_fd)
+                        info = os.lstat(component, dir_fd=current_fd)
                     except OSError as exc:
-                        if exc.errno == errno.ELOOP:
-                            raise JournalError(f"refusing to overwrite symlink: {path}") from exc
-                        # ENOENT is fine - file doesn't exist yet
-                        if exc.errno != errno.ENOENT:
+                        if exc.errno == errno.ENOENT:
+                            info = None
+                        else:
                             raise JournalError(f"refusing to write {path}: {exc}") from exc
+                    if info is not None:
+                        if stat.S_ISLNK(info.st_mode):
+                            raise JournalError(f"refusing to overwrite symlink: {path}")
+                        if not stat.S_ISREG(info.st_mode):
+                            raise JournalError(f"refusing to overwrite non-regular file: {path}")
 
                     # Now create temp file with O_NOFOLLOW|O_CREAT|O_EXCL in same dir
                     tmp_name = f".{component}.{os.getpid()}.{threading.get_ident()}.{secrets.token_hex(4)}.tmp"
@@ -179,6 +233,7 @@ def write_bytes_nofollow(  # noqa: C901
                         try:
                             os.rename(tmp_name, component, src_dir_fd=current_fd, dst_dir_fd=current_fd)
                             renamed = True
+                            os.fsync(current_fd)
                         except OSError as exc:
                             raise JournalError(f"refusing to rename {path}: {exc}") from exc
                     finally:
@@ -203,22 +258,6 @@ def write_bytes_nofollow(  # noqa: C901
         if current_fd != run_root_fd:
             os.close(current_fd)
         os.close(run_root_fd)
-
-
-def _run_root_for_path(path: Path) -> Path:
-    """Find the run root directory for a given path without resolving leaf symlinks.
-
-    Assumes the path is inside a run directory (runs/<run_id>/...).
-    """
-    abs_path = Path(os.path.abspath(path))
-    for parent in abs_path.parents:
-        if parent.name == "runs":
-            # Parent of 'runs' is the runs root; the run dir is the child
-            continue
-        if parent.parent.name == "runs":
-            return parent
-    # Fallback: assume the grandparent is runs root
-    return abs_path.parent.parent
 
 
 def safe_write_text(path: Path, text: str) -> None:

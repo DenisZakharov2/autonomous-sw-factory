@@ -40,8 +40,10 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import os
 import re
 import shutil
+import stat
 import subprocess
 import tempfile
 from collections.abc import Iterator
@@ -71,7 +73,8 @@ _HOME_GRANTS = ("cache", "logs", "installs")
 # входит намеренно: в корне лежит control plane, а права на каталог — это
 # права удалить и заменить его содержимое.
 EXECUTOR_WRITE_DIRS = ("artifacts", "tasks", "product", "runtime/agent")
-_UNIT_SAFE_RE = re.compile(r"[^A-Za-z0-9_.-]+")
+_UNIT_SAFE_RE = re.compile(r"[^a-z0-9-]+")
+_STEM_MAX = 80
 USER_NAME_RE = re.compile(r"^[a-z_][a-z0-9_-]{0,31}$")
 
 
@@ -140,6 +143,13 @@ def _validate_unix_user(user: str) -> str:
     return user
 
 
+def _helper_sha256(path: Path) -> str:
+    try:
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError as exc:
+        raise ExecutorUserError(f"не читается {path}: {exc}") from exc
+
+
 def helper_installed() -> bool:
     return HELPER_PATH.is_file()
 
@@ -163,13 +173,26 @@ def _step_token(seq: int | str) -> str:
     return hashlib.sha256(str(seq).encode("utf-8")).hexdigest()[:12]
 
 
+def _unit_stem(raw: str) -> str:
+    """Sanitize a file stem to the helper's `^[a-z0-9][a-z0-9-]{0,80}$` shape.
+
+    The helper validates env/pid names strictly; lowercase, non-`[a-z0-9-]`
+    separators and an over-long run id used to drift from that pattern and
+    fail only at exec time.  A hash suffix keeps truncated stems unique.
+    """
+    stem = _UNIT_SAFE_RE.sub("-", raw.lower()).strip("-") or "step"
+    if len(stem) > _STEM_MAX:
+        digest = hashlib.sha256(stem.encode("utf-8")).hexdigest()[:8]
+        stem = f"{stem[: _STEM_MAX - 9]}-{digest}"
+    return stem
+
+
 def pid_file_path(run_id: str, seq: int | str) -> Path:
-    stem = _UNIT_SAFE_RE.sub("-", f"{run_id}-{_step_token(seq)}").strip("-") or "step"
-    return ENV_ROOT / f"{stem}.pid"
+    return ENV_ROOT / f"{_unit_stem(f'{run_id}-{_step_token(seq)}')}.pid"
 
 
 def env_file_path(run_id: str) -> Path:
-    return ENV_ROOT / f"{_UNIT_SAFE_RE.sub('-', run_id)}.env"
+    return ENV_ROOT / f"{_unit_stem(run_id)}.env"
 
 
 def _setfacl(args: list[str]) -> None:
@@ -246,10 +269,43 @@ def grant_run_tree(user: str, run_dir: Path) -> None:
                 raise ExecutorUserError(
                     f"не удалось выдать грант на {target}: {'; '.join(lines[:3])}"
                 )
-        # Каталоги, которые движок создаст позже (каталог задачи), должны
-        # оставаться доступными исполнителю; witness-каталоги отзываются ниже.
+        # The witness directories live inside `artifacts/` and `tasks/`.  A
+        # default ACL on those roots would hand every new `verification/`
+        # directory rwX to the executor the moment the host creates it, so
+        # the default grant is limited to trees that never carry witnesses.
+        # The sticky bit on the container and each task directory makes the
+        # host-owned `verification` child un-renameable/un-unlinkable even
+        # though the executor has rwX on its parent.
+        for directory in _sticky_container_dirs(target, relative):
+            _make_sticky(directory)
+        if relative in _STICKY_ROOTS:
+            continue
         _setfacl(["-d", "-m", f"u:{user}:rwX", "-d", "-m", "m::rwX", str(target)])
     _revoke_control_plane(user, run_dir)
+
+
+# Roots whose children include verifier witnesses: no default ACL.
+_STICKY_ROOTS = frozenset({"artifacts", "tasks"})
+
+
+def _sticky_container_dirs(target: Path, relative: str) -> tuple[Path, ...]:
+    """Directories whose host-owned children must resist executor rename/unlink.
+
+    `artifacts/verification` is a child of `artifacts`; every
+    `tasks/<task>/verification` is a child of its task directory, so both the
+    container root and each task directory carry the sticky bit.  Brownfield
+    code roots never hold witnesses.
+    """
+    if relative == "artifacts":
+        return (target,)
+    if relative == "tasks":
+        return (target, *(child for child in target.iterdir() if child.is_dir() and not child.is_symlink()))
+    return ()
+
+
+def _make_sticky(directory: Path) -> None:
+    mode = directory.stat().st_mode
+    os.chmod(directory, stat.S_IMODE(mode) | stat.S_ISVTX)
 
 
 def _executor_write_dirs(run_dir: Path) -> tuple[str, ...]:
@@ -299,6 +355,12 @@ def _revoke_control_plane(user: str, run_dir: Path) -> None:
         if witness_dir.is_dir():
             _setfacl_quiet(["-R", "-x", f"u:{user}", str(witness_dir)])
             _setfacl_quiet(["-R", "-k", str(witness_dir)])
+    # A default ACL on the containers would re-grant every verification/
+    # directory the host creates later; make sure no stale default remains.
+    for relative in _STICKY_ROOTS:
+        target = run_dir / relative
+        if target.is_dir():
+            _setfacl_quiet(["-k", str(target)])
 
 
 def _env_escape(value: str) -> str:
@@ -477,11 +539,23 @@ def setup_executor_user(user: str, operator: str) -> dict[str, Any]:
     actions: list[str] = []
     staging = Path(tempfile.mkdtemp(prefix="factory-setup-"))
     helper = staging / "factory-root-helper"
-    helper.write_text(render_helper_script(), encoding="utf-8")
+    rendered = render_helper_script()
+    helper.write_text(rendered, encoding="utf-8")
     helper.chmod(0o755)
     if not helper_installed():
         # Каталог 0700: подменить helper между сборкой и `sudo install` нельзя.
         raise ExecutorUserError(_manual_install(helper))
+    expected_hash = hashlib.sha256(rendered.encode("utf-8")).hexdigest()
+    if _helper_sha256(HELPER_PATH) != expected_hash:
+        # An old helper survives a package upgrade otherwise: setup was only
+        # checking `is_file()`, leaving security fixes unapplied at root.
+        raise ExecutorUserError(
+            f"установленный root-helper устарел: {HELPER_PATH} не совпадает с версией пакета.\n"
+            "Обновите его и повторите настройку:\n"
+            f"  sudo install -D -m 0755 -o root -g root {helper} {HELPER_PATH}\n"
+            "  factory setup-executor\n"
+            "Временный файл лежит рядом и удалится сам после установки."
+        )
     try:
         privileged(["install-policy", operator])
         actions.append(f"polkit-правило установлено: {POLKIT_RULE_PATH}")

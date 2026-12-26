@@ -695,8 +695,12 @@ def sandbox_command(  # noqa: C901
             raise RuntimeFailure(f"staged destination escapes the run: {dest}")
         if _forbidden(run, dest):
             raise RuntimeFailure(f"refusing to stage the factory control plane: {dest}")
-        if not (source_resolved == run or run in source_resolved.parents):
+        if source_resolved == run or run not in source_resolved.parents:
             raise RuntimeFailure(f"staged source escapes the run: {source_resolved}")
+        if _forbidden(run, source_resolved):
+            raise RuntimeFailure(
+                f"refusing to stage the factory control plane as a source: {source_resolved}"
+            )
         previous = staged_map.get(dest)
         if previous is not None and previous != source_resolved:
             raise RuntimeFailure(f"two staging sources for one destination: {dest}")
@@ -738,7 +742,11 @@ def sandbox_command(  # noqa: C901
                 f"refusing to mount {path} writable: it would expose the masked secret path {exposed}"
             )
         for staged_dest in staged_map:
-            if path == staged_dest or path in staged_dest.parents:
+            if (
+                path == staged_dest
+                or path in staged_dest.parents
+                or staged_dest in path.parents
+            ):
                 raise RuntimeFailure(
                     f"refusing to mount {path} writable over the staged path {staged_dest}"
                 )
@@ -764,7 +772,22 @@ def sandbox_command(  # noqa: C901
     # witness itself.  With no writable ancestor the read-only run root
     # already refuses the creation, and no mount point is needed.
     protected_binds = [*bound, *staged_dirs]
-    for protected in verification_candidates(run):
+    protected_candidates = verification_candidates(run)
+    # A task directory created by this very step is not on disk yet, so the
+    # host-side scan above cannot see its `verification/` child.  Any staged
+    # or writable path under `tasks/<task>/` names that task: protect its
+    # witness directory too.
+    for path in (*staged_map, *staged_map.values(), *bound):
+        try:
+            relative = path.relative_to(run)
+        except ValueError:
+            continue
+        parts = relative.parts
+        if len(parts) >= 2 and parts[0] == "tasks":
+            candidate = (run / "tasks" / parts[1] / "verification").resolve()
+            if candidate not in protected_candidates:
+                protected_candidates.append(candidate)
+    for protected in protected_candidates:
         if any(protected == path or protected in path.parents for path in protected_binds):
             continue
         if protected.is_dir():

@@ -83,6 +83,8 @@ def unsafe_producer_path(path: str) -> str | None:
         return "a writable tree here would expose the verifier's reports"
     if parts[0] in {"checks", "runtime"}:
         return f"{parts[0]}/ is host control plane, not producer-writable"
+    if parts[0] == ".git":
+        return ".git is repository control, not producer-writable"
     if parts[0] in CONTROL_PLANE_ROOT_FILES:
         return f"{parts[0]} is a control-plane file, not producer-writable"
     return None
@@ -157,19 +159,25 @@ def resolve_recorded_path(
     make the journal vouch for the wrong file.
     """
     raw = recorded[:-1] if recorded.endswith("/") else recorded
-    candidate = Path(raw)
-    if candidate.is_absolute():
-        return candidate
     normalised = raw.replace("\\", "/")
+    if not normalised:
+        raise RunError("recorded artifact path is empty")
+    if Path(normalised).is_absolute():
+        raise RunError(f"refusing absolute recorded artifact path: {recorded}")
+    if ".." in Path(normalised).parts:
+        raise RunError(f"refusing recorded artifact path outside the run: {recorded}")
     roots = {str(item).replace("\\", "/") for item in root_paths}
     if normalised in roots:
-        return (project_root() / normalised).resolve()
-    local = (run_dir / candidate).resolve()
-    if local.exists():
-        return local
-    root = (project_root() / candidate).resolve()
-    if _within(root, project_root()) and root.exists():
-        return root
+        project_candidate = project_root() / normalised
+        _reject_symlink(project_candidate)
+        resolved = project_candidate.resolve()
+        if not _within(resolved, project_root()):
+            raise RunError(f"root artifact escapes project root: {recorded}")
+        return resolved
+    run_dir = run_dir.resolve()
+    local = (run_dir / Path(normalised)).resolve()
+    if not _within(local, run_dir):
+        raise RunError(f"refusing recorded path outside {run_dir}: {recorded}")
     return local
 
 
@@ -220,6 +228,7 @@ def collect_artifact_entries(  # noqa: C901
     root; everything else must stay inside the run directory.  Symlinks are
     refused so a submission cannot escape its sandbox.
     """
+    run_dir = run_dir.resolve()
     roots = {str(item).replace("\\", "/") for item in root_paths}
     entries: list[dict[str, Any]] = []
     for item in items:
@@ -234,9 +243,12 @@ def collect_artifact_entries(  # noqa: C901
         normalised = raw.replace("\\", "/")
         if not Path(raw).is_absolute() and normalised in roots:
             # The declaration wins over a run-local copy of a root artifact.
-            candidate = (project_root() / normalised).resolve()
+            # Check the symlink chain BEFORE resolve(): after resolve() the
+            # link is gone and the check is a no-op.
+            root_candidate = project_root() / normalised
+            _reject_symlink(root_candidate)
+            candidate = root_candidate.resolve()
             is_root = True
-            _reject_symlink(candidate)
         if Path(raw).is_absolute() and not _within(candidate, run_dir):
             for root in roots:
                 if candidate == (project_root() / root).resolve():

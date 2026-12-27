@@ -123,14 +123,14 @@ def _deliverable_skeleton(task: dict[str, Any], meta: dict[str, Any]) -> str:
     return (
         f"# {task['task_id']} — {meta['title']}\n\n"
         f"Источник: {source}\n\n"
-        "## Что сделано\n\n- не выполнено\n\n"
-        f"## REQ\n\n{reqs}\n\n"
-        "## Проверка\n\n- команда: \n- exit_code: —\n\n"
-        "## Diff\n\n- ещё нет\n"
+        "## 1. Что сделано\n\n- не выполнено\n\n"
+        f"## 2. REQ\n\n{reqs}\n\n"
+        "## 3. Проверка\n\n- команда: \n- exit_code: —\n\n"
+        "## 4. Diff\n\n- ещё нет\n"
     )
 
 
-def import_issues(
+def import_issues(  # noqa: C901
     run_id: str,
     issues: Any,
     *,
@@ -189,28 +189,51 @@ def import_issues(
             parsed.append(task)
             metas[task["task_id"]] = normalized["meta"]
 
-        pre_existing = {tid for tid in metas if tid in state["tasks"]}
+        new_tasks = {str(task["task_id"]): task for task in parsed}
+        old_tasks = {task_id: state["tasks"].get(task_id) for task_id in new_tasks}
+        changed_pending = {
+            task_id
+            for task_id, task in new_tasks.items()
+            if old_tasks[task_id] is not None
+            and old_tasks[task_id].get("status") == "pending"
+            and any(
+                old_tasks[task_id].get(field) != task[field]
+                for field in ("owner", "reqs", "allowed_files", "deps")
+            )
+        }
         created = _import_plan_state(run_dir, state, parsed) if parsed else []
         created_ids = {str(task["task_id"]) for task in created}
 
+        updated_ids: set[str] = set()
         for task_id, meta in metas.items():
             task_dir = run_dir / "tasks" / task_id
             task_dir.mkdir(parents=True, exist_ok=True)
-            safe_write_text(
-                task_dir / "meta.json",
-                json.dumps(meta, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
-            )
+            meta_text = json.dumps(meta, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
+            meta_path = task_dir / "meta.json"
             deliverable = task_dir / "deliverable.md"
+            old = old_tasks[task_id]
+            if old is None:
+                safe_write_text(meta_path, meta_text)
+                if not deliverable.exists():
+                    task = new_tasks[task_id]
+                    safe_write_text(deliverable, _deliverable_skeleton(task, meta))
+                continue
+            if old.get("status") != "pending":
+                continue
+            meta_changed = not meta_path.is_file() or meta_path.read_text(encoding="utf-8") != meta_text
+            if meta_changed or task_id in changed_pending:
+                safe_write_text(meta_path, meta_text)
+                updated_ids.add(task_id)
             if not deliverable.exists():
                 # Skeleton only: filling it in is the producer's work, and a
                 # re-import must never clobber a started deliverable.
-                task = next(item for item in parsed if item["task_id"] == task_id)
+                task = new_tasks[task_id]
                 safe_write_text(deliverable, _deliverable_skeleton(task, meta))
 
         save_state(run_dir, state)
         return {
             "created": sorted(created_ids),
-            "updated": sorted(pre_existing),
+            "updated": sorted(updated_ids),
             "skipped": skipped,
             "tasks": sorted(metas),
         }
@@ -219,6 +242,8 @@ def import_issues(
 def load_issues_file(path: str | Path) -> list[Any]:
     """Read a gh --json export: a bare list or an object with an `issues` list."""
     source = Path(path)
+    if source.is_symlink():
+        raise RunError(f"issues file must not be a symlink: {source}")
     try:
         data = json.loads(source.read_text(encoding="utf-8"))
     except FileNotFoundError:
@@ -245,7 +270,15 @@ def fetch_gh_issues(
     ]
     run = runner or subprocess.run
     try:
-        completed = run(command, capture_output=True, text=True, check=False)
+        completed = run(
+            command,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=60,
+            check=False,
+        )
     except FileNotFoundError:
         raise RunError("gh CLI not found: install gh or import from a JSON file with --from-file") from None
     except OSError as exc:

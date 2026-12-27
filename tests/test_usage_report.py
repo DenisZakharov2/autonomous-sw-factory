@@ -83,20 +83,23 @@ def test_usage_json_sums_and_pipeline_order(tmp_path):
 
     accept = report["groups"][1]
     assert accept["steps"] == 2
-    assert accept["api_calls"] is None
-    assert accept["tokens"] is None
-    assert accept["tokens_billable"] is None
+    assert accept["api_calls"] == 4
+    assert accept["tokens"] == 1170
+    assert accept["tokens_billable"] == 370
     assert accept["seconds"] == 8.0
-    assert accept["usd"] is None
+    assert accept["usd"] == 0.0
+    assert accept["incomplete"] is True
 
     totals = report["totals"]
-    assert set(totals) == set(FIELD_ORDER)
+    assert set(totals) == set(FIELD_ORDER) | {"incomplete"}
     assert totals["steps"] == 4
     assert totals["prompt_chars"] == 10000
-    assert totals["api_calls"] is None
-    assert totals["tokens_billable"] is None
+    assert totals["api_calls"] == 9
+    assert totals["tokens"] == 2780
+    assert totals["tokens_billable"] == 780
     assert totals["seconds"] == 12.0
-    assert totals["usd"] is None
+    assert totals["usd"] == 0.0
+    assert totals["incomplete"] is True
     assert "usd не измерен" in cli("usage", "--run-id", "demo", runs_root=tmp_path).stdout
 
 
@@ -108,7 +111,7 @@ def test_usage_by_task_puts_rows_without_a_task_first(tmp_path):
     assert report["group_by"] == "task"
     assert [group["key"] for group in report["groups"]] == ["-", "TASK-001", "TASK-002"]
     no_task, first, second = report["groups"]
-    assert no_task["steps"] == 2 and no_task["tokens"] is None
+    assert no_task["steps"] == 2 and no_task["tokens"] == 1170
     assert first["tokens_billable"] == 150
     assert second["tokens_billable"] == 260
     assert sum(group["tokens"] for group in (first, second)) == 1610
@@ -137,8 +140,8 @@ def test_usage_missing_ledger_reports_zeros_and_a_warning(tmp_path):
     report = json.loads(result.stdout)
     assert report["groups"] == []
     assert report["totals"]["steps"] == 0
-    assert report["totals"]["tokens"] == 0
-    assert report["totals"]["usd"] == 0.0
+    assert report["totals"]["tokens"] is None
+    assert report["totals"]["usd"] is None
 
 
 def test_usage_empty_ledger_reports_zeros(tmp_path):
@@ -148,6 +151,10 @@ def test_usage_empty_ledger_reports_zeros(tmp_path):
     assert "(no usage records)" in result.stdout
     assert "usd не измерен" in result.stdout
     assert "Traceback" not in result.stderr
+    report = json.loads(cli("usage", "--run-id", "empty", "--json", runs_root=tmp_path).stdout)
+    assert report["totals"]["steps"] == 0
+    assert report["totals"]["tokens"] is None
+    assert report["totals"]["usd"] is None
 
 
 def test_usage_unknown_run_is_a_cli_error(tmp_path):

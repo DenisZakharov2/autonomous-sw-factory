@@ -594,6 +594,9 @@ def stage_map(pipeline: dict[str, Any]) -> dict[str, dict[str, Any]]:
     return {stage["id"]: stage for stage in pipeline["stages"]}
 
 
+HUMAN_APPROVER_RE = re.compile(r"^human(?::[A-Za-z0-9_-]+)?$")
+
+
 def mode_roles(pipeline: dict[str, Any], mode: str) -> list[str]:
     modes = pipeline["modes"]
     if mode not in modes:
@@ -601,13 +604,16 @@ def mode_roles(pipeline: dict[str, Any], mode: str) -> list[str]:
     roles = modes[mode]["roles"]
     if roles == ["*"]:
         role_dir = PACKAGE_ROOT / "roles"
-        return sorted(p.stem for p in role_dir.glob("*.md"))
+        builtin = {p.stem for p in role_dir.glob("*.md")}
+        from .plugins import plugin_role_cards
+
+        return sorted(builtin | set(plugin_role_cards()))
     return list(roles)
 
 
 def is_human_approver(approver: str) -> bool:
-    """True for the legacy `human` marker and any named `human:<id>` approver."""
-    return approver == "human" or approver.startswith("human:")
+    """True for the legacy `human` marker and a named `human:<id>` approver."""
+    return bool(HUMAN_APPROVER_RE.fullmatch(str(approver)))
 
 
 def load_run_artifacts(

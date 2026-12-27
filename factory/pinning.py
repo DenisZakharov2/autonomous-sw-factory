@@ -50,8 +50,9 @@ def pinned_files(package_root: Path) -> list[Path]:
         path = root / name
         if path.is_symlink():
             raise ConfigError(f"pinned pipeline file is a symlink: {path}")
-        if path.is_file():
-            found.append(path)
+        if not path.is_file():
+            raise ConfigError(f"missing pinned pipeline file: {path}")
+        found.append(path)
     for dirname in PINNED_DIRS:
         base = root / dirname
         if base.is_symlink():
@@ -104,7 +105,10 @@ def write_lock(path: Path, data: dict[str, Any]) -> Path:
     """Validate `data` against the lock schema and write it to `path`."""
     schema = load_json(PACKAGE_ROOT / "schemas" / LOCK_SCHEMA)
     validate_instance(data, schema, str(path))
-    resolved = Path(path).expanduser().resolve()
+    raw_path = Path(path).expanduser()
+    if raw_path.is_symlink():
+        raise ConfigError(f"lock file must not be a symlink: {raw_path}")
+    resolved = raw_path.resolve()
     resolved.parent.mkdir(parents=True, exist_ok=True)
     content = (json.dumps(data, indent=2, ensure_ascii=False, sort_keys=True) + "\n").encode(
         "utf-8"
@@ -133,13 +137,18 @@ def check_lock(
     `invalid` (unreadable or schema-breaking lock).
     """
     root = Path(package_root) if package_root is not None else PACKAGE_ROOT
-    path = Path(lock_path) if lock_path is not None else default_lock_path(root)
+    raw_path = Path(lock_path).expanduser() if lock_path is not None else default_lock_path(root)
     result: dict[str, Any] = {
         "status": "absent",
         "problems": [],
-        "lock_path": str(path),
+        "lock_path": str(raw_path),
         "tree_sha256": None,
     }
+    if raw_path.is_symlink():
+        result["status"] = "invalid"
+        result["problems"] = [f"invalid lock: {raw_path} must not be a symlink"]
+        return result
+    path = raw_path
     if not path.exists():
         return result
     try:

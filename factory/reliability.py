@@ -21,8 +21,13 @@ from .artifacts import (
     artifact_path,
     pattern_paths,
     policy_allows,
+    validate_acceptance,
     validate_json_artifact,
     validate_markdown,
+    validate_plan,
+    validate_sbom,
+    validate_traceability,
+    validate_verification_report,
 )
 from .config import load_pipeline, load_run_artifacts, validate_against_schema
 from .journal import read_events, utc_now, verify_chain
@@ -102,12 +107,15 @@ def _spec_paths(
     """Existing files for a non-directory spec; None means 'all missing'."""
     if spec.get("per_task"):
         owners = [t for t in tasks.values() if t.get("stage") == stage_id]
+        if not owners:
+            return None
         paths = [
             artifact_path(run_dir, spec, task_id=t["task_id"], stage_id=stage_id)
             for t in owners
         ]
-        present = [p for p in paths if p.is_file()]
-        return present or None
+        if not all(p.is_file() for p in paths):
+            return None
+        return paths
     if spec.get("per_pattern"):
         return pattern_paths(run_dir, spec) or None
     path = artifact_path(run_dir, spec, stage_id=stage_id)
@@ -121,6 +129,12 @@ def _validate_spec_files(spec: dict[str, Any], paths: list[Path]) -> list[str]:
             errors.extend(validate_json_artifact(path, Path(str(spec["schema"])).name))
         if spec.get("required_sections"):
             errors.extend(validate_markdown(path, list(spec["required_sections"])))
+        if spec.get("report") == "verification" and path.is_file():
+            errors.extend(
+                validate_verification_report(
+                    path, require_deterministic_check=not spec.get("per_task")
+                )
+            )
     return errors
 
 
@@ -148,6 +162,18 @@ def _presence_and_schema(
             continue
         validated += len(paths)
         errors.extend(_validate_spec_files(spec, paths))
+    if stage["id"] == "s1_spec" and (run_dir / "artifacts" / "spec.md").exists():
+        errors.extend(validate_traceability(run_dir))
+    if stage["id"] == "s3_plan" and (run_dir / "artifacts" / "plan.md").exists():
+        errors.extend(validate_plan(run_dir))
+    if stage["id"] == "s5_acceptance" and (run_dir / "artifacts" / "acceptance.md").exists():
+        errors.extend(validate_acceptance(run_dir))
+    if stage["id"] == "s6_security":
+        sbom_spec = (registry.get("artifacts") or {}).get("sbom")
+        if sbom_spec:
+            sbom_path = artifact_path(run_dir, sbom_spec, stage_id=stage["id"])
+            if sbom_path.is_file():
+                errors.extend(validate_sbom(sbom_path))
     return missing, errors, validated
 
 

@@ -450,8 +450,10 @@ def test_task_attempt_limit_is_configurable(nano_run):
     run, _, _ = nano_run
     _plan_run(run)
     state = load_state(run)
+    state["tasks"]["TASK-001"]["status"] = "in_progress"
     reject_task(state, "TASK-001", "first", max_attempts=2)
     assert get_task(state, "TASK-001")["status"] == "pending"
+    state["tasks"]["TASK-001"]["status"] = "in_progress"
     reject_task(state, "TASK-001", "second", max_attempts=2)
     assert get_task(state, "TASK-001")["status"] == "escalated"
 
@@ -460,6 +462,7 @@ def test_task_zero_attempt_limit_escalates_immediately(nano_run):
     run, _, _ = nano_run
     _plan_run(run)
     state = load_state(run)
+    state["tasks"]["TASK-001"]["status"] = "in_progress"
     reject_task(state, "TASK-001", "no retries", max_attempts=0)
     assert get_task(state, "TASK-001")["status"] == "escalated"
 
@@ -469,8 +472,10 @@ def test_task_default_attempt_limit_matches_budget(nano_run):
     _plan_run(run)
     state = load_state(run)
     for attempt in range(2):
+        state["tasks"]["TASK-001"]["status"] = "in_progress"
         reject_task(state, "TASK-001", f"attempt {attempt}")
     assert get_task(state, "TASK-001")["status"] == "pending"
+    state["tasks"]["TASK-001"]["status"] = "in_progress"
     reject_task(state, "TASK-001", "last")
     assert get_task(state, "TASK-001")["status"] == "escalated"
 

@@ -18,7 +18,9 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
+from .journal import _locked
 from .paths import runs_root as default_runs_root
+from .paths import write_bytes_nofollow
 from .retrieval import _bm25_scores, _tokenize
 
 DEFAULT_INDEX_PATH = Path.home() / ".cache" / "factory" / "knowledge" / "index.jsonl"
@@ -61,9 +63,16 @@ def collect_entries(base: Path) -> tuple[list[dict[str, Any]], int]:
     scanned = 0
     if not base.is_dir():
         return entries, scanned
-    for run_dir in sorted(entry for entry in base.iterdir() if entry.is_dir()):
-        lessons = run_dir / "artifacts" / LESSONS_NAME
-        if not lessons.is_file():
+    for run_dir in sorted(
+        entry
+        for entry in base.iterdir()
+        if entry.is_dir() and not entry.is_symlink()
+    ):
+        artifacts_dir = run_dir / "artifacts"
+        if artifacts_dir.is_symlink():
+            continue
+        lessons = artifacts_dir / LESSONS_NAME
+        if lessons.is_symlink() or not lessons.is_file():
             continue
         scanned += 1
         try:
@@ -73,6 +82,27 @@ def collect_entries(base: Path) -> tuple[list[dict[str, Any]], int]:
         rel = f"{run_dir.name}/artifacts/{LESSONS_NAME}"
         entries.extend(parse_lessons(text, run_dir.name, rel))
     return entries, scanned
+
+
+def _meta_path(target: Path) -> Path:
+    return target.with_name(target.name + ".meta.json")
+
+
+def _read_meta(target: Path) -> dict[str, Any] | None:
+    path = _meta_path(target)
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _write_index(target: Path, payload: str, root: Path) -> None:
+    meta_text = json.dumps({"root": str(root.resolve())}, sort_keys=True) + "\n"
+    lock_path = target.with_name(target.name + ".lock")
+    with _locked(lock_path):
+        write_bytes_nofollow(target, payload.encode("utf-8"), append=False)
+        write_bytes_nofollow(_meta_path(target), meta_text.encode("utf-8"), append=False)
 
 
 def build_knowledge_index(
@@ -86,7 +116,7 @@ def build_knowledge_index(
     payload = "".join(
         json.dumps(entry, ensure_ascii=False, sort_keys=True) + "\n" for entry in entries
     )
-    target.write_text(payload, encoding="utf-8")
+    _write_index(target, payload, base)
     return {"runs": scanned, "entries": len(entries), "index_path": str(target)}
 
 
@@ -114,8 +144,14 @@ def search_lessons(
 ) -> list[dict[str, Any]]:
     """Top-k lessons matching the query (BM25, same ranking as repo RAG)."""
     target = Path(index_path).expanduser() if index_path is not None else DEFAULT_INDEX_PATH
-    if not target.is_file():
-        build_knowledge_index(root, target)
+    base = default_runs_root(root)
+    meta = _read_meta(target)
+    if (
+        not target.is_file()
+        or meta is None
+        or meta.get("root") != str(base.resolve())
+    ):
+        build_knowledge_index(base, target)
     entries = _load_entries(target)
     if not entries:
         return []

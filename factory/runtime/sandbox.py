@@ -528,6 +528,7 @@ def sandbox_command(  # noqa: C901
     network: bool = True,
     credential_proxy: Any | None = None,
     include_hermes: bool = False,
+    cwd: Path | None = None,
 ) -> list[str]:
     """Команда в песочнице; при `executor_user` — ещё и под чужим uid.
 
@@ -593,6 +594,9 @@ def sandbox_command(  # noqa: C901
             raise RuntimeFailure("credential proxy has not been started")
 
     run = run_dir.resolve()
+    work = (cwd.resolve() if cwd is not None else run)
+    if work != run and run not in work.parents:
+        raise RuntimeFailure(f"working directory escapes the run: {work}")
     home = Path.home()
     # argv[0] is the absolute bwrap path: under --executor-user this argv is
     # handed to the root-helper, which refuses relative command paths.
@@ -723,7 +727,7 @@ def sandbox_command(  # noqa: C901
         protected_dir = run / name
         if protected_dir.is_dir():
             args.extend(["--ro-bind", str(protected_dir), str(protected_dir)])
-    args.extend(["--chdir", str(run)])
+    args.extend(["--chdir", str(work)])
     seen: set[str] = set()
     bound: list[Path] = []
     bound_dirs: list[Path] = []

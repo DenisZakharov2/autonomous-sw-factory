@@ -322,7 +322,7 @@ def _execution_env() -> dict[str, str]:
     return env
 
 
-def _sandboxed(argv: list[str], run_dir: Path) -> list[str]:
+def _sandboxed(argv: list[str], run_dir: Path, cwd: Path | None = None) -> list[str]:
     """The bwrap argv, with the interpreter visible again if `/tmp` hides it.
 
     The sandbox mounts a fresh tmpfs on `/tmp`, so a factory installed into a
@@ -331,7 +331,7 @@ def _sandboxed(argv: list[str], run_dir: Path) -> list[str]:
     must see the same interpreter: rebind the prefix read-only after the
     tmpfs, as a later mount.
     """
-    command = sandbox_command(argv, run_dir, enabled=True, network=False)
+    command = sandbox_command(argv, run_dir, enabled=True, network=False, cwd=cwd)
     tmpfs_root = Path("/tmp")  # noqa: S108
     prefix = Path(sys.prefix).resolve()
     executable = Path(sys.executable).resolve()
@@ -354,7 +354,12 @@ def _sandboxed(argv: list[str], run_dir: Path) -> list[str]:
     return command
 
 
-def _run(argv: list[str], run_dir: Path, timeout: float) -> tuple[int | None, str, str | None]:
+def _run(
+    argv: list[str],
+    run_dir: Path,
+    timeout: float,
+    cwd: Path | None = None,
+) -> tuple[int | None, str, str | None]:
     """`(exit code, combined output, problem)` for one argv inside bwrap."""
     usable, detail = sandbox_capability(network=False)
     if not usable:
@@ -363,11 +368,14 @@ def _run(argv: list[str], run_dir: Path, timeout: float) -> tuple[int | None, st
         # `loopback: Failed RTM_NEWADDR` is how a truthful report gets
         # refused for the machine's limits.
         return None, "", f"sandbox unavailable: {detail}"
-    sandboxed = _sandboxed(argv, run_dir)
+    work = cwd.resolve() if cwd is not None else run_dir
+    if cwd is not None and not work.is_dir():
+        return None, "", f"working directory is not a directory: {cwd}"
+    sandboxed = _sandboxed(argv, run_dir, cwd=cwd)
     try:
         completed = subprocess.run(
             sandboxed,
-            cwd=run_dir,
+            cwd=work,
             env=_execution_env(),
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
@@ -408,10 +416,23 @@ def is_allowlisted(argv: list[str], commands: list[list[str]] | None = None) -> 
 
 
 def run_command(
-    argv: list[str], run_dir: Path, timeout: float | None = None
+    argv: list[str],
+    run_dir: Path,
+    timeout: float | None = None,
+    cwd: Path | None = None,
 ) -> tuple[int | None, str, str | None]:
-    """Run one argv in the verification sandbox (see `_run`)."""
-    return _run(argv, run_dir, float(timeout) if timeout is not None else config()["timeout_s"])
+    """Run one argv in the verification sandbox (see `_run`).
+
+    `run_dir` is the whole mounted tree; `cwd` is the working directory inside
+    it.  Keeping them separate lets a policy run in a product subdirectory
+    without hiding the rest of the run from the sandbox.
+    """
+    return _run(
+        argv,
+        run_dir,
+        float(timeout) if timeout is not None else config()["timeout_s"],
+        cwd=cwd,
+    )
 
 
 def replay_report(  # noqa: C901

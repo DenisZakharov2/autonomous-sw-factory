@@ -60,7 +60,7 @@ FIELD_ORDER = (
 
 
 def _new_bucket() -> dict[str, Any]:
-    bucket: dict[str, Any] = {"steps": 0}
+    bucket: dict[str, Any] = {"steps": 0, "_measured": set(), "_missing": set()}
     for name in FIELD_ORDER:
         if name != "steps":
             bucket[name] = 0
@@ -72,8 +72,9 @@ def _add_row(bucket: dict[str, Any], row: dict[str, Any]) -> None:
     for name, read in _FIELDS.items():
         value = read(row)
         if value is None:
-            bucket[name] = None
-        elif bucket[name] is not None:
+            bucket["_missing"].add(name)
+        else:
+            bucket["_measured"].add(name)
             bucket[name] += value
 
 
@@ -82,15 +83,17 @@ def _finalise(bucket: dict[str, Any]) -> dict[str, Any]:
     for name in FIELD_ORDER:
         if name == "steps":
             continue
-        value = bucket[name]
-        if value is None:
+        if name not in bucket["_measured"]:
             result[name] = None
-        elif name == "seconds":
+            continue
+        value = bucket[name]
+        if name == "seconds":
             result[name] = round(float(value), 3)
         elif name == "usd":
             result[name] = round(float(value), 6)
         else:
             result[name] = int(value)
+    result["incomplete"] = bool(bucket["_missing"])
     return result
 
 

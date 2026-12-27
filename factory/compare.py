@@ -34,6 +34,23 @@ def _add_optional(total: float | None, value: float | None) -> float | None:
 
 
 def _totals(rows: list[dict[str, Any]], events: list[dict[str, Any]]) -> dict[str, Any]:
+    rework = [
+        event
+        for event in events
+        if event.get("event_type") in {"REWORK", "VETO"}
+        or (event.get("verdict") or {}).get("reason_code") == "GATE_REJECTED"
+    ]
+    if not rows:
+        return {
+            "steps": 0,
+            "seconds": None,
+            "tokens": None,
+            "tokens_billable": None,
+            "usd": None,
+            "api_calls": None,
+            "events": len(events),
+            "rework_events": len(rework),
+        }
     seconds = sum(float(row.get("seconds") or 0.0) for row in rows)
     tokens: float | None = 0
     usd: float | None = 0.0
@@ -49,12 +66,6 @@ def _totals(rows: list[dict[str, Any]], events: list[dict[str, Any]]) -> dict[st
             billable = None
             break
         billable += value
-    rework = [
-        event
-        for event in events
-        if event.get("event_type") in {"REWORK", "VETO"}
-        or (event.get("verdict") or {}).get("reason_code") == "GATE_REJECTED"
-    ]
     return {
         "steps": len(rows),
         "seconds": round(seconds, 3),
@@ -120,6 +131,8 @@ def artifact_hashes(run_dir: Path) -> dict[str, str]:
             continue
         relative = path.relative_to(run_dir).as_posix()
         if relative in CONTROL_FILES or relative.startswith(EXCLUDED_PREFIXES):
+            continue
+        if any(part in {".git", "backups"} for part in path.relative_to(run_dir).parts):
             continue
         if "__pycache__" in path.parts or path.suffix in {".pyc", ".pyo"}:
             continue

@@ -104,6 +104,8 @@ def policies_config_errors(path: str | Path | None = None) -> list[str]:  # noqa
                     errors.append(
                         f"{pid}: argv {argv!r} is not allowed by budget.yaml verify_commands"
                     )
+                if "cwd_relative" in policy and _safe_relative(str(policy["cwd_relative"])) is None:
+                    errors.append(f"{pid}: cwd_relative must stay inside the run")
             else:
                 artifact_id = str(policy.get("artifact") or "")
                 if (

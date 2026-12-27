@@ -419,7 +419,6 @@ def run_command(
     argv: list[str],
     run_dir: Path,
     timeout: float | None = None,
-    *,
     cwd: Path | None = None,
 ) -> tuple[int | None, str, str | None]:
     """Run one argv in the verification sandbox (see `_run`).

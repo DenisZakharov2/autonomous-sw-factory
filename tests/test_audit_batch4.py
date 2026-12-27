@@ -864,3 +864,34 @@ def test_sta16_observability_appends_under_lock_without_touch(tmp_path, monkeypa
     assert path.is_file()
     assert json.loads(path.read_text(encoding="utf-8").splitlines()[0])["name"] == "factory.test"
     assert used == [path.with_name(path.name + ".lock")]
+
+
+def test_sta17_human_approver_and_mode_roles_with_plugins(tmp_path, monkeypatch):
+    import yaml
+
+    from factory.config import is_human_approver, mode_roles
+
+    assert is_human_approver("human")
+    assert is_human_approver("human:alice_1-x")
+    assert not is_human_approver("human:")
+    assert not is_human_approver("human:a|b")
+    assert not is_human_approver("human:a:b")
+
+    plugins = tmp_path / "plugins"
+    plugin_dir = plugins / "helper"
+    (plugin_dir / "roles").mkdir(parents=True)
+    (plugin_dir / "plugin.yaml").write_text(
+        yaml.safe_dump(
+            {
+                "name": "helper",
+                "roles": [{"id": "90-helper", "card": "roles/90-helper.md"}],
+            }
+        ),
+        encoding="utf-8",
+    )
+    (plugin_dir / "roles" / "90-helper.md").write_text("# Helper\n", encoding="utf-8")
+    monkeypatch.setenv("FACTORY_PLUGINS_DIR", str(plugins))
+    pipeline = {"modes": {"enterprise": {"roles": ["*"]}}, "stages": []}
+    roles = mode_roles(pipeline, "enterprise")
+    assert "00-orchestrator" in roles
+    assert "90-helper" in roles

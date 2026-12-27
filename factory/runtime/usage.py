@@ -7,13 +7,17 @@ dimension it cannot measure.
 """
 from __future__ import annotations
 
+import contextlib
 import json
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from ..journal import utc_now
+from ..journal import _locked, utc_now
+from ..logging import get_logger
 from ..paths import write_bytes_nofollow
+
+log = get_logger("factory.runtime.usage")
 
 
 @dataclass(frozen=True)
@@ -61,7 +65,10 @@ class UsageLedger:
         entry = {"timestamp_utc": utc_now(), **record}
         self.path.parent.mkdir(parents=True, exist_ok=True)
         line = json.dumps(entry, ensure_ascii=False, sort_keys=True) + "\n"
-        write_bytes_nofollow(self.path, line.encode("utf-8"), append=True)
+        # Параллельные задачи пишут в один файл: блокировка не даст перекрыть
+        # записи, а write_bytes_nofollow держит O_NOFOLLOW на самом файле.
+        with _locked(self.path.with_name(self.path.name + ".lock")):
+            write_bytes_nofollow(self.path, line.encode("utf-8"), append=True)
         return entry
 
     def records(self) -> list[dict[str, Any]]:
@@ -75,7 +82,7 @@ class UsageLedger:
             try:
                 rows.append(json.loads(line))
             except json.JSONDecodeError:
-                continue
+                log.warning("usage line skipped: damaged JSON: %r", line[:200])
         return rows
 
     def next_step(self) -> int:
@@ -89,60 +96,63 @@ class UsageLedger:
 
     def totals(self) -> UsageTotals:
         rows = self.records()
-        seconds = sum(float(row.get("seconds") or 0.0) for row in rows)
-        known_tokens = 0
-        has_known_tokens = False
-        known_usd = 0.0
-        has_known_usd = False
+        seconds = 0.0
+        total_tokens = 0
+        known_tokens = False
+        usd = 0.0
+        known_usd = False
         tokens_in = 0
-        has_known_in = False
+        known_in = False
         tokens_out = 0
-        has_known_out = False
+        known_out = False
         cache_read = 0
-        has_known_cache = False
+        known_cache = False
         for row in rows:
+            with contextlib.suppress(TypeError, ValueError):
+                seconds += float(row.get("seconds") or 0.0)
             value = row.get("tokens_total")
-            if value is None:
-                pass
-            else:
-                known_tokens += int(value)
-                has_known_tokens = True
+            if value is not None and not isinstance(value, bool):
+                try:
+                    total_tokens += int(value)
+                    known_tokens = True
+                except (TypeError, ValueError):
+                    pass
             cost = row.get("usd")
-            if cost is None:
-                pass
-            else:
-                known_usd += float(cost)
-                has_known_usd = True
-            for name, _target, _has_flag in (
-                ("tokens_in", "in", has_known_in),
-                ("tokens_out", "out", has_known_out),
-                ("cache_read", "cache", has_known_cache),
+            if cost is not None and not isinstance(cost, bool):
+                try:
+                    usd += float(cost)
+                    known_usd = True
+                except (TypeError, ValueError):
+                    pass
+            for name, target in (
+                ("tokens_in", "in"),
+                ("tokens_out", "out"),
+                ("cache_read", "cache"),
             ):
-                raw = row.get(name)
-                if raw is not None:
-                    val = int(raw)
-                    if name == "tokens_in":
-                        tokens_in += val
-                        has_known_in = True
-                    elif name == "tokens_out":
-                        tokens_out += val
-                        has_known_out = True
-                    else:
-                        cache_read += val
-                        has_known_cache = True
-        tokens = known_tokens if has_known_tokens else None
-        usd = known_usd if has_known_usd else None
-        tokens_in = tokens_in if has_known_in else None
-        tokens_out = tokens_out if has_known_out else None
-        cache_read = cache_read if has_known_cache else None
+                value = row.get(name)
+                if value is None or isinstance(value, bool):
+                    continue
+                try:
+                    number = int(value)
+                except (TypeError, ValueError):
+                    continue
+                if target == "in":
+                    tokens_in += number
+                    known_in = True
+                elif target == "out":
+                    tokens_out += number
+                    known_out = True
+                else:
+                    cache_read += number
+                    known_cache = True
         return UsageTotals(
             steps=len(rows),
             seconds=seconds,
-            tokens=tokens,
-            usd=usd,
-            tokens_in=tokens_in,
-            tokens_out=tokens_out,
-            cache_read=cache_read,
+            tokens=total_tokens if known_tokens else None,
+            usd=usd if known_usd else None,
+            tokens_in=tokens_in if known_in else None,
+            tokens_out=tokens_out if known_out else None,
+            cache_read=cache_read if known_cache else None,
         )
 
     def budget_violation(

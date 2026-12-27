@@ -218,8 +218,11 @@ def test_hermes_toolset_follows_the_stage():
     assert HermesExecutor().toolset_for("s1_spec") == "file"
     assert HermesExecutor().toolset_for("s4_build") == "file,terminal"
     assert HermesExecutor().toolset_for("s_in") == "file,terminal"
-    assert HermesExecutor(toolset="all").toolset_for("s00_intake") == "all"
+    assert HermesExecutor(toolset="all").toolset_for("s00_intake") is None
     assert HermesExecutor(toolset=None).toolset_for("s4_build") is None
+    # Верификатор на любой стадии получает терминал для своих проверок.
+    assert HermesExecutor().toolset_for("s2_architecture", action="verify") == "file,terminal"
+    assert HermesExecutor().toolset_for("s5_acceptance", action="produce") == "file,terminal"
 
 
 @pytest.mark.skipif(not sandbox_usable(network=True), reason="bubblewrap sandbox is not usable in this environment")
@@ -355,7 +358,7 @@ def test_opencode_execute_starts_proxy_and_passes_its_env(tmp_path, monkeypatch,
         seen["kind"] = kind
         return proxy
 
-    def fake_run(cmd, cwd=None, env=None, capture_output=None, text=None, timeout=None, check=None):  # noqa: ARG001
+    def fake_run(cmd, cwd=None, env=None, capture_output=None, text=None, timeout=None, check=None, **kwargs):  # noqa: ARG001
         seen["cmd"] = cmd
         seen["env"] = env
         return subprocess_module.CompletedProcess(
@@ -387,14 +390,14 @@ def test_opencode_sandbox_under_executor_user_fails_closed(context):
 
 
 def test_fake_uses_the_canonical_fixture_for_a_remapped_directory(tmp_path):
-    # Brownfield remaps product_src/product_tests into the seeded tree; the
-    # fake scenario still writes the canonical greenfield fixture so its
-    # static traceability references a file that exists.
+    # Brownfield remaps product_src/product_tests в засеянное дерево, а фик
+    # пишет каноническую greenfield-фикстуру. Путь целевой директории
+    # считается как prefix / source.relative_to(fixture_dir) (RUN-13).
     written = FakeExecutor()._write_spec(
         {"id": "product_src", "path": "src", "directory": True},
         {},
         tmp_path,
         {},
     )
-    assert "product/src/todo.py" in written
-    assert (tmp_path / "product" / "src" / "todo.py").is_file()
+    assert "src/todo.py" in written
+    assert (tmp_path / "src" / "todo.py").is_file()

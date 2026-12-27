@@ -294,6 +294,13 @@ class FakeExecutor:
         raw = str(spec.get("resolved_path") or spec.get("path") or "")
         if artifact_id == "metrics":
             write_metrics(run_dir)
+            if staging is not None:
+                # metrics.json пишется вне staging (write_metrics к run_dir);
+                # скопировать его в staging, иначе promote при повторной
+                # попытке s9_learn откатит его на старую копию (RUN-13).
+                dest = staging / "artifacts" / "metrics.json"
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(run_dir / "artifacts" / "metrics.json", dest)
             return ["artifacts/metrics.json"]
 
         if spec.get("report") == "verification":
@@ -369,10 +376,13 @@ class FakeExecutor:
                 # may contain __pycache__; those files are not artifacts.
                 if "__pycache__" in source.parts or source.suffix in {".pyc", ".pyo"}:
                     continue
-                relative = source.relative_to(self.fixture_root).as_posix()
+                # Путь считается относительно той директории фикстуры, с которой
+                # копируем (каноническая или переопределённая brownfield-путь),
+                # иначе файлы окажутся не под `prefix` (RUN-13).
+                relative = source.relative_to(fixture_dir).as_posix()
                 written.append(
                     self._write(
-                        run_dir / relative,
+                        run_dir / prefix / relative,
                         source.read_text(encoding="utf-8"),
                         run_dir,
                         staging,
@@ -390,7 +400,9 @@ class FakeExecutor:
         return [self._write(run_dir / raw, text, run_dir, staging)]
 
     # -- executor contract --------------------------------------------
-    def execute(self, order: dict[str, Any], context: RunContext) -> ExecutionResult:
+    def execute(  # noqa: C901
+        self, order: dict[str, Any], context: RunContext
+    ) -> ExecutionResult:
         from ..state import load_state
 
         if (context.run_dir / "state.json").is_file():
@@ -425,11 +437,19 @@ class FakeExecutor:
             )
 
         if self.scenario == "break-artifact" and written:
-            broken = (
-                context.staging_dir / written[0]
-                if context.staging_dir is not None
-                else context.run_dir / written[0]
-            )
+            first = written[0]
+            broken = None
+            if context.staging_dir is not None:
+                # Root-артефакт пишется в staging/_root/<path> (RUN-13).
+                root_candidate = context.staging_dir / "_root" / first
+                if root_candidate.exists():
+                    broken = root_candidate
+                else:
+                    staging_candidate = context.staging_dir / first
+                    if staging_candidate.exists():
+                        broken = staging_candidate
+            if broken is None:
+                broken = context.run_dir / first
             broken.write_text(broken.read_text(encoding="utf-8") + "\n{{TODO}}\n", encoding="utf-8")
 
         if self.scenario == "write-state":

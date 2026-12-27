@@ -33,6 +33,7 @@ from ..errors import ConfigError
 from ..paths import write_bytes_nofollow
 from .base import ExecutionResult, Executor, RunContext, RuntimeFailure
 from .guard import PROTECTED_FILES
+from .staging import reject_symlink_chain
 
 CASSETTE_SCHEMA = "replay-cassette.schema.json"
 
@@ -41,7 +42,13 @@ def _utc_now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def _snapshot(root: Path, *, workspace: bool) -> dict[str, bytes]:
+def _snapshot(
+    root: Path,
+    *,
+    workspace: bool,
+    stage_id: str | None = None,
+    cache: dict[Path, tuple[tuple[int, int], bytes]] | None = None,
+) -> dict[str, bytes]:
     """{relative posix path: bytes} for every non-cache file under `root`.
 
     The run-workspace area additionally skips control files the loop owns
@@ -52,6 +59,8 @@ def _snapshot(root: Path, *, workspace: bool) -> dict[str, bytes]:
     root = Path(root)
     if not root.is_dir():
         return result
+    if cache is None:
+        cache = {}
     for path in sorted(root.rglob("*")):
         if not path.is_file() or path.is_symlink():
             continue
@@ -64,7 +73,21 @@ def _snapshot(root: Path, *, workspace: bool) -> dict[str, bytes]:
             or relpath.endswith(".lock")
         ):
             continue
-        result[relpath] = path.read_bytes()
+        if workspace and relpath.startswith("backups/") and stage_id != "s_in":
+            continue
+        try:
+            st = path.stat()
+        except OSError:
+            cache.pop(path, None)
+            continue
+        key = (st.st_mtime_ns, st.st_size)
+        cached = cache.get(path)
+        if cached is not None and cached[0] == key:
+            result[relpath] = cached[1]
+            continue
+        payload = path.read_bytes()
+        cache[path] = (key, payload)
+        result[relpath] = payload
     return result
 
 
@@ -103,6 +126,8 @@ def _refuse_protected(area: str, relpath: str) -> None:
     )
     if (
         joined in PROTECTED_FILES
+        or normalized[:1] == (".git",)
+        or any(part.endswith(".lock") for part in normalized)
         or is_checks
         or is_run_witness
         or (area == "run" and parts[:1] == ("runtime",))
@@ -128,10 +153,10 @@ class RecordingExecutor:
             raise RuntimeFailure(f"replay cassette path is a symlink: {raw_cassette}")
         self.cassette_path = raw_cassette.resolve()
         self._steps: list[dict[str, Any]] = []
-        # Snapshot + inner call + cassette rewrite are one critical section:
-        # parallel tasks share this wrapper, and interleaved rewrites would
-        # corrupt the cassette even though the step order itself is then
-        # completion order (replay is defined for sequential runs).
+        # Кэш снимков по (путь, mtime_ns, size): неизменённые файлы между
+        # снимками before/after не читаются с диска повторно, а тяжёлые
+        # backups/ вне s_in не попадают в снимок вообще (RUN-06).
+        self._snapshot_cache: dict[str, dict[Path, tuple[tuple[int, int], bytes]]] = {}
         self._lock = threading.Lock()
 
     def _write_cassette(self) -> None:
@@ -161,7 +186,13 @@ class RecordingExecutor:
         if context.staging_dir:
             areas["staging"] = Path(context.staging_dir)
         before = {
-            area: _snapshot(root, workspace=(area == "run")) for area, root in areas.items()
+            area: _snapshot(
+                root,
+                workspace=(area == "run"),
+                stage_id=order.get("stage"),
+                cache=self._snapshot_cache.setdefault(area, {}),
+            )
+            for area, root in areas.items()
         }
         result = self.inner.execute(order, context)
         files: list[dict[str, Any]] = []
@@ -254,8 +285,9 @@ class ReplayExecutor:
             raise RuntimeFailure(f"replay cassette path escapes the run: {relpath!r}")
         root_resolved = Path(root).resolve()
         dest = root_resolved / rel
-        if dest.is_symlink():
-            raise RuntimeFailure(f"replay refused to follow a symlink: {dest}")
+        # Промежуточный симлинк внутри run_dir не должен вести в защищённый
+        # каталог (RUN-06).
+        reject_symlink_chain(root_resolved, dest)
         parent = dest.parent.resolve()
         if parent != root_resolved and root_resolved not in parent.parents:
             raise RuntimeFailure(f"replay cassette path escapes the run: {relpath!r}")
@@ -307,6 +339,10 @@ class ReplayExecutor:
                 dest.unlink()
         written: list[str] = []
         for area, relpath, payload in self._decoded[index]:
+            # Без staging-каталога staged-запись падает напрямую в run_dir,
+            # поэтому её защищаем как run-запись (RUN-06).
+            check_area = "run" if area == "staging" and context.staging_dir is None else area
+            _refuse_protected(check_area, relpath)
             dest = self._dest(area_root(area), relpath)
             dest.parent.mkdir(parents=True, exist_ok=True)
             write_bytes_nofollow(dest, payload)

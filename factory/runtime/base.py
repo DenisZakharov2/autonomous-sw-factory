@@ -105,8 +105,15 @@ class RunContext:
 
     def path_in_executor(self, name: str = "usage.json") -> Path:
         """A path under `runtime/agent`, the only runtime subtree an adapter
-        (and therefore the sandbox) may write to."""
+        (and therefore the sandbox) may write to.
+
+        `name` — одно безопасное имя файла без разделителей и без `..`,
+        чтобы адаптер не мог записать туда что угодно (RUN-16).
+        """
         base = self._safe_base() / "agent"
+        parsed = Path(name)
+        if not name or parsed.is_absolute() or ".." in parsed.parts or parsed.name != name:
+            raise RuntimeFailure(f"refusing executor output path with separators: {name!r}")
         if base.is_symlink():
             raise RuntimeFailure(f"executor output directory is a symlink: {base}")
         base.mkdir(parents=True, exist_ok=True)

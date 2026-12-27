@@ -47,15 +47,19 @@ def _parse_usage(stdout: str) -> dict[str, Any]:
             usage = event.get("tokens") if isinstance(event.get("tokens"), dict) else None
         if isinstance(usage, dict):
             for key in ("input", "input_tokens", "prompt_tokens"):
-                if isinstance(usage.get(key), (int, float)):
-                    tokens_in += int(usage[key])
+                value = usage.get(key)
+                if isinstance(value, (int, float)) and not isinstance(value, bool):
+                    tokens_in += int(value)
                     seen_tokens = True
+                    break
             for key in ("output", "output_tokens", "completion_tokens"):
-                if isinstance(usage.get(key), (int, float)):
-                    tokens_out += int(usage[key])
+                value = usage.get(key)
+                if isinstance(value, (int, float)) and not isinstance(value, bool):
+                    tokens_out += int(value)
                     seen_tokens = True
+                    break
         cost = part.get("cost") if isinstance(part, dict) else None
-        if isinstance(cost, (int, float)):
+        if isinstance(cost, (int, float)) and not isinstance(cost, bool):
             usd = (usd or 0.0) + float(cost)
     return {
         "tokens_total": (tokens_in + tokens_out) if seen_tokens else None,
@@ -205,7 +209,9 @@ class OpenCodeExecutor:
             transcript_path=str(transcript),
         )
 
-    def execute(self, _order: dict[str, Any], context: RunContext) -> ExecutionResult:
+    def execute(  # noqa: C901
+        self, _order: dict[str, Any], context: RunContext
+    ) -> ExecutionResult:
         transcript = context.path_in_runtime()
         prompt_file = context.path_in_runtime("prompt.md")
         safe_write_text(prompt_file, context.prompt)
@@ -235,7 +241,14 @@ class OpenCodeExecutor:
             if proxy is not None:
                 proxy.stop()
             raise
-        env = sandbox_env()
+        if self.sandbox:
+            env = sandbox_env()
+        else:
+            env = os.environ.copy()
+            env.pop("PYTHONPATH", None)
+            for key in list(env):
+                if key.startswith("FACTORY_"):
+                    env.pop(key, None)
         if proxy is not None:
             env.update(proxy.environment())
         started = time.monotonic()
@@ -246,6 +259,8 @@ class OpenCodeExecutor:
                 env=env,
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 timeout=self.timeout,
                 check=False,
             )

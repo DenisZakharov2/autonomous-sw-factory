@@ -7,11 +7,13 @@ history starts arguing with it instead of working.
 """
 from __future__ import annotations
 
+import contextlib
 from pathlib import Path
 from typing import Any
 
 from ..artifacts import plan_rows, validate_stage
 from ..config import PACKAGE_ROOT, load_pipeline
+from ..logging import get_logger
 from ..pipeline import effective_roles
 from ..state import find_stage, load_state
 
@@ -21,6 +23,8 @@ ACCEPTED_LIMIT = 12
 SUMMARY_LIMIT = 160
 CONSTRAINTS_LIMIT = 4000
 CONSTRAINTS_FILE = "constraints.md"
+
+log = get_logger("factory.runtime.prompt")
 
 
 def _clip(text: str, limit: int) -> str:
@@ -59,9 +63,10 @@ def _role_card(role: str) -> tuple[str, str]:
     if path is None or not path.is_file():
         return role, ""
     text = path.read_text(encoding="utf-8")
-    if text.startswith("---"):
-        parts = text.split("---", 2)
-        text = parts[2] if len(parts) == 3 else text
+    if text.startswith("---\n"):
+        end = text.find("\n---\n", 4)
+        if end != -1:
+            text = text[end + 5 :]
     return role, _clip(text, ROLE_CARD_LIMIT)
 
 
@@ -76,7 +81,10 @@ def _accepted_context(run_dir: Path, order: dict[str, Any], registry: dict[str, 
     state = load_state(run_dir)
     pipeline = load_pipeline()
     lines: list[str] = []
-    for stage in pipeline["stages"]:
+    # Последние принятые стадии первыми: на поздних стадиях architecture.md,
+    # plan.md и security-review не вытесняются первыми двенадцатью из начала
+    # пайплайна (RUN-12).
+    for stage in reversed(pipeline["stages"]):
         if state["stage_status"].get(stage["id"]) != "accepted":
             continue
         if stage["id"] == order.get("stage"):
@@ -196,10 +204,16 @@ def build_prompt(  # noqa: C901
 
     lines.append("# Задание")
     instructions = str(order.get("instructions") or "")
-    if "submit" in instructions.lower():
-        # The engine writes instructions for a CLI user ("then submit them").
-        # An executor that follows them runs `factory submit` itself and makes
-        # the runtime's declared-only submission guarantee meaningless.
+    action = str(order.get("action") or "")
+    if action != "verify" and (
+        "then submit" in instructions.lower() or "factory submit" in instructions.lower()
+    ):
+        # Движок пишет инструкции для человека ("… и затем сдай их").
+        # Исполнитель не должен сдавать сам — это привело бы к повторной
+        # сдаче того же набора артефактов на каждом шаге. Проверка — по
+        # точному маркеру, а не по подстроке "submit": иначе слово
+        # "submitted" в инструкциях верификатора стирало бы его задание
+        # целиком (RUN-03).
         instructions = (
             "Создай или обнови объявленные артефакты. Сдачу, проверку и гейты "
             "выполняет рантайм: тебе не нужно ничего сдавать."
@@ -365,8 +379,8 @@ def build_prompt(  # noqa: C901
                     lines.append(r["text"].strip()[:500])
                     lines.append("```")
                 lines.append("")
-    except Exception:  # noqa: S110
-        pass
+    except Exception:  # noqa: S110 - RAG уточняющий: без него промпт собирается без репозиторного контекста
+        log.warning("RAG context unavailable for prompt", exc_info=True)
 
     lines.append("# Разрешённые пути")
     lines.append(f"Работай только внутри `{workspace}`. Разрешено писать:")
@@ -376,11 +390,19 @@ def build_prompt(  # noqa: C901
         # a plan whose tasks share a file without a dependency).  The rework
         # step then has nothing pending, and an empty "allowed" list told the
         # agent it could rewrite nothing.
-        pending_paths = [
-            str(spec.get("path"))
-            for spec in order.get("artifacts") or []
-            if spec.get("path") and not spec.get("per_task")
-        ]
+        pending_paths: list[str] = []
+        for spec in order.get("artifacts") or []:
+            path = str(spec.get("resolved_path") or spec.get("path") or "")
+            if not path or spec.get("per_task"):
+                continue
+            if str(spec.get("owner") or "") not in {"", role}:
+                # Артефакт другой роли — на этом шаге его править нельзя.
+                continue
+            candidate = Path(path)
+            if candidate.is_absolute():
+                with contextlib.suppress(ValueError):
+                    path = candidate.relative_to(run_dir).as_posix()
+            pending_paths.append(path)
     if order.get("task_id") and not (
         order.get("artifacts")
         and all(spec.get("report") == "verification" for spec in order["artifacts"])

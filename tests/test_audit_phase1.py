@@ -1,16 +1,21 @@
 """Regression tests for the Phase 1 findings of the 5-batch code review.
 
-Covers STA-01..STA-04, STA-07, SEC-01..SEC-07, SEC-10, SEC-12, SEC-13 and
-OPS-05.  Every test pins the security contract stated in the audit report.
+Covers STA-01..STA-04, STA-07, SEC-01..SEC-13 and OPS-05.  Every test pins
+the security contract stated in the audit report.
 """
 from __future__ import annotations
 
+import contextlib
+import http.client
+import http.server
 import io
 import json
 import os
+import socket
 import stat
 import subprocess
 import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -460,6 +465,358 @@ def test_env_and_pid_names_match_helper_patterns() -> None:
         for seq in (0, 1, "s4_build"):
             pid_name = isolation.pid_file_path(run_id, seq).name
             assert root_helper.PID_NAME_RE.fullmatch(pid_name), pid_name
+
+
+# --- SEC-08 ---------------------------------------------------------------
+
+
+def _proxy_settings(**overrides):
+    from factory.credential_proxy import ProxySettings
+
+    values = {
+        "port": 0,
+        "allowlist": ("127.0.0.1",),
+        "keys": {"127.0.0.1": "TEST_KEY"},
+        "upstream_host": "127.0.0.1",
+        "upstream_port": 1,
+        "upstream_path": "/v1",
+        "model": "m",
+        "api_mode": "chat_completions",
+        "transport": "openai_chat",
+        "real_key": "sk-real-key",
+        "token": "factory-proxy-key-test-token",  # noqa: S106
+        "upstream_scheme": "http",
+    }
+    values.update(overrides)
+    return ProxySettings(**values)
+
+
+def _start_proxy(settings):
+    from factory.credential_proxy import CredentialProxy
+
+    proxy = CredentialProxy(settings)
+    proxy.start()
+    assert proxy.directory is not None
+    return proxy, proxy.directory / "proxy.sock"
+
+
+def _unix_exchange(sock_path: Path, raw: bytes) -> bytes:
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    sock.settimeout(10)
+    sock.connect(str(sock_path))
+    try:
+        sock.sendall(raw)
+        chunks = []
+        while True:
+            data = sock.recv(65536)
+            if not data:
+                break
+            chunks.append(data)
+    finally:
+        sock.close()
+    return b"".join(chunks)
+
+
+def _get_request(settings, path: str = "/v1/models", extra: str = "") -> bytes:
+    return (
+        f"GET http://{settings.upstream_host}{path} HTTP/1.0\r\n"
+        f"Host: {settings.upstream_host}\r\n"
+        f"Authorization: Bearer {settings.token}\r\n"
+        f"{extra}\r\n"
+    ).encode()
+
+
+def _record_upstream(received: list):
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            received.append((self.path, list(self.headers.items())))
+            body = b'{"ok": true}'
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args) -> None:  # noqa: ARG002
+            return
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    return server
+
+
+@pytest.mark.skipif(not hasattr(os, "O_NOFOLLOW"), reason="credential proxy is POSIX-only")
+def test_custom_auth_header_is_replaced_not_forwarded() -> None:
+    received: list = []
+    server = _record_upstream(received)
+    try:
+        settings = _proxy_settings(
+            upstream_port=server.server_address[1],
+            auth_header="x-custom-auth",
+            real_key="sk-real-key",
+        )
+        proxy, sock_path = _start_proxy(settings)
+        try:
+            response = _unix_exchange(
+                sock_path, _get_request(settings, extra="X-Custom-Auth: leaked\r\n")
+            )
+            assert response.split(b"\r\n", 1)[0].endswith(b" 200 OK")
+            assert received and received[0][0] == "/v1/models"
+            values = [
+                value
+                for name, value in received[0][1]
+                if name.lower() == "x-custom-auth"
+            ]
+            assert values == ["sk-real-key"]
+            assert all("leaked" not in value for _name, value in received[0][1])
+            assert all(settings.token not in value for _name, value in received[0][1])
+        finally:
+            proxy.stop()
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_sandbox_base_url_brackets_ipv6() -> None:
+    settings = _proxy_settings(upstream_host="::1", allowlist=("::1",))
+    assert settings.sandbox_base_url == "http://[::1]/v1"
+
+
+@pytest.mark.skipif(not hasattr(os, "O_NOFOLLOW"), reason="credential proxy is POSIX-only")
+def test_get_without_body_has_no_content_length() -> None:
+    received: list = []
+    server = _record_upstream(received)
+    try:
+        settings = _proxy_settings(upstream_port=server.server_address[1])
+        proxy, sock_path = _start_proxy(settings)
+        try:
+            response = _unix_exchange(sock_path, _get_request(settings))
+            assert response.split(b"\r\n", 1)[0].endswith(b" 200 OK")
+            assert received, "upstream never saw the request"
+            assert not [
+                name
+                for name, _value in received[0][1]
+                if name.lower() == "content-length"
+            ]
+        finally:
+            proxy.stop()
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_proxy_start_removes_temp_directory_when_server_fails(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import factory.credential_proxy as cp_module
+
+    created = tmp_path / "proxy-tmp"
+
+    class _FakeTempfile:
+        @staticmethod
+        def mkdtemp(prefix: str = "") -> str:
+            assert prefix.startswith("factory-credential-proxy-")
+            created.mkdir()
+            return str(created)
+
+    def boom(*_args, **_kwargs):
+        raise RuntimeError("bind failed")
+
+    monkeypatch.setattr(cp_module, "tempfile", _FakeTempfile)
+    monkeypatch.setattr(cp_module, "_Server", boom)
+    proxy = cp_module.CredentialProxy(_proxy_settings())
+    with pytest.raises(RuntimeError, match="bind failed"):
+        proxy.start()
+    assert not created.exists()
+    assert proxy.directory is None
+    assert proxy.config_path is None
+
+
+@pytest.mark.skipif(not hasattr(os, "O_NOFOLLOW"), reason="credential proxy is POSIX-only")
+def test_upstream_truncated_body_is_not_a_clean_eof() -> None:
+    server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    server.bind(("127.0.0.1", 0))
+    server.listen(1)
+    port = server.getsockname()[1]
+
+    def serve_once() -> None:
+        conn, _addr = server.accept()
+        try:
+            data = b""
+            while b"\r\n\r\n" not in data:
+                chunk = conn.recv(4096)
+                if not chunk:
+                    return
+                data += chunk
+            conn.sendall(
+                b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n"
+                b"Content-Length: 100\r\n\r\nshort"
+            )
+        finally:
+            conn.close()
+
+    thread = threading.Thread(target=serve_once, daemon=True)
+    thread.start()
+    settings = _proxy_settings(upstream_port=port)
+    proxy, sock_path = _start_proxy(settings)
+    try:
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        sock.settimeout(10)
+        sock.connect(str(sock_path))
+        try:
+            sock.sendall(_get_request(settings, path="/v1/stream"))
+            response = http.client.HTTPResponse(sock)
+            response.begin()
+            assert response.status == 200
+            assert response.getheader("Content-Length") == "100"
+            with pytest.raises(http.client.IncompleteRead):
+                response.read()
+        finally:
+            sock.close()
+    finally:
+        proxy.stop()
+        server.close()
+        thread.join(timeout=2)
+
+
+# --- SEC-09 ---------------------------------------------------------------
+
+
+def _skill_dir(base: Path, name: str = "skill") -> Path:
+    skill = base / name
+    skill.mkdir(parents=True)
+    (skill / "SKILL.md").write_text("---\nname: demo\n---\n# Demo\n", encoding="utf-8")
+    return skill
+
+
+def _safe_report() -> dict:
+    return {
+        "skill": {"name": "demo"},
+        "risk_assessment": {"recommendation": "SAFE", "severity": "LOW"},
+        "analysis_completeness": {
+            "is_complete": True,
+            "coverage_percent": 100.0,
+            "analyzer_statuses": [],
+        },
+        "metadata": {"skillspector_version": "2.12.0"},
+    }
+
+
+def _fake_scanner(payload: dict):
+    def run(command, **_kwargs):
+        output = Path(command[command.index("--output") + 1])
+        output.write_text(json.dumps(payload), encoding="utf-8")
+        return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
+
+    return run
+
+
+@POSIX_ONLY
+def test_verify_lock_rejects_dotdot_absolute_and_root_paths(tmp_path: Path) -> None:
+    from factory.quarantine import quarantine_skill, verify_lock
+
+    skill = _skill_dir(tmp_path)
+    lock = tmp_path / "skills-lock.json"
+    action, _result, _entry = quarantine_skill(
+        skill, name="demo", pack="local", commit="local", license="MIT",
+        lock_path=lock, runner=_fake_scanner(_safe_report()),
+    )
+    assert action == "AUTO_ALLOW"
+    data = json.loads(lock.read_text(encoding="utf-8"))
+    (tmp_path / "subdir").mkdir()
+    (tmp_path / "sym_to_skill").symlink_to(skill, target_is_directory=True)
+    for bad in ("subdir/../sym_to_skill", str(skill), "."):
+        entry = dict(data["skills"][0])
+        entry["path"] = bad
+        bad_lock = tmp_path / "bad-lock.json"
+        bad_lock.write_text(
+            json.dumps({"schema_version": "1.0.0", "skills": [entry]}), encoding="utf-8"
+        )
+        errors = verify_lock(bad_lock, tmp_path)
+        assert errors, bad
+        assert any("path" in error or "root" in error for error in errors), (bad, errors)
+
+
+def test_quarantine_skill_rejects_paths_outside_the_lock_root(tmp_path: Path) -> None:
+    from factory.errors import QuarantineError
+    from factory.quarantine import quarantine_skill
+
+    root = tmp_path / "root"
+    root.mkdir()
+    outside = _skill_dir(tmp_path / "outside")
+    calls: list = []
+
+    def runner(command, **_kwargs):
+        calls.append(command)
+        raise AssertionError("scanner must not run for a skill outside the lock root")
+
+    for bad_path in (outside, root):
+        with pytest.raises(QuarantineError, match="subdirectory"):
+            quarantine_skill(
+                bad_path, name="demo", pack="local", commit="local", license="MIT",
+                lock_path=root / "skills-lock.json", runner=runner,
+            )
+    assert calls == []
+
+
+# --- SEC-11 ---------------------------------------------------------------
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="pidfd and /proc are Linux-only")
+def test_stop_kills_the_whole_process_group(tmp_path: Path, monkeypatch) -> None:
+    import signal
+    import time
+    from pathlib import PurePosixPath
+
+    from factory.runtime import root_helper
+
+    monkeypatch.setattr(root_helper, "ENV_ROOT", tmp_path)
+    monkeypatch.setattr(root_helper, "ENV_ROOT_POSIX", PurePosixPath(str(tmp_path)))
+    monkeypatch.setattr(
+        root_helper, "_user_ids", lambda _user: (os.getuid(), os.getgid())
+    )
+    grandchild_pid_file = tmp_path / "grandchild.pid"
+    script = (
+        "import subprocess, sys, time\n"
+        "p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+        f"open({str(grandchild_pid_file)!r}, 'w').write(str(p.pid))\n"
+        "time.sleep(60)\n"
+    )
+    leader = subprocess.Popen([sys.executable, "-c", script], start_new_session=True)
+    grandchild_pid = 0
+    try:
+        pid_path = tmp_path / "run-01-5.pid"
+        pid_path.write_text(str(leader.pid), encoding="ascii")
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline and not (
+            grandchild_pid_file.exists() and grandchild_pid_file.read_text().strip()
+        ):
+            time.sleep(0.05)
+        grandchild_pid = int(grandchild_pid_file.read_text().strip())
+        root_helper._stop("factory-executor", str(pid_path))
+        assert not pid_path.exists()
+        assert leader.wait(timeout=10) == -signal.SIGTERM
+
+        def _dead(pid: int) -> bool:
+            try:
+                text = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
+            except OSError:
+                return True
+            return text.rsplit(")", 1)[1].split()[0] == "Z"
+
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline and not _dead(grandchild_pid):
+            time.sleep(0.05)
+        assert _dead(grandchild_pid), f"grandchild pid {grandchild_pid} survived _stop"
+    finally:
+        if leader.poll() is None:
+            leader.kill()
+            leader.wait()
+        if grandchild_pid:
+            with contextlib.suppress(OSError):
+                os.kill(grandchild_pid, signal.SIGKILL)
 
 
 # --- SEC-13 ---------------------------------------------------------------

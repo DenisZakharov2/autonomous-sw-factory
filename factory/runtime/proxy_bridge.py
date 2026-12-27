@@ -24,6 +24,10 @@ import threading
 
 CHUNK = 65536
 BACKLOG = 64
+# A step opens a handful of connections; the cap keeps a runaway executor
+# from exhausting host threads and file descriptors.
+MAX_CONNECTIONS = 64
+SOCKET_TIMEOUT_S = 600.0
 
 
 def _death_signal() -> None:
@@ -51,29 +55,49 @@ def _pump(source: socket.socket, destination: socket.socket) -> None:
             destination.shutdown(socket.SHUT_WR)
 
 
-def _serve_connection(client: socket.socket, target: str) -> None:
-    upstream = socket.socket(socket.AF_UNIX)
+def _serve_connection(
+    client: socket.socket, target: str, slots: threading.BoundedSemaphore
+) -> None:
+    upstream: socket.socket | None = None
     try:
-        upstream.connect(target)
-    except OSError:
-        client.close()
-        return
-    reverse = threading.Thread(target=_pump, args=(client, upstream), daemon=True)
-    reverse.start()
-    _pump(upstream, client)
-    reverse.join(timeout=1)
-    for item in (client, upstream):
-        with contextlib.suppress(OSError):
-            item.close()
+        try:
+            upstream = socket.socket(socket.AF_UNIX)
+            upstream.settimeout(SOCKET_TIMEOUT_S)
+            upstream.connect(target)
+        except OSError:
+            return
+        reverse = threading.Thread(target=_pump, args=(client, upstream), daemon=True)
+        reverse.start()
+        _pump(upstream, client)
+        reverse.join(timeout=1)
+    finally:
+        for item in (client, upstream):
+            if item is not None:
+                with contextlib.suppress(OSError):
+                    item.close()
+        slots.release()
 
 
 def _serve(server: socket.socket, target: str) -> None:
+    slots = threading.BoundedSemaphore(MAX_CONNECTIONS)
     while True:
         try:
             client, _ = server.accept()
         except OSError:
             return
-        threading.Thread(target=_serve_connection, args=(client, target), daemon=True).start()
+        if not slots.acquire(blocking=False):
+            with contextlib.suppress(OSError):
+                client.close()
+            continue
+        client.settimeout(SOCKET_TIMEOUT_S)
+        try:
+            threading.Thread(
+                target=_serve_connection, args=(client, target, slots), daemon=True
+            ).start()
+        except RuntimeError:
+            slots.release()
+            with contextlib.suppress(OSError):
+                client.close()
 
 
 def main() -> int:

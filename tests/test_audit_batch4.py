@@ -748,3 +748,98 @@ def test_sta14_compare_empty_usage_and_excluded_trees(tmp_path, monkeypatch):
     for key in ("seconds", "tokens", "tokens_billable", "usd", "api_calls"):
         assert report["totals"][key]["left"] is None
     assert report["totals"]["steps"]["left"] == 0
+
+
+def test_sta15_retrieval_keeps_custom_index_and_fixes_end_line(tmp_path, monkeypatch):
+    from factory import retrieval
+    from factory.errors import JournalError
+
+    index_dir = tmp_path / "idx"
+    index_dir.mkdir()
+    stale = {
+        "root": str(tmp_path / "old-root"),
+        "chunks": [
+            {
+                "path": "doc.md",
+                "start_line": 1,
+                "end_line": 2,
+                "text": "factory token",
+                "tokens": ["factory", "token"],
+            }
+        ],
+        "df": {"factory": 1, "token": 1},
+        "avgdl": 2.0,
+        "doc_lens": [2],
+    }
+    (index_dir / "index.json").write_text(json.dumps(stale), encoding="utf-8")
+    built = []
+    real_build = retrieval.build_index
+    monkeypatch.setattr(retrieval, "build_index", lambda *a, **k: built.append((a, k)))
+    results = retrieval.retrieve("factory", index_dir=index_dir)
+    assert results and results[0]["path"] == "doc.md"
+    assert built == []
+
+    retrieval.retrieve("factory", index_dir=index_dir, root=tmp_path / "new-root")
+    assert len(built) == 1
+    monkeypatch.setattr(retrieval, "build_index", real_build)
+
+    root = tmp_path / "repo"
+    root.mkdir()
+    source = root / "a.md"
+    source.write_text("line1\nline2\nline3\n", encoding="utf-8")
+    monkeypatch.setattr(retrieval, "_tracked_files", lambda _root: [source])
+    info = retrieval.build_index(root, index_dir=tmp_path / "idx2")
+    data = json.loads((tmp_path / "idx2" / "index.json").read_text(encoding="utf-8"))
+    assert info["chunks"] == 1
+    assert data["chunks"][0]["start_line"] == 1
+    assert data["chunks"][0]["end_line"] == 3
+
+    target = tmp_path / "outside.json"
+    target.write_text("x", encoding="utf-8")
+    link_dir = tmp_path / "linkidx"
+    link_dir.mkdir()
+    try:
+        (link_dir / "index.json").symlink_to(target)
+    except OSError:
+        pytest.skip("symlinks unavailable")
+    with pytest.raises(JournalError):
+        retrieval.build_index(root, index_dir=link_dir)
+
+
+def test_sta15_knowledge_rebuilds_on_root_change_and_skips_symlinks(tmp_path):
+    from factory.errors import JournalError
+    from factory.knowledge import build_knowledge_index, collect_entries, search_lessons
+
+    def lessons(root, run_id, text):
+        path = root / run_id / "artifacts" / "lessons-learned.md"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            "## 1. Что сработало\n- " + text + "\n", encoding="utf-8"
+        )
+
+    root_a = tmp_path / "runs-a"
+    root_b = tmp_path / "runs-b"
+    lessons(root_a, "run-a", "alpha lesson")
+    lessons(root_b, "run-b", "beta lesson")
+    index = tmp_path / "index.jsonl"
+    build_knowledge_index(root_a, index)
+    assert search_lessons("alpha", root=root_a, index_path=index)
+
+    hits = search_lessons("beta", root=root_b, index_path=index)
+    assert hits and hits[0]["run_id"] == "run-b"
+
+    outside = tmp_path / "outside-run"
+    lessons(outside, "run-x", "leaked lesson")
+    try:
+        (root_b / "link-run").symlink_to(outside, target_is_directory=True)
+    except OSError:
+        pytest.skip("symlinks unavailable")
+    entries, _scanned = collect_entries(root_b)
+    assert all("leaked" not in entry["text"] for entry in entries)
+
+    target = tmp_path / "outside-index.jsonl"
+    target.write_text("keep\n", encoding="utf-8")
+    link = tmp_path / "link-index.jsonl"
+    link.symlink_to(target)
+    with pytest.raises(JournalError):
+        build_knowledge_index(root_b, link)

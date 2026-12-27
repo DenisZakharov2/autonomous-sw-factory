@@ -20,6 +20,8 @@ from pathlib import Path
 from typing import Any
 
 from .config import PACKAGE_ROOT
+from .journal import _locked
+from .paths import write_bytes_nofollow
 
 INDEX_DIR = Path.home() / ".cache" / "factory" / "index"
 INDEX_VERSION = 1
@@ -133,7 +135,8 @@ def build_index(root: Path | None = None, index_dir: Path | None = None) -> dict
             if idx < 0:
                 idx = char_cursor
             line_no = text.count("\n", 0, idx) + 1
-            end_line = line_no + piece.count("\n")
+            body = piece[:-1] if piece.endswith("\n") else piece
+            end_line = line_no + body.count("\n")
             chunk_text = piece
             tokens = _tokenize(chunk_text)
             chunks.append(
@@ -173,9 +176,10 @@ def build_index(root: Path | None = None, index_dir: Path | None = None) -> dict
         "avgdl": avgdl,
         "doc_lens": doc_lens,
     }
-    (index_dir / "index.json").write_text(
-        json.dumps(payload, ensure_ascii=False), encoding="utf-8"
-    )
+    payload_text = json.dumps(payload, ensure_ascii=False)
+    target = index_dir / "index.json"
+    with _locked(target.with_name(target.name + ".lock")):
+        write_bytes_nofollow(target, payload_text.encode("utf-8"), append=False)
     return {
         "files": len(files),
         "chunks": N,
@@ -221,11 +225,18 @@ def retrieve(
     *,
     index_dir: Path | None = None,
     k: int = TOP_K_DEFAULT,
+    root: Path | None = None,
 ) -> list[dict[str, Any]]:
     """Возвращает до k релевантных чанков с путями, строками и скором."""
     data = _load(index_dir)
-    if Path(data.get("root", "")).resolve() != PACKAGE_ROOT.parent.resolve():
-        build_index(PACKAGE_ROOT.parent, index_dir=index_dir)
+    expected_root = (Path(root) if root is not None else PACKAGE_ROOT.parent).resolve()
+    recorded = data.get("root")
+    try:
+        recorded_root = Path(recorded).resolve() if recorded else None
+    except OSError:
+        recorded_root = None
+    if recorded_root != expected_root and (index_dir is None or root is not None):
+        build_index(expected_root, index_dir=index_dir)
         data = _load(index_dir)
     chunks = data["chunks"]
     df = data.get("df", {})

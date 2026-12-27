@@ -230,7 +230,9 @@ def test_retrieval_reloads_index_after_rebuild(tmp_path, monkeypatch):
         return {"files": 1, "chunks": 1, "index_dir": str(target)}
 
     monkeypatch.setattr(retrieval, "build_index", fake_build)
-    results = retrieval.retrieve("factory", index_dir=index_dir)
+    results = retrieval.retrieve(
+        "factory", index_dir=index_dir, root=retrieval.PACKAGE_ROOT.parent
+    )
     assert results and results[0]["path"] == "doc.md"
 
 

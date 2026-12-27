@@ -860,7 +860,7 @@ def test_ui_timeseries_event_matches_reference_and_errors_are_sanitized(
         stage = event.get("stage")
         for metric in metrics:
             field = {"tokens": "tokens_total", "seconds": "seconds", "usd": "usd", "api_calls": "api_calls"}[metric]
-            value = ui_data._usage_up_to_stage(records, stage, field) or 0
+            value = ui_data._usage_up_to_stage(records, stage, field)
             expected.append({"t": event.get("timestamp_utc"), "stage": stage, "metric": metric, "value": value})
     assert result["points"] == expected
 

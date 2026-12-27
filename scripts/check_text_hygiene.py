@@ -117,13 +117,17 @@ def _link_errors(path: Path, root: Path, text: str, rel: str) -> list[str]:
             continue
         if in_fence:
             continue
-        for match in LINK_RE.finditer(line):
+        # A link-shaped example in inline code is prose, not a link.
+        cleaned = re.sub(r"`[^`\n]*`", "", line)
+        for match in LINK_RE.finditer(cleaned):
             target = match.group(1)
             if target.startswith(EXTERNAL_SCHEMES):
                 continue
-            resolved_local = (path.parent / target).resolve()
-            resolved_root = (root / target.lstrip("/")).resolve()
-            if not resolved_local.exists() and not resolved_root.exists():
+            if target.startswith("/"):
+                resolved = (root / target.lstrip("/")).resolve()
+            else:
+                resolved = (path.parent / target).resolve()
+            if not resolved.exists():
                 errors.append(
                     f"{rel}:{lineno}: broken relative markdown link {target!r}"
                 )

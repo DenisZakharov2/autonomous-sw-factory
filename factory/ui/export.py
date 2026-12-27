@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import csv
 import io
+import re
 from collections.abc import Iterable, Sequence
 from datetime import datetime, timezone
 from pathlib import Path
@@ -95,6 +96,14 @@ class ExportUnavailable(FactoryError):
 
 
 _FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+_XML_INVALID_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
+
+
+def _xml_safe(value: Any) -> Any:
+    """Drop characters XML 1.0 forbids, which openpyxl refuses to write."""
+    if isinstance(value, str):
+        return _XML_INVALID_RE.sub("", value)
+    return value
 
 
 def _cell(value: Any) -> Any:
@@ -243,7 +252,7 @@ def xlsx_bytes(sheets: dict[str, Table]) -> bytes:
         for cell in sheet[1]:
             cell.font = font(bold=True)
         for row in _rows(fields, rows):
-            sheet.append([None if value == "" else value for value in row])
+            sheet.append([None if value == "" else _xml_safe(value) for value in row])
     buffer = io.BytesIO()
     book.save(buffer)
     return buffer.getvalue()

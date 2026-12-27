@@ -34,6 +34,10 @@ const TS_METRIC_COLORS = {
   usd: "#F59E0B",
   api_calls: "#EF4444"
 };
+const TS_METRICS = Object.keys(TS_METRIC_LABELS);
+// Mirrors factory/journal.py VERDICTS; a verdict filter must never send a
+// value the server rejects (VETO is an event_type, not a verdict).
+const VERDICTS = ["DRAFT", "INIT_OK", "PASS", "FAIL", "PARTIAL", "NEEDS_HUMAN", "ACCEPTED_RISK", "BLOCKED"];
 // Compare overlay: fixed distinct colors per run (A indigo, B amber).
 const CMP_SERIES_COLORS = ["#6366F1", "#F59E0B"];
 const PRESETS = {
@@ -70,6 +74,20 @@ const esc = (value) => String(value == null ? "" : value)
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 const nf = new Intl.NumberFormat("ru-RU");
 const num = (v) => (v == null ? "—" : nf.format(Math.round(v)));
+
+// CSP style-src 'self' blocks every inline style attribute; dynamic sizes and
+// colours travel as data-* and are applied through CSSOM after insertion.
+function applyDataStyles(root) {
+  for (const el of root.querySelectorAll("[data-pct]")) {
+    el.style.width = `${Number(el.dataset.pct)}%`;
+  }
+  for (const el of root.querySelectorAll("[data-height]")) {
+    el.style.height = `${Number(el.dataset.height)}px`;
+  }
+  for (const el of root.querySelectorAll("[data-color]")) {
+    el.style.color = el.dataset.color;
+  }
+}
 
 function statusBadge(value, id) {
   const attr = id ? ` id="${id}"` : "";
@@ -146,8 +164,8 @@ function sanitizeLayout(raw) {
   if (given.p2 && ["chips", "table"].includes(given.p2.view)) settings.p2.view = given.p2.view;
   if (given.p5 && ["stage", "role", "task"].includes(given.p5.groupBy)) settings.p5.groupBy = given.p5.groupBy;
   if (given.p7) {
-    if (["all", "FAIL", "VETO"].includes(given.p7.filter)) settings.p7.filter = given.p7.filter;
-    if (given.p7.limit != null) settings.p7.limit = clamp(Math.round(Number(given.p7.limit)) || 50, 10, 50);
+    if (["all", ...VERDICTS].includes(given.p7.filter)) settings.p7.filter = given.p7.filter;
+    if (given.p7.limit != null) settings.p7.limit = clamp(Math.round(Number(given.p7.limit)) || 50, 10, 200);
   }
   const preset = ["operator", "finops", "audit", "custom"].includes(raw.preset) ? raw.preset : "custom";
   return { version: 1, preset, order, hidden, size, settings };
@@ -171,6 +189,7 @@ let timer = null;
 let ticker = null;
 let lastPollAt = 0;
 let dragId = null;
+let deepLinkOpened = false;
 
 // ---------------- theme (dark/light/auto) ----------------
 const THEME_KEY = "ftcs.theme.v1";
@@ -384,13 +403,13 @@ function renderRuns(data) {
   }).join("");
   const header = `<div class="runs-scroll"><table class="runs-table">
     <thead><tr>
-      <th style="width:36px"></th>
+      <th class="col-check"></th>
       <th data-sort="project">Проект</th>
       <th data-sort="run_id">run_id</th>
       <th data-sort="mode">Режим</th>
       <th data-sort="stage">Стадия</th>
       <th data-sort="stage_status">Статус</th>
-      <th data-sort="tokens" style="text-align:right">Токены</th>
+      <th data-sort="tokens" class="num">Токены</th>
       <th data-sort="updated_at">Обновлён</th>
     </tr></thead><tbody>${rows}</tbody></table></div>`;
   const count = q ? `найдено ${sorted.length} из ${runs.length}` : `${runs.length} прогонов`;
@@ -477,7 +496,7 @@ function renderStages(data) {
         return `<tr data-stage="${esc(stage.id)}" class="stage-row"><td class="mono">${esc(stage.id)}</td>
           <td>${stage.applicable
             ? `<span class="badge ${cls}"><span class="ico">${st.ico}</span><span>${esc(st.label)}</span></span>`
-            : '<span class="badge idle" style="border-style:dashed"><span class="ico">–</span><span>не применима</span></span>'}</td>
+            : '<span class="badge idle badge-dashed"><span class="ico">–</span><span>не применима</span></span>'}</td>
           <td class="mono">${esc(stage.gate)} ${stage.gate_status ? `<span class="muted">${esc(stage.gate_status)}</span>` : ""}</td>
           <td class="mono">${stage.attempts}/${stage.max_attempts ?? "—"}</td>
           <td class="num">${numCell(stage.tokens)}</td><td class="num">${stage.seconds == null ? "—" : Number(stage.seconds).toFixed(1)}</td></tr>`;
@@ -508,7 +527,7 @@ function renderNow(data) {
       <div class="line1"><span class="seq">#${esc(last.seq)}</span>
         <span class="mono">${esc(last.event_type)}</span>
         ${last.verdict ? `<span class="badge ${(STATUS[last.verdict] || {}).cls || "idle"}"><span class="ico">${(STATUS[last.verdict] || {}).ico || "·"}</span><span>${esc(last.verdict)}</span></span>` : ""}
-        <span class="muted nowrap" style="margin-left:auto">${esc(shortTime(last.timestamp_utc))}</span></div>
+        <span class="muted nowrap ml-auto">${esc(shortTime(last.timestamp_utc))}</span></div>
       <div class="meaning">${esc(last.meaning || "—")}</div>
       <div class="meta">роль <span class="mono">${esc(last.role || "—")}</span>
         · стадия <span class="mono">${esc(last.stage || "—")}</span>
@@ -522,7 +541,7 @@ function renderNow(data) {
   body.innerHTML = `<div class="now-grid">
     <div class="now-line"><span class="now-title">ожидаемое действие</span><span class="value">${esc(now.expected)}</span></div>
     ${eventHtml}
-    <div><div class="now-title" style="margin-bottom:4px">задачи (${now.task_total})</div>
+    <div><div class="now-title mb-4">задачи (${now.task_total})</div>
       <div class="counters">${counters || '<span class="muted">задач нет</span>'}</div></div>
   </div>`;
   panelNode("p3").querySelector(".head-badge").textContent = last ? `#${last.seq}` : "";
@@ -541,13 +560,13 @@ function renderTasks(data) {
       const more = files.length > 2 ? `<span class="tag">+${files.length - 2}</span>` : "";
       const reasons = (task.reject_reasons || []).map((r) => `<div class="tag err">${esc(r)}</div>`).join("");
       return `<tr><td class="mono">${esc(task.task_id)}</td>
-        <td class="mono wrap" style="max-width:150px">${esc(task.owner)}</td>
+        <td class="mono wrap w-owner">${esc(task.owner)}</td>
         <td class="reqs">${(task.reqs || []).map((r) => `<span class="tag">${esc(r)}</span>`).join("")}</td>
         <td><span class="badge ${st.cls}"><span class="ico">${st.ico}</span><span>${esc(st.label)}</span></span></td>
         <td class="mono num">${esc(task.attempts)}</td>
         <td class="mono muted">${task.lease ? esc(String(task.lease).slice(0, 16)) : "—"}</td>
         <td class="wrap">${reasons || '<span class="muted">—</span>'}</td>
-        <td class="wrap" style="max-width:260px"><span class="tags">${shown}${more}</span>${files.length ? `<span class="muted" title="${esc(files.join("\n"))}">ⓘ</span>` : ""}</td></tr>`;
+        <td class="wrap w-files"><span class="tags">${shown}${more}</span>${files.length ? `<span class="muted" title="${esc(files.join("\n"))}">ⓘ</span>` : ""}</td></tr>`;
     }).join("")}</tbody></table>`;
 }
 
@@ -568,7 +587,7 @@ function renderUsage(data) {
     const ratio = limit ? clamp(used / limit, 0, 1) : 0;
     const cls = ratio > 0.95 ? "err" : ratio > 0.8 ? "warn" : "";
     return `<div class="budget"><div class="row"><span>${label}</span><span class="mono">${fmt(used)} / ${fmt(limit)}</span></div>
-      <div class="bar"><span class="${cls}" style="width:${(ratio * 100).toFixed(1)}%"></span></div></div>`;
+      <div class="bar"><span class="${cls}" data-pct="${(ratio * 100).toFixed(1)}"></span></div></div>`;
   };
   const cells = [
     ["tokens_in", "вход"], ["cache_read", "из кэша"], ["tokens_out", "выход"],
@@ -591,6 +610,7 @@ function renderUsage(data) {
         <td class="num">${g.seconds == null ? "—" : Number(g.seconds).toFixed(1)}</td></tr>`).join("")
         : '<tr><td colspan="7" class="empty">в usage.jsonl нет записей</td></tr>'}
     </tbody></table>`;
+  applyDataStyles(body);
   panelNode("p5").querySelector(".head-badge").textContent = groupBy;
 }
 
@@ -641,7 +661,7 @@ function renderReliability(data) {
   const budgetBar = remaining == null
     ? '<div class="muted">расход не измерен (ledger пуст или мониторинг недоступен)</div>'
     : `<div class="budget"><div class="row"><span>остаток бюджета</span><span class="mono">${remaining}%</span></div>
-       <div class="bar"><span class="${remaining < 15 ? "err" : remaining < 40 ? "warn" : ""}" style="width:${remaining}%"></span></div></div>`;
+       <div class="bar"><span class="${remaining < 15 ? "err" : remaining < 40 ? "warn" : ""}" data-pct="${remaining}"></span></div></div>`;
   const alert = budget.alert === "budget_low"
     ? '<span class="badge err"><span class="ico">!</span><span>budget_low</span></span>' : "";
   body.innerHTML = `
@@ -655,6 +675,7 @@ function renderReliability(data) {
       <div class="stat"><div class="k">usd</div><div class="v">${budget.usd_spent == null ? "не измерено" : `$${Number(budget.usd_spent).toFixed(4)}${budget.usd_cap != null ? ` / $${Number(budget.usd_cap).toFixed(2)}` : ""}`}</div></div>
       <div class="stat"><div class="k">минуты</div><div class="v">${fmtSpent(budget.minutes_spent, budget.minutes_cap)}</div></div>
     </div>`;
+  applyDataStyles(body);
   panelNode("p10").querySelector(".head-badge").textContent = rel.overall_status || "";
 }
 
@@ -666,7 +687,6 @@ function renderTimeseries(data) {
   }
   const ts = data.timeseries;
   const points = ts.points || [];
-  const metrics = ts.metrics || ["tokens", "seconds", "usd", "api_calls"];
   const bucket = ts.bucket || "stage";
 
   // Group points by metric
@@ -676,19 +696,16 @@ function renderTimeseries(data) {
     byMetric[p.metric].push(p);
   }
 
-  // Metric labels and colors (shared with the compare overlay)
-  const metricLabels = TS_METRIC_LABELS;
-  const metricColors = TS_METRIC_COLORS;
-
-  // Get current metric and bucket from URL
+  // Tabs always come from the fixed metric list: requesting one metric must
+  // not make the other three tabs disappear.
   const params = new URLSearchParams(location.search);
-  let currentMetric = params.get("ts") || metrics[0];
-  if (!metrics.includes(currentMetric)) currentMetric = metrics[0];
+  let currentMetric = params.get("ts") || TS_METRICS[0];
+  if (!TS_METRICS.includes(currentMetric)) currentMetric = TS_METRICS[0];
   let currentBucket = params.get("bucket") || bucket;
 
   // Build tabs
-  const tabsHtml = metrics.map(m => `
-    <button class="btn${m === currentMetric ? " primary" : ""}" data-ts-metric="${esc(m)}" style="flex:1">${esc(metricLabels[m] || m)}</button>
+  const tabsHtml = TS_METRICS.map(m => `
+    <button class="btn flex-1${m === currentMetric ? " primary" : ""}" data-ts-metric="${esc(m)}">${esc(TS_METRIC_LABELS[m] || m)}</button>
   `).join("");
 
   // Build bucket selector
@@ -699,33 +716,32 @@ function renderTimeseries(data) {
 
   // Render chart for current metric
   const chartData = byMetric[currentMetric] || [];
-  const canvasHtml = `<canvas id="ts-chart" width="600" height="200" style="width:100%;height:200px;display:block"></canvas>`;
 
   body.innerHTML = `
-    <div style="display:flex;gap:8px;margin-bottom:8px;flex-wrap:wrap">
-      <div style="display:flex;gap:4px;flex:1;min-width:200px">${tabsHtml}</div>
-      <div style="display:flex;align-items:center;gap:8px">
-        <span class="muted" style="font-size:11px">Bucket:</span>
-        <select id="ts-bucket" class="input" style="width:auto">${bucketHtml}</select>
+    <div class="ts-row">
+      <div class="ts-tabs">${tabsHtml}</div>
+      <div class="ts-bucket-row">
+        <span class="muted fs-11">Bucket:</span>
+        <select id="ts-bucket" class="input ts-bucket-select">${bucketHtml}</select>
       </div>
     </div>
-    ${canvasHtml}
-    ${chartData.length === 0 ? '<div class="empty" style="margin-top:8px">нет точек для этого метрика/bucket</div>' : ""}
+    <canvas id="ts-chart" width="600" height="200"></canvas>
+    ${chartData.length === 0 ? '<div class="empty mt-8">нет точек для этого метрика/bucket</div>' : ""}
   `;
 
   // Draw chart
   const canvas = document.getElementById("ts-chart");
   if (canvas && chartData.length > 0) {
-    drawChart(canvas, [{ name: currentMetric, points: chartData, color: metricColors[currentMetric] }], currentMetric);
+    drawChart(canvas, [{ name: currentMetric, points: chartData, color: TS_METRIC_COLORS[currentMetric] }], currentMetric);
   }
 
   // Wire tabs
   for (const btn of body.querySelectorAll("[data-ts-metric]")) {
     btn.addEventListener("click", () => {
       const metric = btn.dataset.tsMetric;
-      const params = new URLSearchParams(location.search);
-      params.set("ts", metric);
-      history.replaceState(null, "", "?" + params.toString());
+      const q = new URLSearchParams(location.search);
+      q.set("ts", metric);
+      history.replaceState(null, "", "?" + q.toString());
       renderTimeseries(data);
     });
   }
@@ -734,9 +750,9 @@ function renderTimeseries(data) {
   const bucketSelect = body.querySelector("#ts-bucket");
   if (bucketSelect) {
     bucketSelect.addEventListener("change", () => {
-      const params = new URLSearchParams(location.search);
-      params.set("bucket", bucketSelect.value);
-      history.replaceState(null, "", "?" + params.toString());
+      const q = new URLSearchParams(location.search);
+      q.set("bucket", bucketSelect.value);
+      history.replaceState(null, "", "?" + q.toString());
       // Need to re-fetch data for new bucket
       poll();
     });
@@ -766,7 +782,8 @@ function drawChart(canvas, seriesList, metric) {
   const allValues = [];
   let maxRel = 0;
   const series = seriesList.map(s => {
-    const points = s.points || [];
+    // Unmeasured buckets carry value null: skip them instead of plotting zero.
+    const points = (s.points || []).filter(p => p.value != null);
     const times = points.map(p => {
       const t = new Date(p.t).getTime();
       return Number.isNaN(t) ? 0 : t;
@@ -846,9 +863,9 @@ function qualityLine(metrics) {
   if (metrics.error) return `<div class="warnbox">метрики не посчитались: ${esc(metrics.error)}</div>`;
   const pct = (value) => (value == null ? "—" : `${Math.round(value * 100)}%`);
   const worst = (metrics.top_reject_reasons || [])[0];
-  return `<div class="muted" style="margin-top:8px">качество: first-pass ${pct(metrics.first_pass_rate)}
+  return `<div class="muted mt-8">качество: first-pass ${pct(metrics.first_pass_rate)}
     · покрытие стадий ${pct(metrics.verification_coverage)}
-    · частый отказ ${worst ? esc(worst.reason_code) + " × " + worst.count : "—"}</div>`;
+    · частый отказ ${worst ? esc(worst.reason_code) + " × " + esc(worst.count) : "—"}</div>`;
 }
 
 function renderTrace(data) {
@@ -861,9 +878,9 @@ function renderTrace(data) {
   const pct = Math.round((trace.coverage || 0) * 100);
   body.innerHTML = `
     <div class="cover"><div class="big">${pct}%</div>
-      <div class="bar"><span class="${pct === 100 ? "" : pct === 0 ? "err" : "warn"}" style="width:${pct}%"></span></div>
+      <div class="bar"><span class="${pct === 100 ? "" : pct === 0 ? "err" : "warn"}" data-pct="${pct}"></span></div>
       <div class="muted nowrap">${trace.covered} из ${trace.total} REQ</div></div>
-    ${trace.uncovered.length ? `<div style="margin-bottom:8px"><span class="muted">не покрыты:</span> ${trace.uncovered.map((r) => `<span class="tag err">${esc(r)}</span>`).join("")}</div>` : ""}
+    ${trace.uncovered.length ? `<div class="mb-8"><span class="muted">не покрыты:</span> ${trace.uncovered.map((r) => `<span class="tag err">${esc(r)}</span>`).join("")}</div>` : ""}
     <table><thead><tr><th>REQ</th><th>задачи</th><th>тесты</th><th>приёмка</th><th>проблемы</th></tr></thead><tbody>
     ${trace.rows.map((row) => `<tr><td class="mono">${esc(row.req)}</td>
       <td>${row.tasks_ok ? '<span class="tag ok">ok</span>' : '<span class="tag err">нет</span>'}</td>
@@ -872,6 +889,7 @@ function renderTrace(data) {
       <td class="reqs">${(row.test_problems || []).map((p) => `<div class="tag err">${esc(p)}</div>`).join("") || '<span class="muted">—</span>'}</td></tr>`).join("")}
     </tbody></table>
     ${qualityLine(data.metrics)}`;
+  applyDataStyles(body);
   panelNode("p6").querySelector(".head-badge").textContent = `${pct}%`;
 }
 
@@ -930,9 +948,14 @@ function renderJournal(data) {
   ingestJournal(journal.events);
   if (jDirty) { jEvents.sort((a, b) => (a.seq || 0) - (b.seq || 0)); jDirty = false; }
   const params = new URLSearchParams(location.search);
-  const filterVerdict = params.get("verdict") || layout.settings.p7.filter || "all";
+  const rawVerdict = params.get("verdict") || "";
+  const settingFilter = layout.settings.p7.filter || "all";
+  let filterVerdict = rawVerdict || (settingFilter !== "all" ? settingFilter : "all");
   const filterStage = params.get("stage") || "";
-  const filterType = params.get("event_type") || "";
+  let filterType = params.get("event_type") || "";
+  // VETO is an event_type, not a verdict: old layouts/links that ask for
+  // ?verdict=VETO are translated instead of being sent to the server (400).
+  if (rawVerdict === "VETO") { filterVerdict = "all"; filterType = filterType || "VETO"; }
   const q = params.get("q") || "";
   const active = filterVerdict !== "all" || filterStage || filterType || q;
   let rows = jEvents;
@@ -953,8 +976,7 @@ function renderJournal(data) {
         <button class="btn" id="btn-chain">Проверить цепочку</button>
         <select id="p7-filter" title="Фильтр по вердикту" aria-label="Фильтр по вердикту">
           <option value="all">все вердикты</option>
-          <option value="FAIL">только FAIL</option>
-          <option value="VETO">только VETO</option>
+          ${VERDICTS.map((v) => `<option value="${esc(v)}">только ${esc(v)}</option>`).join("")}
         </select>
         <select id="p7-filter-stage" title="Фильтр по стадии" aria-label="Фильтр по стадии">
           <option value="">любая стадия</option>
@@ -964,13 +986,13 @@ function renderJournal(data) {
           <option value="">любой тип</option>
           ${(journal.event_types || []).map((t) => `<option value="${esc(t)}">тип ${esc(t)}</option>`).join("")}
         </select>
-        <input class="input" id="p7-filter-text" type="search" placeholder="фильтр · /" aria-label="Текстовый фильтр журнала" style="width:150px">
-        <button class="btn" id="btn-filter-reset" style="font-size:11px;padding:3px 6px">сбросить фильтры</button>
+        <input class="input p7-filter-text" id="p7-filter-text" type="search" placeholder="фильтр · /" aria-label="Текстовый фильтр журнала">
+        <button class="btn btn-sm" id="btn-filter-reset">сбросить фильтры</button>
         <span class="muted" id="p7-count"></span>
       </div>
       <div id="p7-chain"></div>
       <div class="p7-scroll" tabindex="0" aria-label="Журнал событий">
-        <table class="journal-table"><colgroup><col style="width:58px"><col style="width:146px"><col style="width:124px"><col style="width:198px"><col style="width:150px"><col style="width:96px"><col></colgroup><thead><tr><th class="num">seq</th><th>время</th><th>стадия</th><th>роль</th><th>тип</th><th>вердикт</th><th>смысл</th></tr></thead><tbody></tbody></table>
+        <table class="journal-table"><colgroup><col class="col-seq"><col class="col-time"><col class="col-stage"><col class="col-role"><col class="col-type"><col class="col-verdict"><col></colgroup><thead><tr><th class="num">seq</th><th>время</th><th>стадия</th><th>роль</th><th>тип</th><th>вердикт</th><th>смысл</th></tr></thead><tbody></tbody></table>
       </div>`;
     const filter = body.querySelector("#p7-filter");
     const filterStageEl = body.querySelector("#p7-filter-stage");
@@ -994,7 +1016,7 @@ function renderJournal(data) {
   const filterStageEl = body.querySelector("#p7-filter-stage");
   const filterTypeEl = body.querySelector("#p7-filter-type");
   const textFilter = body.querySelector("#p7-filter-text");
-  if (filter.value !== filterVerdict) filter.value = filterVerdict;
+  if (filter.value !== filterVerdict) filter.value = VERDICTS.includes(filterVerdict) || filterVerdict === "all" ? filterVerdict : "all";
   if (filterStageEl.value !== filterStage) filterStageEl.value = filterStage;
   if (filterTypeEl.value !== filterType) filterTypeEl.value = filterType;
   if (textFilter.value !== q) textFilter.value = q;
@@ -1002,8 +1024,8 @@ function renderJournal(data) {
   body.querySelector("#p7-count").textContent = active ? `найдено ${jRows.length} из ${total}` : `всего ${total}`;
   body.querySelector("#p7-chain").innerHTML = chain ? `<div class="${chain.status === "OK" ? "warnbox" : "errbox"}">
       цепочка: <b>${chain.status}</b>${chain.seq ? ` · первая ошибка в seq ${chain.seq}` : ""}
-      <div class="muted" style="margin-top:4px">${esc(chain.checked_at || "")}</div>
-      ${(chain.errors || []).slice(0, 5).map((e) => `<div class="mono" style="font-size:11px">${esc(e)}</div>`).join("")}
+      <div class="muted mt-4">${esc(chain.checked_at || "")}</div>
+      ${(chain.errors || []).slice(0, 5).map((e) => `<div class="mono fs-11">${esc(e)}</div>`).join("")}
     </div>` : "";
   panel.querySelector(".head-badge").textContent = String(jRows.length);
   renderJournalWindow();
@@ -1036,10 +1058,11 @@ function renderJournalWindow() {
   const first = clamp(Math.floor(sc.scrollTop / jRowH) - J_OVER, 0, Math.max(total - 1, 0));
   const last = clamp(Math.ceil((sc.scrollTop + sc.clientHeight) / jRowH) + J_OVER, first, total);
   let html = "";
-  if (first > 0) html += `<tr class="vsp" aria-hidden="true"><td colspan="7" style="height:${first * jRowH}px;padding:0;border:0"></td></tr>`;
+  if (first > 0) html += `<tr class="vsp" aria-hidden="true"><td colspan="7" data-height="${first * jRowH}"></td></tr>`;
   for (let i = first; i < last; i++) html += journalRowHtml(jRows[i]);
-  if (last < total) html += `<tr class="vsp" aria-hidden="true"><td colspan="7" style="height:${(total - last) * jRowH}px;padding:0;border:0"></td></tr>`;
+  if (last < total) html += `<tr class="vsp" aria-hidden="true"><td colspan="7" data-height="${(total - last) * jRowH}"></td></tr>`;
   tb.innerHTML = html;
+  applyDataStyles(tb);
   // Высота строки гуляет на ±1px (бейджи): jRowH — скользящее среднее,
   // чтобы распорки и прокрутка к seq оставались точными на длинном журнале.
   const trs = tb.querySelectorAll("tr.journal-row");
@@ -1054,9 +1077,14 @@ function renderJournalWindow() {
 
 function applyJournalFilter(verdict, stage, type, q = "") {
   const params = new URLSearchParams(location.search);
-  params.set("verdict", verdict === "all" ? "" : verdict);
+  if (verdict === "VETO") {
+    params.set("verdict", "");
+    params.set("event_type", type || "VETO");
+  } else {
+    params.set("verdict", verdict === "all" ? "" : verdict);
+    params.set("event_type", type || "");
+  }
   params.set("stage", stage || "");
-  params.set("event_type", type || "");
   params.set("q", q || "");
   history.replaceState(null, "", "?" + params.toString());
   jSel = null;
@@ -1075,7 +1103,7 @@ function resetJournalFilters() {
 }
 
 async function checkChain() {
-  const btn = $("btn-chain");
+  const btn = $("#btn-chain");
   if (btn) { btn.disabled = true; btn.textContent = "Проверяю…"; }
   try {
     const res = await fetch(`/api/runs/${encodeURIComponent(runId)}/chain?refresh=1`);
@@ -1105,8 +1133,7 @@ function renderSettings(id) {
   } else if (id === "p7") {
     html = `<label>вердикт<select data-setting="p7.filter">
       <option value="all"${settings.p7.filter === "all" ? " selected" : ""}>все</option>
-      <option value="FAIL"${settings.p7.filter === "FAIL" ? " selected" : ""}>FAIL</option>
-      <option value="VETO"${settings.p7.filter === "VETO" ? " selected" : ""}>VETO</option></select></label>`;
+      ${VERDICTS.map((v) => `<option value="${esc(v)}"${settings.p7.filter === v ? " selected" : ""}>${esc(v)}</option>`).join("")}</select></label>`;
   } else {
     html = '<div class="muted">у этой панели настроек нет</div>';
   }
@@ -1159,7 +1186,9 @@ async function poll() {
     const _sp = new URLSearchParams(location.search);
     for (const k of ["verdict", "stage", "event_type", "limit"]) {
       const v = _sp.get(k);
-      if (v) url.searchParams.set(k, v);
+      if (!v) continue;
+      if (k === "verdict" && v === "VETO") { url.searchParams.set("event_type", "VETO"); continue; }
+      url.searchParams.set(k, v);
     }
     const res = await fetch(url.pathname + url.search, { headers });
     if (res.status === 304) {
@@ -1170,11 +1199,11 @@ async function poll() {
       etag = res.headers.get("ETag");
       const payloadData = await res.json();
 
-      // Fetch timeseries data
+      // Fetch timeseries data: all metrics every poll so switching the metric
+      // tab is instant and the tab strip never shrinks to the selected one.
       const tsParams = new URLSearchParams(location.search);
-      const tsMetrics = tsParams.get("ts") ? [tsParams.get("ts")] : ["tokens", "seconds", "usd", "api_calls"];
       const tsBucket = tsParams.get("bucket") || "stage";
-      const tsUrl = `/api/runs/${encodeURIComponent(runId)}/timeseries?metrics=${tsMetrics.join(",")}&bucket=${tsBucket}`;
+      const tsUrl = `/api/runs/${encodeURIComponent(runId)}/timeseries?metrics=${TS_METRICS.join(",")}&bucket=${encodeURIComponent(tsBucket)}`;
       try {
         const tsRes = await fetch(tsUrl);
         if (tsRes.ok) {
@@ -1186,6 +1215,13 @@ async function poll() {
       }
 
       applyPayload(payloadData);
+      if (!deepLinkOpened) {
+        const evSeq = new URLSearchParams(location.search).get("event");
+        if (evSeq) {
+          deepLinkOpened = true;
+          showDrawerEvent(Number(evSeq));
+        }
+      }
       $("#live-dot").classList.remove("paused");
       flashDot("live-dot");
     } else {
@@ -1259,6 +1295,26 @@ function download(url) {
   link.click();
   link.remove();
   setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+}
+
+// The CSV export must match the screen: carry the active journal filters and
+// the usage grouping (by=role|task) in the URL the server already supports.
+function exportUrl(kind, base) {
+  const page = new URLSearchParams(location.search);
+  const params = new URLSearchParams();
+  if (kind === "journal") {
+    const verdict = page.get("verdict") || "";
+    if (verdict && verdict !== "VETO") params.set("verdict", verdict);
+    if (verdict === "VETO" && !page.get("event_type")) params.set("event_type", "VETO");
+    for (const k of ["stage", "event_type", "limit"]) {
+      const v = page.get(k);
+      if (v) params.set(k, v);
+    }
+  } else if (kind === "usage") {
+    params.set("by", layout.settings.p5.groupBy || "stage");
+  }
+  const qs = params.toString();
+  return `${base}/export/${kind}.csv${qs ? "?" + qs : ""}`;
 }
 
 function exportLayout() {
@@ -1365,7 +1421,7 @@ function editionWiring() {
       if (!payload) { toast("прогон ещё не загружен", true); return; }
       const base = "/api/runs/" + encodeURIComponent(payload.run_id);
       if (kind === "xlsx") { download(base + "/export.xlsx"); toast("книга .xlsx собирается"); }
-      else { download(base + "/export/" + kind + ".csv"); toast("скачивается CSV"); }
+      else { download(exportUrl(kind, base)); toast("скачивается CSV"); }
     });
   }
   for (const item of document.querySelectorAll("#menu-layout [data-layout]")) {
@@ -1459,7 +1515,7 @@ function panelWiring() {
       if (!key) return;
       const [panelId, name] = key.split(".");
       let value = ev.target.value;
-      if (name === "limit") value = clamp(Math.round(Number(value)) || 50, 10, 50);
+      if (name === "limit") value = clamp(Math.round(Number(value)) || 50, 10, 200);
       layout.settings[panelId][name] = value;
       markCustom(); saveLayout();
       if (payload) {
@@ -1580,7 +1636,7 @@ function scheduleCompare() {
 }
 
 function renderCompare(data) {
-  $("#c-title").textContent = `Сравнение: ${esc(data.a.run_id)} → ${esc(data.b.run_id)}`;
+  $("#c-title").textContent = `Сравнение: ${data.a.run_id} → ${data.b.run_id}`;
   renderCompareMetrics(data.metrics);
   renderCompareTotals(data.totals);
   renderCompareStages(data.stages);
@@ -1724,19 +1780,20 @@ function renderCompareTrace(trace) {
   const dTotal = trace.delta_total;
   const dTotalPct = trace.delta_total_pct;
   body.innerHTML = `
-    <div class="cover" style="margin-bottom:16px">
-      <div class="muted" style="font-size:11px;margin-bottom:4px">покрытие REQ</div>
-      <div style="display:flex;gap:24px;align-items:center">
-        <div><div class="muted" style="font-size:11px">A</div><div class="big">${esc(aCov)}</div></div>
-        <div class="bar" style="flex:1"><span style="width:${a.coverage ? (a.coverage * 100) : 0}%"></span></div>
-        <div><div class="muted" style="font-size:11px">B</div><div class="big">${esc(bCov)}</div></div>
-        <div class="muted" style="font-size:12px">${deltaBadge(dCov, dCovPct)}</div>
+    <div class="cover trace-cover">
+      <div class="muted fs-11 mb-4">покрытие REQ</div>
+      <div class="trace-row">
+        <div><div class="muted fs-11">A</div><div class="big">${esc(aCov)}</div></div>
+        <div class="bar"><span data-pct="${a.coverage ? (a.coverage * 100) : 0}"></span></div>
+        <div><div class="muted fs-11">B</div><div class="big">${esc(bCov)}</div></div>
+        <div class="muted fs-12">${deltaBadge(dCov, dCovPct)}</div>
       </div>
-      <div class="muted" style="margin-top:4px">${esc(a.covered || 0)} из ${esc(a.total || 0)} → ${esc(b.covered || 0)} из ${esc(b.total || 0)} ${deltaBadge(dCovered, dCoveredPct)} · всего ${deltaBadge(dTotal, dTotalPct)}</div>
+      <div class="muted mt-4">${esc(a.covered || 0)} из ${esc(a.total || 0)} → ${esc(b.covered || 0)} из ${esc(b.total || 0)} ${deltaBadge(dCovered, dCoveredPct)} · всего ${deltaBadge(dTotal, dTotalPct)}</div>
     </div>
-    <div class="muted" style="font-size:11px;margin-bottom:8px">непокрытые A: ${(a.uncovered || []).map((r) => `<span class="tag err">${esc(r)}</span>`).join(" ") || "—"}</div>
-    <div class="muted" style="font-size:11px">непокрытые B: ${(b.uncovered || []).map((r) => `<span class="tag err">${esc(r)}</span>`).join(" ") || "—"}</div>
+    <div class="muted fs-11 mb-8">непокрытые A: ${(a.uncovered || []).map((r) => `<span class="tag err">${esc(r)}</span>`).join(" ") || "—"}</div>
+    <div class="muted fs-11">непокрытые B: ${(b.uncovered || []).map((r) => `<span class="tag err">${esc(r)}</span>`).join(" ") || "—"}</div>
   `;
+  applyDataStyles(body);
 }
 
 // ---------------- compare timeseries ----------------
@@ -1768,7 +1825,7 @@ function renderCompareTimeseries(data) {
     body.innerHTML = '<div class="empty">time-series данных нет</div>';
     return;
   }
-  const metrics = data.metrics || ["tokens", "seconds", "usd", "api_calls"];
+  const metrics = TS_METRICS;
   const bucket = data.bucket || "stage";
   const params = new URLSearchParams(location.search);
   let currentMetric = params.get("ts") || metrics[0];
@@ -1781,29 +1838,30 @@ function renderCompareTimeseries(data) {
   ];
   const total = series[0].points.length + series[1].points.length;
 
-  const tabsHtml = metrics.map(m => `
-    <button class="btn${m === currentMetric ? " primary" : ""}" data-cmp-ts-metric="${esc(m)}" style="flex:1">${esc(TS_METRIC_LABELS[m] || m)}</button>
+  const tabsHtml = TS_METRICS.map(m => `
+    <button class="btn flex-1${m === currentMetric ? " primary" : ""}" data-cmp-ts-metric="${esc(m)}">${esc(TS_METRIC_LABELS[m] || m)}</button>
   `).join("");
   const buckets = ["stage", "event", "minute"];
   const bucketHtml = buckets.map(b => `
     <option value="${b}"${b === bucket ? " selected" : ""}>${b}</option>
   `).join("");
   const legendHtml = series.map(s =>
-    `<span class="muted" style="font-size:11px"><span style="color:${s.color}">■</span> ${esc(s.name)}</span>`
+    `<span class="muted legend-item"><span data-color="${esc(s.color)}">■</span> ${esc(s.name)}</span>`
   ).join(" · ");
 
   body.innerHTML = `
-    <div style="display:flex;gap:8px;margin-bottom:8px;flex-wrap:wrap">
-      <div style="display:flex;gap:4px;flex:1;min-width:200px">${tabsHtml}</div>
-      <div style="display:flex;align-items:center;gap:8px">
-        <span class="muted" style="font-size:11px">Bucket:</span>
-        <select id="c-ts-bucket" class="input" style="width:auto">${bucketHtml}</select>
+    <div class="ts-row">
+      <div class="ts-tabs">${tabsHtml}</div>
+      <div class="ts-bucket-row">
+        <span class="muted fs-11">Bucket:</span>
+        <select id="c-ts-bucket" class="input ts-bucket-select">${bucketHtml}</select>
       </div>
     </div>
-    <div style="display:flex;gap:12px;margin-bottom:4px">${legendHtml}</div>
-    <canvas id="c-ts-chart" width="600" height="220" style="width:100%;height:220px;display:block"></canvas>
-    ${total === 0 ? '<div class="empty" style="margin-top:8px">нет точек для этого метрика/bucket</div>' : ""}
+    <div class="legend-row">${legendHtml}</div>
+    <canvas id="c-ts-chart" width="600" height="220"></canvas>
+    ${total === 0 ? '<div class="empty mt-8">нет точек для этого метрика/bucket</div>' : ""}
   `;
+  applyDataStyles(body);
 
   const canvas = document.getElementById("c-ts-chart");
   if (canvas && total > 0) drawChart(canvas, series, currentMetric);
@@ -1863,7 +1921,7 @@ function renderCompareArtifacts(data) {
 
   // Build artifact selector tabs
   const tabsHtml = ARTIFACT_NAMES.map(n => `
-    <button class="btn${n === name ? " primary" : ""}" data-cmp-artifact="${n}" style="flex:1">${n}</button>
+    <button class="btn flex-1${n === name ? " primary" : ""}" data-cmp-artifact="${n}">${n}</button>
   `).join("");
 
   // Build diff rows
@@ -1875,11 +1933,11 @@ function renderCompareArtifacts(data) {
     if (tag === "equal") {
       rowsHtml += `<tr class="diff-equal"><td class="mono">${left}</td><td class="mono">${right}</td></tr>`;
     } else if (tag === "delete") {
-      rowsHtml += `<tr class="diff-delete"><td class="mono" style="background:rgba(239,68,68,.15)">${left}</td><td class="muted">—</td></tr>`;
+      rowsHtml += `<tr class="diff-delete"><td class="mono">${left}</td><td class="muted">—</td></tr>`;
     } else if (tag === "insert") {
-      rowsHtml += `<tr class="diff-insert"><td class="muted">—</td><td class="mono" style="background:rgba(16,185,129,.15)">${right}</td></tr>`;
+      rowsHtml += `<tr class="diff-insert"><td class="muted">—</td><td class="mono">${right}</td></tr>`;
     } else if (tag === "replace") {
-      rowsHtml += `<tr class="diff-replace"><td class="mono" style="background:rgba(239,68,68,.15)">${left}</td><td class="mono" style="background:rgba(16,185,129,.15)">${right}</td></tr>`;
+      rowsHtml += `<tr class="diff-replace"><td class="mono">${left}</td><td class="mono">${right}</td></tr>`;
     }
   }
 
@@ -1888,22 +1946,22 @@ function renderCompareArtifacts(data) {
   const bMissing = !b.present ? `<div class="warnbox">B (${esc(b.run_id)}): артефакт не создан</div>` : "";
 
   body.innerHTML = `
-    <div style="display:flex;gap:8px;margin-bottom:8px;flex-wrap:wrap">
-      <div style="display:flex;gap:4px;flex:1;min-width:200px">${tabsHtml}</div>
+    <div class="ts-row">
+      <div class="ts-tabs">${tabsHtml}</div>
     </div>
     ${aMissing}${bMissing}
-    <div style="overflow:auto">
-      <table style="table-layout:fixed;width:100%">
+    <div class="scroll-x">
+      <table class="diff-table">
         <thead>
           <tr>
-            <th style="width:50%">A: ${esc(a.run_id)}</th>
-            <th style="width:50%">B: ${esc(b.run_id)}</th>
+            <th class="col-half">A: ${esc(a.run_id)}</th>
+            <th class="col-half">B: ${esc(b.run_id)}</th>
           </tr>
         </thead>
         <tbody>${rowsHtml}</tbody>
       </table>
     </div>
-    ${rows.length === 0 ? '<div class="empty" style="margin-top:8px">артефакты идентичны</div>' : ""}
+    ${rows.length === 0 ? '<div class="empty mt-8">артефакты идентичны</div>' : ""}
   `;
 
   // Wire tabs
@@ -2013,6 +2071,7 @@ function escHtml(s) { return esc(s == null ? "" : String(s)); }
 async function showDrawerStage(stageId) {
   const stage = (payload && payload.stages) ? payload.stages.find((s) => s.id === stageId) : null;
   if (!stage) { toast("стадию не удалось найти", true); return; }
+  const stageTasks = payload && payload.tasks ? payload.tasks.filter((t) => t.stage === stageId) : [];
   const gateHtml = stage.gate
     ? `<h3>Гейт</h3>
        <div class="kv"><span class="k">гейт</span><span class="v">${escHtml(stage.gate)}</span></div>
@@ -2021,17 +2080,18 @@ async function showDrawerStage(stageId) {
        <div class="kv"><span class="k">когда</span><span class="v">${escHtml(stage.gate_decided_at || "—")}</span></div>` : "";
   const evidenceHtml = stage.gate_evidence ? `<h3>Evidence гейта</h3><div class="evidence">${escHtml(Array.isArray(stage.gate_evidence) ? stage.gate_evidence.join("\n") : stage.gate_evidence)}</div>` : "";
   const attemptsHtml = `<div class="kv"><span class="k">попытки</span><span class="v">${stage.attempts}/${stage.max_attempts || "—"}</span></div>`;
-  const tasksHtml = (stage.tasks || []).length
-    ? `<h3>Задачи стадии (${stage.tasks.length})</h3><table><thead><tr><th>Задача</th><th>Статус</th><th>Попытки</th><th>Отказы</th></tr></thead><tbody>
-      ${stage.tasks.map((t) => `<tr class="drawer-link" data-task="${escHtml(t.task_id)}"><td class="mono">${escHtml(t.task_id)}</td>
+  const tasksHtml = stageTasks.length
+    ? `<h3>Задачи стадии (${stageTasks.length})</h3><table><thead><tr><th>Задача</th><th>Статус</th><th>Попытки</th><th>Отказы</th></tr></thead><tbody>
+      ${stageTasks.map((t) => `<tr class="drawer-link" data-task="${escHtml(t.task_id)}"><td class="mono">${escHtml(t.task_id)}</td>
         <td>${escHtml(t.status || "—")}</td><td class="num">${escHtml(t.attempts || 0)}</td><td>${escHtml((t.reject_reasons || []).length ? t.reject_reasons.join("; ") : "—")}</td></tr>`).join("")}
       </tbody></table>` : "";
-  openDrawer(`Стадия ${escHtml(stageId)}`, `
+  openDrawer(`Стадия ${stageId}`, `
     <div class="kv"><span class="k">id</span><span class="v">${escHtml(stage.id)}</span></div>
     <div class="kv"><span class="k">заголовок</span><span class="v">${escHtml(stage.title || "—")}</span></div>
     <div class="kv"><span class="k">статус</span><span class="v">${escHtml(stage.status || "—")}</span></div>
     ${attemptsHtml}${gateHtml}${evidenceHtml}${tasksHtml}
   `);
+  const drawer = $("#drawer");
   for (const tr of drawer.querySelectorAll("tr.drawer-link")) {
     tr.addEventListener("click", () => showDrawerTask(tr.dataset.task));
   }
@@ -2048,7 +2108,7 @@ async function showDrawerTask(taskId) {
     ? `<h3>Отказы</h3><div class="tag-row">
       ${task.reject_reasons.map((r) => `<div class="tag err">${escHtml(r)}</div>`).join("")}
     </div>` : "<p class=\"drawer-empty\">отказов нет</p>";
-  openDrawer(`Задача ${escHtml(taskId)}`, `
+  openDrawer(`Задача ${taskId}`, `
     <div class="kv"><span class="k">id</span><span class="v">${escHtml(task.task_id)}</span></div>
     <div class="kv"><span class="k">стадия</span><span class="v">${escHtml(task.stage || "—")}</span></div>
     <div class="kv"><span class="k">владелец</span><span class="v">${escHtml(task.owner || "—")}</span></div>
@@ -2063,7 +2123,7 @@ async function showDrawerTask(taskId) {
 }
 
 async function showDrawerEvent(seq) {
-  openDrawer(`Событие #${seq}`, '<div class="muted" style="padding-top:40px">загружаю…</div>');
+  openDrawer(`Событие #${seq}`, '<div class="muted drawer-loading">загружаю…</div>');
   try {
     const res = await fetch(`/api/runs/${encodeURIComponent(payload.run_id)}/events/${seq}`);
     if (!res.ok) {
@@ -2073,13 +2133,16 @@ async function showDrawerEvent(seq) {
     const ev = await res.json();
     const verdict = ev.verdict || {};
     const arts = ev.artifacts || [];
-    const evidenceHtml = verdict.evidence ? `<h3>Evidence</h3><div class="evidence">${escHtml(verdict.evidence)}</div>` : "";
+    const evidence = Array.isArray(verdict.evidence)
+      ? verdict.evidence.join("\n")
+      : (verdict.evidence == null ? "" : String(verdict.evidence));
+    const evidenceHtml = evidence ? `<h3>Evidence</h3><div class="evidence">${escHtml(evidence)}</div>` : "";
     const artifactsHtml = arts.length
       ? `<h3>Артефакты (${arts.length})</h3><table><thead><tr><th>Путь</th><th>Байт</th><th>SHA-256</th></tr></thead><tbody>
       ${arts.map((a) => `<tr><td class="mono">${escHtml(a.path || "—")}</td>
         <td class="num">${escHtml(a.bytes || "—")}</td><td class="mono">${escHtml(a.sha256 || "—")}</td></tr>`).join("")}
       </tbody></table>` : "<p class=\"drawer-empty\">артефактов нет</p>";
-    openDrawer(`Событие #${escHtml(seq)}`, `
+    openDrawer(`Событие #${seq}`, `
       <div class="kv"><span class="k">seq</span><span class="v">${escHtml(ev.seq)}</span></div>
       <div class="kv"><span class="k">event_id</span><span class="v mono">${escHtml(ev.event_id || "—")}</span></div>
       <div class="kv"><span class="k">время</span><span class="v">${escHtml(ev.timestamp_utc || "—")}</span></div>
@@ -2204,16 +2267,6 @@ document.addEventListener("keydown", (ev) => {
     else if (onRuns) { runsEtag = null; loadRuns(); }
   }
 });
-
-// Deep link for event drawer
-setTimeout(() => {
-  const params = new URLSearchParams(location.search);
-  const evSeq = params.get("event");
-  if (evSeq && payload) {
-    showDrawerEvent(Number(evSeq));
-  }
-}, 500);
-
 
 // #view-compare and the drawer markup live after this script in the document,
 // so boot has to wait for the parser to reach them.

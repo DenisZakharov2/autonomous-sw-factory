@@ -12,6 +12,7 @@ APPROVAL_SUBJECT = {
     "accept-risk": "gate",
     "reset": "stage",
     "task-reset": "task-id",
+    "quarantine-approve": "skill",
 }
 
 
@@ -26,15 +27,16 @@ def cmd_approval_token(args: argparse.Namespace) -> int:
         "gate": args.gate,
         "stage": args.stage,
         "task-id": args.task_id,
+        "skill": getattr(args, "skill", None),
     }
-    if not given[wanted]:
+    if not given[wanted] or not str(given[wanted]).strip():
         raise FactoryError(f"--{wanted} is required for action {args.action!r}")
     extra = [name for name, value in given.items() if value and name != wanted]
     if extra:
         raise FactoryError(
             f"action {args.action!r} takes only --{wanted}; drop --{', --'.join(extra)}"
         )
-    subject = given[wanted]
+    subject = str(given[wanted]).strip()
     token = make_approval_token(
         key=key,
         run_id=args.run_id,
@@ -54,10 +56,11 @@ def register(sub: argparse._SubParsersAction) -> None:
     parser.add_argument(
         "--action",
         required=True,
-        choices=["approve", "reject", "accept-risk", "reset", "task-reset"],
+        choices=["approve", "reject", "accept-risk", "reset", "task-reset", "quarantine-approve"],
     )
     parser.add_argument("--gate", help="gate id for approve, reject and accept-risk")
     parser.add_argument("--stage", help="stage id for reset")
     parser.add_argument("--task-id", help="task id for task-reset")
+    parser.add_argument("--skill", help="skill name for quarantine-approve")
     parser.add_argument("--ttl", type=int, default=900, help="lifetime in seconds, at most 24h")
     parser.set_defaults(func=cmd_approval_token)

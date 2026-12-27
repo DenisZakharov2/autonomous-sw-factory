@@ -13,11 +13,11 @@
   <div class="runs-head">
     <h1>Factory</h1><span class="muted">прогоны</span>
     <span class="muted" id="runs-count"></span>
-    <input class="input" id="runs-q" type="search" placeholder="поиск · /" aria-label="Поиск прогонов" style="width:180px;align-self:center">
-    <span class="live" style="margin-left:auto"><i class="dot" id="runs-dot"></i><span id="runs-live">обновляется</span></span>
-    <button class="btn" id="btn-compare" disabled style="align-self:center">Выбрано: 0 / 2</button>
-    <a class="btn" href="/api/export/runs.csv" style="align-self:center" title="Экспорт списка прогонов в CSV">CSV</a>
-    <button class="btn icon" data-theme-toggle aria-label="Тема" title="Тема" style="align-self:center">🌙</button>
+    <input class="input runs-q" id="runs-q" type="search" placeholder="поиск · /" aria-label="Поиск прогонов">
+    <span class="live runs-live"><i class="dot" id="runs-dot"></i><span id="runs-live">обновляется</span></span>
+    <button class="btn self-center" id="btn-compare" disabled>Выбрано: 0 / 2</button>
+    <a class="btn self-center" href="/api/export/runs.csv" title="Экспорт списка прогонов в CSV">CSV</a>
+    <button class="btn icon self-center" data-theme-toggle aria-label="Тема" title="Тема">🌙</button>
   </div>
   <div id="portfolio-summary" class="portfolio-summary" hidden></div>
   <div id="runs-body"><div class="empty">загрузка…</div></div>
@@ -103,7 +103,7 @@
       <tr><td class="k">Esc</td><td>закрыть карточку, снять фокус и выделение</td></tr>
       <tr><td class="k">?</td><td>эта справка</td></tr>
     </tbody></table>
-    <p class="muted" style="margin:8px 0 0">Журнал виртуализирован: Ctrl+F видит только отрисованные строки — ищите через «/».</p>
+    <p class="muted help-note">Журнал виртуализирован: Ctrl+F видит только отрисованные строки — ищите через «/».</p>
   </div>
 </div>
 
@@ -121,8 +121,8 @@
       <button class="btn icon" data-theme-toggle aria-label="Тема" title="Тема">🌙</button>
     </div>
   </header>
-  <div class="grid" id="c-grid" style="padding: 16px 24px 40px;">
-    <div class="panel" data-panel="cp1" style="grid-column: span 6; grid-row: span 3;">
+  <div class="grid" id="c-grid">
+    <div class="panel" data-panel="cp1">
       <div class="panel-head">
         <span class="grip" aria-hidden="true">⠿</span>
         <h2>Метрики (A → B)</h2>
@@ -130,7 +130,7 @@
       </div>
       <div class="panel-body" id="c-metrics-body"><div class="empty">загрузка…</div></div>
     </div>
-    <div class="panel" data-panel="cp2" style="grid-column: span 6; grid-row: span 3;">
+    <div class="panel" data-panel="cp2">
       <div class="panel-head">
         <span class="grip" aria-hidden="true">⠿</span>
         <h2>Итоги (A → B)</h2>
@@ -138,7 +138,7 @@
       </div>
       <div class="panel-body" id="c-totals-body"><div class="empty">загрузка…</div></div>
     </div>
-    <div class="panel" data-panel="cp3" style="grid-column: span 12; grid-row: span 4;">
+    <div class="panel" data-panel="cp3">
       <div class="panel-head">
         <span class="grip" aria-hidden="true">⠿</span>
         <h2>Стадии (A → B)</h2>
@@ -146,7 +146,7 @@
       </div>
       <div class="panel-body" id="c-stages-body"><div class="empty">загрузка…</div></div>
     </div>
-    <div class="panel" data-panel="cp4" style="grid-column: span 12; grid-row: span 4;">
+    <div class="panel" data-panel="cp4">
       <div class="panel-head">
         <span class="grip" aria-hidden="true">⠿</span>
         <h2>Трассировка REQ (A → B)</h2>
@@ -154,7 +154,7 @@
       </div>
       <div class="panel-body" id="c-trace-body"><div class="empty">загрузка…</div></div>
     </div>
-    <div class="panel" data-panel="cp5" style="grid-column: span 12; grid-row: span 4;">
+    <div class="panel" data-panel="cp5">
       <div class="panel-head">
         <span class="grip" aria-hidden="true">⠿</span>
         <h2>Time-series (A vs B)</h2>
@@ -162,7 +162,7 @@
       </div>
       <div class="panel-body" id="c-ts-body"><div class="empty">загрузка…</div></div>
     </div>
-    <div class="panel" data-panel="cp6" style="grid-column: span 12; grid-row: span 5;">
+    <div class="panel" data-panel="cp6">
       <div class="panel-head">
         <span class="grip" aria-hidden="true">⠿</span>
         <h2>Артефакты (A vs B)</h2>

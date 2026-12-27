@@ -20,6 +20,8 @@ from ..common import _print_json, _runs_root
 def cmd_task(args: argparse.Namespace) -> int:
     if args.task_command not in {"import", "list", "import-issues"} and not args.task_id:
         raise FactoryError("--task-id is required for this task command")
+    if args.task_command in {"claim", "submit"} and not args.role:
+        raise FactoryError(f"--role is required for task {args.task_command}")
     if args.task_command == "import":
         tasks = import_plan(args.run_id, root=_runs_root(args))
         print(f"imported {len(tasks)} tasks")

@@ -8,6 +8,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import contextlib
 import filecmp
 import json
 import shutil
@@ -61,6 +62,8 @@ def is_generated_artifact(rel: str) -> bool:
 def should_ignore(rel_path: str) -> bool:
     """Check if a relative path should be ignored."""
     import fnmatch
+    if "__pycache__" in Path(rel_path).parts:
+        return True
     for pattern in IGNORE_PATTERNS:
         if fnmatch.fnmatch(rel_path, pattern):
             return True
@@ -116,7 +119,7 @@ def compare_files(examples_root: Path, fixture_root: Path, rel: str) -> list[str
     return diffs
 
 
-def main() -> int:
+def main() -> int:  # noqa: C901
     parser = argparse.ArgumentParser(description="Sync nano fixtures")
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--check", action="store_true", help="Check for differences, exit 1 if found")
@@ -160,6 +163,7 @@ def main() -> int:
     if args.fix:
         copied = 0
         updated = 0
+        removed = 0
         for rel in sorted(all_rels):
             if rel in example_files and rel not in fixture_files:
                 if is_generated_artifact(rel):
@@ -196,7 +200,20 @@ def main() -> int:
                     shutil.copy2(e_path, f_path)
                     print(f"Updated: {rel}")
                     updated += 1
-        print(f"Fixed: {copied} file(s) copied, {updated} file(s) updated")
+            else:
+                # Extra file in the fixture (not in examples): delete it so
+                # --fix converges instead of leaving the drift in place.
+                fixture_files[rel].unlink(missing_ok=True)
+                print(f"Removed: {rel}")
+                removed += 1
+        for directory in sorted(
+            (path for path in FIXTURE.rglob("*") if path.is_dir()),
+            key=lambda path: len(path.parts),
+            reverse=True,
+        ):
+            with contextlib.suppress(OSError):
+                directory.rmdir()
+        print(f"Fixed: {copied} file(s) copied, {updated} file(s) updated, {removed} file(s) removed")
         return 0
 
     return 0

@@ -27,7 +27,10 @@ SBOM_SPEC_RE = re.compile(r"^1\.(4|5|6)$")
 # actually ran the stage's own deterministic verifier; a task report cannot,
 # because `factory verify` has no `--task` scope and the task's own check
 # command is the deterministic evidence there.
-VERIFY_COMMAND_RE = re.compile(r"\bverify\b")
+VERIFY_COMMAND_RE = re.compile(r"(?:^|[;&|]\s*)(?:\S*/)?factory\s+verify\b", re.MULTILINE)
+FIELD_LINE_RE = re.compile(
+    r"^[ \t]*[-*][ \t]*(?:Команда|Вывод|Код возврата)[ \t]*:", re.MULTILINE
+)
 VERDICT_CHOICE_RE = re.compile(r"PASS\s*\|\s*FAIL")
 VERDICT_LINE_RE = re.compile(
     r"^\s*(?:[-*]\s*)?(?:`?\s*Вердикт\s*:\s*)?`?\s*(PASS|FAIL)\s*`?\s*$", re.MULTILINE
@@ -377,6 +380,9 @@ def _field_value(block: str, name: str) -> tuple[bool, str]:
     if inline:
         return True, inline
     rest = block[match.end() :]
+    next_field = FIELD_LINE_RE.search(rest)
+    if next_field is not None:
+        rest = rest[: next_field.start()]
     fence = re.search(r"```[^\n]*\n(.*?)```", rest, re.DOTALL)
     if fence and fence.group(1).strip():
         return True, fence.group(1).strip()
@@ -587,6 +593,19 @@ def _table_rows(text: str, section: str) -> list[list[str]]:
     return rows
 
 
+def _acceptance_rows(text: str) -> list[list[str]]:
+    rows = _table_rows(text, "## 1. Матрица приёмки")
+    return [
+        row
+        for row in rows
+        if not (row and row[0].strip().lower() == "req" and row[-1].strip().lower() == "статус")
+    ]
+
+
+def _status_is_pass(cell: str) -> bool:
+    return cell.strip().strip("`").strip().lower() == "pass"
+
+
 def validate_traceability(run_dir: Path) -> list[str]:
     errors: list[str] = []
     spec = run_dir / "artifacts" / "spec.md"
@@ -624,8 +643,7 @@ def _trace_link_errors(run_dir: Path, requirements: dict[str, Any]) -> list[str]
     plan and product tests do not exist yet, and that is legitimate.
     """
     errors: list[str] = []
-    plan = run_dir / "artifacts" / "plan.md"
-    plan_text = plan.read_text(encoding="utf-8") if plan.exists() else ""
+    plan_ids = {cells[0] for cells in plan_rows(run_dir)}
     state_path = run_dir / "state.json"
     state_tasks: set[str] = set()
     state_data: dict[str, Any] = {}
@@ -667,10 +685,10 @@ def _trace_link_errors(run_dir: Path, requirements: dict[str, Any]) -> list[str]
         )
         for root in code_roots
     )
-    acceptance_rows = _table_rows(acceptance_text, "## 1. Матрица приёмки") if acceptance_text else []
+    acceptance_rows = _acceptance_rows(acceptance_text) if acceptance_text else []
     for req, item in requirements.items():
         for task in item.get("tasks", []):
-            if (plan_text or state_tasks) and task not in state_tasks and task not in plan_text:
+            if (plan_ids or state_tasks) and task not in state_tasks and task not in plan_ids:
                 errors.append(f"traceability {req}: task {task} does not exist")
         if tests_exist:
             from .trace import _has_symlink, _reference_path
@@ -689,7 +707,8 @@ def _trace_link_errors(run_dir: Path, requirements: dict[str, Any]) -> list[str]
         if acceptance_rows:
             covered = any(
                 _row_has_req(row, req)
-                and re.search(r"\bPASS\b", row[-1] if row else "", re.IGNORECASE)
+                and bool(row)
+                and _status_is_pass(row[-1])
                 for row in acceptance_rows
             )
             if not covered:
@@ -762,9 +781,14 @@ def validate_plan(run_dir: Path) -> list[str]:
     if not spec.exists():
         return ["spec.md is missing"]
     reqs = extract_req_ids(spec.read_text(encoding="utf-8"))
-    covered = extract_req_ids(plan.read_text(encoding="utf-8"))
+    rows = plan_rows(run_dir)
+    covered = (
+        set().union(*(extract_req_ids(cells[2]) for cells in rows))
+        if rows
+        else extract_req_ids(plan.read_text(encoding="utf-8"))
+    )
     errors = [f"plan.md does not cover {req}" for req in sorted(reqs - covered)]
-    for cells in plan_rows(run_dir):
+    for cells in rows:
         for entry in re.split(r",|<br\s*/?>", cells[4], flags=re.IGNORECASE):
             entry = entry.strip().strip("`")
             if not entry:
@@ -802,7 +826,7 @@ def validate_acceptance(run_dir: Path) -> list[str]:
     errors: list[str] = []
     if re.search(r"\[ТРЕБУЕТ ПРОВЕРКИ\]", text):
         errors.append("acceptance.md contains a [ТРЕБУЕТ ПРОВЕРКИ] marker")
-    rows = _table_rows(text, "## 1. Матрица приёмки")
+    rows = _acceptance_rows(text)
     for row in rows:
         status = row[-1] if row else ""
         if re.search(r"\b(FAIL|PENDING|BLOCKED)\b", status, re.IGNORECASE):
@@ -811,8 +835,7 @@ def validate_acceptance(run_dir: Path) -> list[str]:
             )
     for req in sorted(reqs):
         covered = any(
-            _row_has_req(row, req)
-            and re.search(r"\bPASS\b", row[-1] if row else "", re.IGNORECASE)
+            _row_has_req(row, req) and bool(row) and _status_is_pass(row[-1])
             for row in rows
         )
         if not covered:
@@ -919,7 +942,10 @@ def validate_artifact(  # noqa: C901
         relative = path.relative_to(run_dir).as_posix() if _within(path, run_dir) else path.name
         if not path.exists() or not path.is_dir():
             errors.append(f"missing directory: {relative}")
-        elif not any(item.is_file() for item in path.rglob("*")):
+        elif not any(
+            item.is_file() and not item.is_symlink() and "__pycache__" not in item.parts
+            for item in path.rglob("*")
+        ):
             errors.append(f"directory is empty: {relative}")
         return errors
     if spec.get("per_task"):

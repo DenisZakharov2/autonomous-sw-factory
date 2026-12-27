@@ -366,3 +366,88 @@ def test_sta09_load_issues_file_refuses_symlink(tmp_path):
         pytest.skip("symlinks unavailable")
     with pytest.raises(RunError, match="symlink"):
         load_issues_file(link)
+
+
+def test_sta10_field_value_stops_at_the_next_field():
+    from factory.artifacts import _field_value
+
+    block = "- Команда: \n- Вывод:\n\n```\nran tests\n```\n"
+    assert _field_value(block, "Команда") == (True, "")
+    assert _field_value(block, "Вывод") == (True, "ran tests")
+
+
+def test_sta10_verify_command_requires_explicit_factory_verify():
+    from factory.artifacts import VERIFY_COMMAND_RE
+
+    assert VERIFY_COMMAND_RE.search("factory verify --run-id r --stage s4_build")
+    assert VERIFY_COMMAND_RE.search(".venv/bin/factory verify --run-id r")
+    assert not VERIFY_COMMAND_RE.search("echo verify")
+    assert not VERIFY_COMMAND_RE.search("pytest -k verify")
+    assert not VERIFY_COMMAND_RE.search("echo factory verify")
+
+
+def test_sta10_acceptance_requires_exact_pass_status(tmp_path):
+    from factory.artifacts import validate_acceptance
+
+    (tmp_path / "artifacts").mkdir()
+    (tmp_path / "artifacts" / "spec.md").write_text("REQ-001\n", encoding="utf-8")
+    acceptance = tmp_path / "artifacts" / "acceptance.md"
+    acceptance.write_text(
+        "# Acceptance\n## 1. Матрица приёмки\n"
+        "| REQ | Критерий | Доказательство | Статус |\n"
+        "| :--- | :--- | :--- | :--- |\n"
+        "| `REQ-001` | x | y | `NOT PASS` |\n",
+        encoding="utf-8",
+    )
+    errors = validate_acceptance(tmp_path)
+    assert any("lacks an explicit PASS row for REQ-001" in error for error in errors)
+
+
+def test_sta10_traceability_uses_exact_task_ids(tmp_path):
+    from factory.artifacts import validate_plan
+    from factory.trace import build_matrix
+
+    (tmp_path / "artifacts").mkdir()
+    (tmp_path / "artifacts" / "spec.md").write_text("REQ-001\n", encoding="utf-8")
+    (tmp_path / "artifacts" / "plan.md").write_text(
+        "## 1. Задачи\n"
+        "| `task_id` | Роль | `REQ` | `depends_on` | `Allowed Files` | Команда проверки |\n"
+        "| :--- | :--- | :--- | :--- | :--- | :--- |\n"
+        "| `TASK-10` | role | `REQ-001` | `-` | `product/src/x.py` | `true` |\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "artifacts" / "traceability.json").write_text(
+        json.dumps(
+            {
+                "schema_version": "1.0.0",
+                "requirements": {
+                    "REQ-001": {
+                        "spec": "artifacts/spec.md#REQ-001",
+                        "tasks": ["TASK-1"],
+                        "tests": [],
+                        "acceptance": "A-1",
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    errors = validate_plan(tmp_path)
+    assert any("task TASK-1 does not exist" in error for error in errors)
+    (tmp_path / "product" / "tests").mkdir(parents=True)
+    matrix = build_matrix(tmp_path)
+    assert matrix["requirements"][0]["tasks_ok"] is False
+
+
+def test_sta10_directory_artifact_ignores_pycache(tmp_path):
+    from factory.artifacts import validate_artifact
+
+    run_dir = tmp_path / "run-01"
+    cache = run_dir / "product" / "src" / "__pycache__"
+    cache.mkdir(parents=True)
+    (cache / "x.pyc").write_bytes(b"x")
+    errors = validate_artifact(
+        run_dir,
+        {"path": "product/src/", "directory": True, "id": "product_src"},
+    )
+    assert any("directory is empty" in error for error in errors)

@@ -15,7 +15,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from .artifacts import _row_has_req, _table_rows, artifact_path, extract_req_ids
+from .artifacts import _acceptance_rows, _row_has_req, artifact_path, extract_req_ids, plan_rows
 from .config import load_json, load_run_artifacts, validate_instance
 from .errors import RunError
 
@@ -77,8 +77,7 @@ def load_traceability(run_dir: Path) -> dict[str, Any]:
 
 
 def _task_exists(run_dir: Path, task_id: str) -> bool:
-    plan = run_dir / "artifacts" / "plan.md"
-    if plan.exists() and task_id in plan.read_text(encoding="utf-8"):
+    if any(cells[0] == task_id for cells in plan_rows(run_dir)):
         return True
     state = run_dir / "state.json"
     if state.exists():
@@ -255,7 +254,7 @@ def build_matrix(run_dir: Path) -> dict[str, Any]:
         for root in _code_roots(run_dir)
     )
     acceptance = run_dir / "artifacts" / "acceptance.md"
-    acceptance_rows = _table_rows(acceptance.read_text(encoding="utf-8"), "## 1. Матрица приёмки") if acceptance.exists() else []
+    acceptance_rows = _acceptance_rows(acceptance.read_text(encoding="utf-8")) if acceptance.exists() else []
     read_cache: dict[Path, str | None] = {}
     rows = []
     for req in reqs:
@@ -273,7 +272,8 @@ def build_matrix(run_dir: Path) -> dict[str, Any]:
         if acceptance_rows:
             acceptance_ok = acceptance_ok and any(
                 _row_has_req(row, req)
-                and re.search(r"\bPASS\b", row[-1] if row else "", re.IGNORECASE)
+                and bool(row)
+                and row[-1].strip().strip("`").strip().lower() == "pass"
                 for row in acceptance_rows
             )
         covered = bool(item.get("spec") and tasks and tests and item.get("acceptance")) and tasks_ok and tests_ok and acceptance_ok

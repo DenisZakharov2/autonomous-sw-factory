@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import re
 from pathlib import Path
 from typing import Any
 
@@ -29,19 +30,22 @@ MIN_SECTION_WORDS = 3
 
 
 def parse_role(path: Path) -> tuple[dict[str, Any], str]:
-    text = path.read_text(encoding="utf-8")
+    text = path.read_text(encoding="utf-8").replace("\r\n", "\n")
     if not text.startswith("---\n"):
         raise ConfigError(f"{path}: missing YAML frontmatter")
-    parts = text.split("---", 2)
-    if len(parts) != 3:
+    # Закрывающий разделитель ищем построчно: вхождение `---` внутри тела
+    # frontmatter не должно ломать разбор (ENG-14).
+    tail = text[4:]
+    match = re.search(r"^---\s*$", tail, re.MULTILINE)
+    if match is None:
         raise ConfigError(f"{path}: frontmatter must be delimited by ---")
     try:
-        frontmatter = yaml.safe_load(parts[1]) or {}
+        frontmatter = yaml.safe_load(tail[: match.start()]) or {}
     except yaml.YAMLError as exc:
         raise ConfigError(f"{path}: invalid frontmatter YAML: {exc}") from exc
     if not isinstance(frontmatter, dict):
         raise ConfigError(f"{path}: frontmatter must be a mapping")
-    return frontmatter, parts[2]
+    return frontmatter, tail[match.end() :]
 
 
 def validate_role_card(path: Path, pipeline: dict[str, Any] | None = None, models: dict[str, Any] | None = None) -> list[str]:  # noqa: C901
@@ -130,7 +134,12 @@ def validate_roles() -> list[str]:  # noqa: C901
     used: dict[str, set[str]] = {stage["id"]: set() for stage in pipeline["stages"]}
     for mode in pipeline["modes"]:
         for stage in pipeline["stages"]:
-            for role in effective_roles(pipeline, mode, stage):
+            try:
+                stage_roles = effective_roles(pipeline, mode, stage)
+            except ConfigError as exc:
+                errors.append(str(exc))
+                continue
+            for role in stage_roles:
                 used[stage["id"]].add(role)
                 active = cards.get(role)
                 if active is not None and stage["id"] not in active:

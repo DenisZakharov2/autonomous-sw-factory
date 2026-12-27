@@ -15,6 +15,8 @@ def cmd_artifact(args: argparse.Namespace) -> int:
         reason=args.reason,
         evidence=args.evidence or [],
         root=_runs_root(args),
+        approver=getattr(args, "approver", None),
+        approval_token=getattr(args, "approval_token", None),
     )
     item = event["artifacts"][0]
     if getattr(args, "json", False):
@@ -52,6 +54,11 @@ def register(sub: argparse._SubParsersAction) -> None:
     parser.add_argument("--role", required=True, help="the role that owns the artifact")
     parser.add_argument("--reason", required=True, help="why the artifact changed")
     parser.add_argument("--evidence", action="append", help="evidence reference (repeatable)")
+    parser.add_argument(
+        "--approver",
+        help="human:<id> confirming re-record of an accepted human-gated stage",
+    )
+    parser.add_argument("--approval-token", help="single-use token for that human approval")
     parser.add_argument("--runs-root")
     parser.add_argument("--json", action="store_true")
     parser.set_defaults(func=cmd_artifact)

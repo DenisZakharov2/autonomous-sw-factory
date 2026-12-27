@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from . import __version__
-from .config import PACKAGE_ROOT, load_artifacts, load_pipeline
+from .config import PACKAGE_ROOT, ConfigError, load_artifacts, load_pipeline
 
 EXPECTED_STAGES = 13
 EXPECTED_ROLES = 22
@@ -121,9 +121,10 @@ def check_invariants(  # noqa: C901
         plugin_roles = {
             role["id"] for plugin in discover_plugins() for role in plugin["roles"]
         }
-    except Exception:
-        # A broken plugin already fails load_pipeline above; when a caller
-        # passes a pipeline explicitly, INV-05 below reports roles plainly.
+    except (ImportError, ConfigError):
+        # A broken plugin already fails `load_pipeline` above; when a caller
+        # passes a pipeline explicitly, a plugin that cannot be imported simply
+        # contributes no roles (ENG-16).
         plugin_roles = set()
 
     for role, where in sorted(_declared_roles(pipeline).items()):
@@ -145,6 +146,15 @@ def check_invariants(  # noqa: C901
                     "INV-06",
                     ERROR,
                     f"artifact {artifact_id} points at template {template}, which does not exist",
+                )
+            )
+        schema = spec.get("schema")
+        if schema and not (root / str(schema)).is_file():
+            findings.append(
+                Finding(
+                    "INV-06",
+                    ERROR,
+                    f"artifact {artifact_id} points at schema {schema}, which does not exist",
                 )
             )
 

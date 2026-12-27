@@ -29,7 +29,7 @@ ISSUES = [
         "number": 12,
         "title": "Добавить экспорт",
         "body": "Без требований",
-        "labels": ["enhancement"],
+        "labels": ["enhancement", "path:app/export"],
         "url": "https://github.com/o/r/issues/12",
         "state": "OPEN",
     },
@@ -99,6 +99,31 @@ def test_bad_entries_are_skipped_with_reasons(tmp_path):
     assert any("bogus-role" in reason for reason in reasons)
     assert any("duplicate" in reason for reason in reasons)
     assert "TASK-GH-6" not in load_state(run_dir)["tasks"]
+
+
+def test_issue_without_allowed_files_is_skipped(tmp_path):
+    """ENG-09: a plan task with no allowed_files is invalid; skip it with a reason."""
+    run_dir, _state, _event = init_run("run-01", "brownfield", root=tmp_path)
+    report = import_issues(
+        "run-01",
+        [
+            {
+                "number": 13,
+                "title": "Без пути",
+                "body": "",
+                "labels": ["enhancement"],
+            }
+        ],
+        root=tmp_path,
+    )
+    assert report["created"] == []
+    assert report["skipped"] == [
+        {
+            "number": 13,
+            "reason": "no allowed_files: add a path:<dir> label or --allowed-file",
+        }
+    ]
+    assert "TASK-GH-13" not in load_state(run_dir)["tasks"]
 
 
 def test_import_requires_brownfield_mode(tmp_path):

@@ -95,11 +95,28 @@ def _next_action(run_id: str, *, root: str | Path | None = None) -> dict[str, An
     if stage["id"] == "s4_build":
         tasks = [task for task in state["tasks"].values() if task.get("stage") == "s4_build"]
         if not tasks:
-            from .tasks import import_plan
-
-            tasks = import_plan(run_id, root=root)
-            state = load_state(run_dir)
-            tasks = [task for task in state["tasks"].values() if task.get("stage") == "s4_build"]
+            # `factory next` is read-only: it never imports the plan.  Tell the
+            # caller to run `factory task import` explicitly instead of
+            # silently mutating state, the journal and the filesystem.
+            return {
+                "schema_version": "1.0.0",
+                "action": "blocked",
+                "run_id": run_id,
+                "stage": stage["id"],
+                "stage_title": stage["title"],
+                "roles": effective_roles(pipeline, state["mode"], stage),
+                "task_id": None,
+                "artifacts": [],
+                "pending_artifacts": [],
+                "next_role": None,
+                "instructions": (
+                    f"stage {stage['id']} has no imported tasks yet. Run "
+                    f"`factory task import --run-id {run_id}` to create them "
+                    "from the plan, then `factory next` again."
+                ),
+                "gate": stage["gate"],
+                "next_command": f"factory task import --run-id {run_id}",
+            }
         if tasks:
             review = [task for task in tasks if task["status"] == "review"]
             active = [task for task in tasks if task["status"] == "in_progress"]

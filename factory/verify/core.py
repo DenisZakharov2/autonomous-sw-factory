@@ -67,6 +67,7 @@ def verification_policy_errors(  # noqa: C901
     from ..config import is_human_approver
 
     pipeline = load_pipeline()
+    by_id = {stage["id"]: stage for stage in pipeline["stages"]}
 
     def _is_human(item: str) -> bool:
         return is_human_approver(item)
@@ -105,10 +106,38 @@ def verification_policy_errors(  # noqa: C901
             # A stage reset or veto discards the judged work itself.  A risk
             # acceptance may not resurrect a verdict from before the reset.
             judgements.pop(subject, None)
+            # Resetting (or vetoing) a stage reopens every task on it: drop
+            # their stale verdicts and judgements so no PASS survives the
+            # reset.  This covers `STAGE_RESET` on `s4_build` (ENG-03).
+            if not task:
+                for subj in list(verdicts):
+                    if subj[0] == stage and subj[1] is not None:
+                        verdicts.pop(subj, None)
+                for subj in list(judgements):
+                    if subj[0] == stage and subj[1] is not None:
+                        judgements.pop(subj, None)
         if event_type in {"STAGE_RESET", "TASK_RESET", "VETO", "REWORK"} or (
             event_type == "GATE_DECISION" and verdict in {"FAIL", "BLOCKED", "NEEDS_HUMAN"}
         ):
             verdicts.pop(subject, None)
+            # A rejecting decision sends work back down the `rework_to` chain:
+            # every stage on it must lose its cached verdict, otherwise a
+            # stale PASS would satisfy a gate on work that is being redone.
+            if (
+                event_type == "GATE_DECISION"
+                and not task
+                and verdict in {"FAIL", "BLOCKED", "NEEDS_HUMAN"}
+            ):
+                cursor = stage
+                seen = {stage}
+                while True:
+                    target = str(by_id.get(cursor, {}).get("rework_to") or "")
+                    if not target or target == cursor or target in seen:
+                        break
+                    verdicts.pop((target, None), None)
+                    judgements.pop((target, None), None)
+                    seen.add(target)
+                    cursor = target
             continue
         if event_type == "GATE_DECISION" and verdict == "PASS" and not task:
             if approvers.get(stage, "human") == "human":
@@ -315,7 +344,7 @@ def _executor_boundary_errors() -> list[str]:
     """
 
     from ..runtime.isolation import HELPER_PATH, LEGACY_POLKIT_RULE
-    from ..runtime.root_helper import render_helper_script
+    from ..runtime.root_helper import HelperError, render_helper_script
 
     if _legacy_rule_installed():
         return [
@@ -333,7 +362,7 @@ def _executor_boundary_errors() -> list[str]:
                         f"root-helper hash mismatch: {HELPER_PATH} differs from factory source. "
                         f"Re-run `factory setup-executor` to update."
                     ]
-            except (OSError, RuntimeError, ValueError, PermissionError) as exc:
+            except (OSError, RuntimeError, ValueError, PermissionError, HelperError) as exc:
                 return [f"cannot verify root-helper hash: {exc}"]
     except PermissionError:
         # The test mocks Path.is_file to raise PermissionError for all paths
@@ -362,38 +391,17 @@ def _sandbox_boundary_warnings() -> list[str]:
     одном tripwire.
     """
 
-    from ..runtime.sandbox import sandbox_available
+    from ..runtime.sandbox import sandbox_capability
 
-    if not sandbox_available():
+    # `sandbox_capability` runs the smallest real sandbox (read-only root,
+    # tmpfs /tmp, the network mode in question) and reports whether bwrap can
+    # actually isolate.  `network=False` matches the executor's `--unshare-net`
+    # probe — that is the mode that fails in restricted containers/VMs.
+    usable, detail = sandbox_capability(network=False)
+    if not usable:
         return [
-            (
-                "bubblewrap не установлен: песочница — основная граница исполнителя, "
-                "и без неё агент выполняется с правами оператора. Установите пакет "
-                "bubblewrap."
-            )
-        ]
-    try:
-        completed = subprocess.run(
-            ["bwrap", "--ro-bind", "/", "/", "--", "true"],  # noqa: S607
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=15,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return [
-            (
-                "bubblewrap установлен, но не запускается: песочница не работает, "
-                "и агент выполняется с правами оператора."
-            )
-        ]
-    if completed.returncode != 0:
-        return [
-            (
-                "bubblewrap не может создать user namespace: песочница не работает, "
-                "и агент выполняется с правами оператора. Проверьте "
-                "unprivileged_userns_clone и user.max_user_namespaces."
-            )
+            f"песочница недоступна ({detail}): агент выполняется с правами "
+            f"оператора, граница исполнителя не держится"
         ]
     return []
 

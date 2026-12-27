@@ -87,6 +87,10 @@ def _advance_to(run: Path, target: str) -> None:
         if stage["order"] < order[target]:
             state["stage_status"][stage["id"]] = "accepted"
             state["gate_status"][stage["gate"]["id"]]["status"] = "approved"
+    if order["s_in"] < order[target]:
+        state["restore_drill_passed"] = True
+    if order["s1_spec"] < order[target]:
+        state["human_spec_approved"] = True
     state["stage_status"][target] = "in_progress"
     state["current_stage"] = target
     save_state(run, state)

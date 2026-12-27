@@ -176,7 +176,13 @@ def _reset_rework_chain(
 
 def _validate_plan_graph(tasks: list[dict[str, Any]], mode_roles: list[str]) -> None:  # noqa: C901
     ids = {task["task_id"] for task in tasks}
+    if len(ids) != len(tasks):
+        raise RunError("plan tasks must have unique task_id values")
     for task in tasks:
+        if not task.get("allowed_files"):
+            raise RunError(
+                f"plan task {task['task_id']} declares no allowed_files"
+            )
         for entry in task.get("allowed_files", []):
             reason = unsafe_producer_path(str(entry))
             if reason is not None:
@@ -204,6 +210,23 @@ def _validate_plan_graph(tasks: list[dict[str, Any]], mode_roles: list[str]) -> 
                 continue
             seen.add(dep)
             stack.extend(next((t.get("deps", []) for t in tasks if t["task_id"] == dep), []))
+    # Транзитивное замыкание зависимостей: две задачи могут делить файлы,
+    # если одна транзитивно зависит от другой ( Target <- ... <- Dependent ).
+    deps_map = {task["task_id"]: set(task.get("deps", [])) for task in tasks}
+
+    def _transitive(task_id: str) -> set[str]:
+        seen: set[str] = set()
+        stack = list(deps_map.get(task_id, set()))
+        while stack:
+            dep = stack.pop()
+            if dep in seen or dep not in deps_map:
+                continue
+            seen.add(dep)
+            stack.extend(deps_map.get(dep, set()))
+        return seen
+
+    transitive_deps = {task_id: _transitive(task_id) for task_id in deps_map}
+
     def _normalise(entry: str) -> str:
         raw = str(entry).strip().strip("`").replace("\\", "/")
         while raw.startswith("./"):
@@ -227,7 +250,10 @@ def _validate_plan_graph(tasks: list[dict[str, Any]], mode_roles: list[str]) -> 
             ]
             if not shared:
                 continue
-            if right["task_id"] in left.get("deps", []) or left["task_id"] in right.get("deps", []):
+            if (
+                right["task_id"] in transitive_deps.get(left["task_id"], set())
+                or left["task_id"] in transitive_deps.get(right["task_id"], set())
+            ):
                 continue
             raise RunError(
                 f"plan tasks {left['task_id']} and {right['task_id']} write the same files "
@@ -293,6 +319,15 @@ def _import_plan_state(
     # check runs here too: no import path may grant a producer the
     # verifier's reports, whatever the source of the task list.
     _validate_parsed_allowed_files(parsed)
+    # Validate the new graph together with the tasks already in the run: a
+    # re-import must not slip in a duplicate or an overlapping writer for a
+    # file an existing task owns (ENG-09).  Tasks refreshed by this import are
+    # represented by their parsed copy only.
+    parsed_ids = {str(task["task_id"]) for task in parsed}
+    existing = [
+        task for task_id, task in state["tasks"].items() if str(task_id) not in parsed_ids
+    ]
+    _validate_plan_graph(parsed + existing, mode_roles)
     author = effective_owner(pipeline, state["mode"], "plan", "04-team-lead")
     if author not in mode_roles:
         author = "00-orchestrator"

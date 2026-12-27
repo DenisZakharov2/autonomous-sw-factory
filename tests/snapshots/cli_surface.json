@@ -212,6 +212,8 @@
       "name": "artifact",
       "help": "artifact commands (re-record an accepted artifact)",
       "options": [
+        "--approval-token",
+        "--approver",
         "--evidence",
         "--help",
         "--json",

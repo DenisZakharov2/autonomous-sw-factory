@@ -657,6 +657,16 @@ def run_loop(  # noqa: C901
         if action == "complete":
             return finish("complete", COMPLETE, "all gates approved", None)
         if action == "blocked":
+            # `factory next` is read-only and refuses to import the plan
+            # itself (ENG-02).  The runner is the orchestrator here: it runs
+            # the explicit import when the work order names that command.
+            if str(order.get("next_command") or "").startswith("factory task import"):
+                from ..engine import import_plan
+
+                created = import_plan(run_id, root=root)
+                if created:
+                    evidence = []
+                    continue
             return finish("blocked", STOP, str(order.get("instructions")))
         if action == "wait":
             path = evidence_store.write_step(

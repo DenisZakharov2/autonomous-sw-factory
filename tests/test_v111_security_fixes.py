@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from factory.engine import gate_reject, init_run
+from factory.engine import gate_reject, init_run, submit_work
 from factory.engine.gates import make_approval_token
 from factory.errors import RunError
 from factory.quarantine import ESCALATE_HUMAN, quarantine_skill
@@ -32,7 +32,21 @@ def test_bare_human_approver_with_valid_token_succeeds(tmp_path: Path, monkeypat
     key = b"t" * 32
     monkeypatch.setenv("FACTORY_APPROVAL_KEY", key.decode("ascii"))
     monkeypatch.setenv("FACTORY_CHECKPOINT_DIR", str(tmp_path / "cp"))
-    init_run("run-sec-2", mode="nano", idea="Security check", root=tmp_path)
+    run_dir, _, _ = init_run("run-sec-2", mode="nano", idea="Security check", root=tmp_path)
+    (run_dir / "artifacts").mkdir(parents=True, exist_ok=True)
+    (run_dir / "artifacts" / "interview-brief.md").write_text(
+        "## 1. Цель (JTBD)\n\nПроверка.\n## 2. Out-of-Scope\n\nНет.\n"
+        "## 3. Требования\n\nREQ-001.\n## 4. Профиль\n\nОператор.\n",
+        encoding="utf-8",
+    )
+    (run_dir / "artifacts" / "GLOSSARY.md").write_text(
+        "## Термины\n\nТермин — слово.\n", encoding="utf-8"
+    )
+    submit_work(
+        "run-sec-2", stage_id="s00_intake", role="01-smart-interviewer",
+        artifacts=["artifacts/interview-brief.md", "artifacts/GLOSSARY.md"],
+        root=tmp_path,
+    )
     token = make_approval_token(
         key=key,
         run_id="run-sec-2",

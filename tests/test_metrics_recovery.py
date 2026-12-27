@@ -37,6 +37,8 @@ def _advance_to_build(run: Path) -> None:
         if stage["order"] < order["s4_build"]:
             state["stage_status"][stage["id"]] = "accepted"
             state["gate_status"][stage["gate"]["id"]]["status"] = "approved"
+    state["restore_drill_passed"] = True
+    state["human_spec_approved"] = True
     state["stage_status"]["s4_build"] = "in_progress"
     state["current_stage"] = "s4_build"
     save_state(run, state)

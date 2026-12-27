@@ -59,6 +59,8 @@ def build_env(tmp_path, monkeypatch):
             break
         state["stage_status"][stage["id"]] = "accepted"
         stage_gate(state, stage)["status"] = "approved"
+    state["restore_drill_passed"] = True
+    state["human_spec_approved"] = True
     state["stage_status"]["s4_build"] = "in_progress"
     add_task(state, _task("TASK-A", ["product/src/a.py"]))
     add_task(state, _task("TASK-B", ["product/src/b.py"]))

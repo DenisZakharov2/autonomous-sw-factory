@@ -20,7 +20,7 @@ from ..artifacts import (
     validate_stage,
     validate_traceability,
 )
-from ..config import load_pipeline, load_run_artifacts
+from ..config import is_human_approver, load_pipeline, load_run_artifacts
 from ..errors import JournalError, RunError, VerificationError
 from ..journal import ARTIFACT_RECORDS, read_events, record_event, run_lock
 from ..paths import run_dir as safe_run_dir
@@ -293,6 +293,8 @@ def artifact_rerecord(  # noqa: C901
     reason: str,
     evidence: list[str],
     root: str | Path | None = None,
+    approver: str | None = None,
+    approval_token: str | None = None,
 ) -> dict[str, Any]:
     """Record that an already-accepted artifact changed, on purpose.
 
@@ -350,10 +352,47 @@ def artifact_rerecord(  # noqa: C901
                 f"verification report {entry['path']!r} cannot be re-recorded; "
                 "re-run independent verification instead"
             )
-        if owner and owner != role:
+        if not owner or owner != role:
             raise JournalError(
                 f"artifact {entry['path']!r} is owned by {owner}, not {role}"
             )
+        # New bytes under review invalidate any partial approvals: the gate
+        # cycle restarts against the re-recorded hash (ENG-06).
+        if state["stage_status"].get(stage["id"]) == "review":
+            gate = stage_gate(state, stage)
+            gate["status"] = "pending"
+            gate["approvals"] = []
+            gate["decided_by"] = None
+            gate["decided_at"] = None
+            gate["evidence"] = []
+        # An accepted human-gated stage is closed by a human signature.  A
+        # producer re-recording its bytes must present a fresh human approval
+        # token so the gate cannot be quietly rewritten (ENG-06).  The token is
+        # validated now and spent only after every precondition passes.
+        pending_jti: str | None = None
+        if state["stage_status"].get(stage["id"]) == "accepted":
+            gate_approvers = [
+                str(a)
+                for a in stage["gate"].get(
+                    "approvers", [stage["gate"].get("approver", "human")]
+                )
+            ]
+            if any(is_human_approver(a) or a == "human" for a in gate_approvers):
+                if not approver or not approval_token:
+                    raise RunError(
+                        f"stage {stage['id']} is accepted under a human gate; "
+                        "re-recording requires --approver human:<id> and "
+                        "--approval-token"
+                    )
+                from .gates import _verify_approval_token
+
+                pending_jti = _verify_approval_token(
+                    run_id,
+                    stage["gate"]["id"],
+                    approver,
+                    approval_token,
+                    "approve",
+                )
         if state["stage_status"].get(stage["id"]) == "pending":
             raise RunError(f"stage {stage['id']} is pending; nothing has been accepted there yet")
         if task_id:
@@ -377,6 +416,10 @@ def artifact_rerecord(  # noqa: C901
                 f"cannot re-record invalid artifact {recorded_path!r}:\n- "
                 + "\n- ".join(validation_errors[:6])
             )
+        if pending_jti is not None:
+            from .gates import _spend_jti
+
+            _spend_jti(pending_jti)
         model = _model_for(role)
         event = record_event(
             run_dir,

@@ -19,7 +19,7 @@ from factory.backup import (
     restore_bundle,
     verify_bundle,
 )
-from factory.errors import RunError
+from factory.errors import ConfigError, RunError
 
 ROOT = Path(__file__).resolve().parent.parent
 EXAMPLE = ROOT / "examples" / "nano-todo"
@@ -561,3 +561,31 @@ def test_sta11_reliability_runs_acceptance_and_verification_validators(tmp_path)
     schema = next(c for c in result["checks"] if c["name"] == "schema_valid")
     assert schema["status"] == "FAIL"
     assert "factory verify" in schema["details"]
+
+
+def test_sta12_pinning_rejects_missing_root_files_and_symlinks(tmp_path):
+    from factory.pinning import build_lock, check_lock, pinned_files, write_lock
+
+    root = tmp_path / "pkg"
+    (root / "roles").mkdir(parents=True)
+    (root / "templates").mkdir()
+    (root / "schemas").mkdir()
+    for name in ("pipeline.yaml", "artifacts.yaml", "budget.yaml"):
+        (root / name).write_text("x: 1\n", encoding="utf-8")
+    with pytest.raises(ConfigError, match="missing pinned pipeline file"):
+        pinned_files(root)
+    (root / "models.yaml").write_text("tiers: {}\n", encoding="utf-8")
+
+    real = tmp_path / "real.lock"
+    real.write_text("{}\n", encoding="utf-8")
+    link = tmp_path / "link.lock"
+    try:
+        link.symlink_to(real)
+    except OSError:
+        pytest.skip("symlinks unavailable")
+    data = build_lock(root)
+    with pytest.raises(ConfigError, match="symlink"):
+        write_lock(link, data)
+    result = check_lock(root, lock_path=link)
+    assert result["status"] == "invalid"
+    assert "symlink" in result["problems"][0]

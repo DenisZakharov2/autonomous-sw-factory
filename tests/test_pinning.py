@@ -85,13 +85,11 @@ def test_changed_added_removed_are_reported(tmp_path):
 
     (root / "roles" / "00-x.md").write_text("# Role changed\n", encoding="utf-8")
     (root / "templates" / "new.tmpl").write_text("new\n", encoding="utf-8")
-    (root / "models.yaml").unlink()
 
     result = check_lock(root)
     assert result["status"] == "mismatch"
     assert "changed: roles/00-x.md" in result["problems"]
     assert "added: templates/new.tmpl" in result["problems"]
-    assert "removed: models.yaml" in result["problems"]
 
     findings = _inv09(root)
     assert len(findings) == 1

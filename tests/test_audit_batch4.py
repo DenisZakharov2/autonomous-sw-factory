@@ -280,3 +280,89 @@ def test_sta08_store_path_validates_run_id(tmp_path):
 
     with pytest.raises(RunError):
         store_path("../escape", tmp_path)
+
+
+def _issue(number: int, title: str, path: str = "app/src"):
+    return {
+        "number": number,
+        "title": title,
+        "body": "REQ-001",
+        "labels": [{"name": f"path:{path}"}],
+        "url": f"https://github.com/o/r/issues/{number}",
+        "state": "OPEN",
+    }
+
+
+def test_sta09_deliverable_skeleton_matches_artifact_sections(tmp_path):
+    from factory.artifacts import validate_markdown
+    from factory.engine import init_run
+    from factory.gh_import import import_issues
+
+    run_dir, _state, _event = init_run("run-01", "brownfield", root=tmp_path)
+    import_issues("run-01", [_issue(1, "Задача")], root=tmp_path)
+    deliverable = run_dir / "tasks" / "TASK-GH-1" / "deliverable.md"
+    errors = validate_markdown(
+        deliverable,
+        ["## 1. Что сделано", "## 2. REQ", "## 3. Проверка", "## 4. Diff"],
+    )
+    assert errors == []
+
+
+def test_sta09_reimport_reports_only_changed_pending_tasks(tmp_path):
+    from factory.engine import init_run
+    from factory.gh_import import import_issues
+    from factory.state import load_state, save_state
+
+    run_dir, _state, _event = init_run("run-01", "brownfield", root=tmp_path)
+    first = import_issues("run-01", [_issue(1, "Задача")], root=tmp_path)
+    assert first["updated"] == []
+    meta_path = run_dir / "tasks" / "TASK-GH-1" / "meta.json"
+    before = meta_path.read_text(encoding="utf-8")
+
+    same = import_issues("run-01", [_issue(1, "Задача")], root=tmp_path)
+    assert same["updated"] == []
+    assert meta_path.read_text(encoding="utf-8") == before
+
+    changed = import_issues("run-01", [_issue(1, "Задача (правка)")], root=tmp_path)
+    assert changed["updated"] == ["TASK-GH-1"]
+
+    state = load_state(run_dir)
+    state["tasks"]["TASK-GH-1"]["status"] = "in_progress"
+    save_state(run_dir, state)
+    meta_locked = meta_path.read_text(encoding="utf-8")
+    skipped = import_issues(
+        "run-01", [_issue(1, "Задача (правка 2)")], root=tmp_path
+    )
+    assert skipped["updated"] == []
+    assert meta_path.read_text(encoding="utf-8") == meta_locked
+
+
+def test_sta09_fetch_gh_issues_uses_safe_decoding_and_timeout():
+    import subprocess
+
+    from factory.gh_import import fetch_gh_issues
+
+    seen = {}
+
+    def runner(command, **kwargs):
+        seen.update(kwargs)
+        return subprocess.CompletedProcess(command, 0, stdout="[]", stderr="")
+
+    fetch_gh_issues("o/r", runner=runner)
+    assert seen["timeout"] == 60
+    assert seen["encoding"] == "utf-8"
+    assert seen["errors"] == "replace"
+
+
+def test_sta09_load_issues_file_refuses_symlink(tmp_path):
+    from factory.gh_import import load_issues_file
+
+    target = tmp_path / "real.json"
+    target.write_text("[]", encoding="utf-8")
+    link = tmp_path / "link.json"
+    try:
+        link.symlink_to(target)
+    except OSError:
+        pytest.skip("symlinks unavailable")
+    with pytest.raises(RunError, match="symlink"):
+        load_issues_file(link)

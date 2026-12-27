@@ -30,7 +30,9 @@ from .config import (
     PACKAGE_ROOT,
     SCHEMA_DIR,
     _read_yaml,
+    load_artifacts,
     load_json,
+    load_pipeline,
     load_run_artifacts,
     project_root,
     validate_instance,
@@ -77,13 +79,42 @@ def load_policies(path: str | Path | None = None) -> dict[str, Any]:
     return data
 
 
-def policies_config_errors(path: str | Path | None = None) -> list[str]:
+def policies_config_errors(path: str | Path | None = None) -> list[str]:  # noqa: C901
     """Doctor-facing validation: a malformed policy file is an error."""
     try:
-        load_policies(path)
+        data = load_policies(path)
     except ConfigError as exc:
         return [str(exc)]
-    return []
+    policies = data.get("policies") or {}
+    if not policies:
+        return []
+    from .host_verify import is_allowlisted
+
+    errors: list[str] = []
+    gate_ids = {stage["gate"]["id"] for stage in load_pipeline()["stages"]}
+    artifacts = load_artifacts().get("artifacts") or {}
+    for gate_id, entries in policies.items():
+        if gate_id not in gate_ids:
+            errors.append(f"policy gate {gate_id!r} does not exist in pipeline.yaml")
+        for policy in entries or []:
+            pid = str(policy.get("id"))
+            if policy.get("type") == "command":
+                argv = [str(token) for token in policy.get("argv") or []]
+                if not is_allowlisted(argv):
+                    errors.append(
+                        f"{pid}: argv {argv!r} is not allowed by budget.yaml verify_commands"
+                    )
+            else:
+                artifact_id = str(policy.get("artifact") or "")
+                if (
+                    not artifact_id
+                    or "/" in artifact_id
+                    or "\\" in artifact_id
+                    or ".." in artifact_id
+                    or artifact_id not in artifacts
+                ):
+                    errors.append(f"{pid}: artifact {artifact_id!r} is not in the artifact registry")
+    return errors
 
 
 def _safe_relative(raw: str) -> str | None:
@@ -129,9 +160,11 @@ def _eval_command(run_dir: Path, policy: dict[str, Any]) -> list[str]:
         return [f"{pid}: cwd_relative contains a symlink: {exc}"]
     if not cwd_path.resolve().is_relative_to(run_root):
         return [f"{pid}: cwd_relative escapes the run"]
+    if not cwd_path.is_dir():
+        return [f"{pid}: cwd_relative is not a directory: {cwd_relative}"]
     timeout = float(policy.get("timeout_s", 60))
     expected = int(policy.get("expected_exit", 0))
-    exit_code, output, problem = run_command(argv, cwd_path, timeout)
+    exit_code, output, problem = run_command(argv, run_root, timeout, cwd=cwd_path)
     if problem is not None:
         return [f"{pid}: command {argv!r} could not run: {problem}"]
     if exit_code != expected:
@@ -152,6 +185,8 @@ def _eval_sections(
     pid = str(policy["id"])
     artifact_id = str(policy["artifact"])
     entries = (registry or load_run_artifacts(run_dir)).get("artifacts", {})
+    if artifact_id not in entries:
+        return [f"{pid}: artifact {artifact_id!r} is not in the artifact registry"]
     spec = entries.get(artifact_id) or {}
     raw = str(spec.get("path") or f"artifacts/{artifact_id}")
     if "{" in raw:

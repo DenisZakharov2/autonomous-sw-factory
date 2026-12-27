@@ -187,7 +187,7 @@ def test_command_policy_pass_fail_and_no_sandbox(tmp_path, monkeypatch):
 
     monkeypatch.setattr(
         "factory.host_verify.run_command",
-        lambda *args: calls.append(args) or (0, "1 passed", None),
+        lambda *args, **kwargs: calls.append((args, kwargs)) or (0, "1 passed", None),
     )
     ok = evaluate_policies(tmp_path, "gate_s0", path=path)
     assert ok.ok
@@ -195,7 +195,7 @@ def test_command_policy_pass_fail_and_no_sandbox(tmp_path, monkeypatch):
 
     monkeypatch.setattr(
         "factory.host_verify.run_command",
-        lambda *args: (1, "1 failed", None),  # noqa: ARG005
+        lambda *args, **kwargs: (1, "1 failed", None),  # noqa: ARG005
     )
     failed = evaluate_policies(tmp_path, "gate_s0", path=path)
     assert not failed.ok

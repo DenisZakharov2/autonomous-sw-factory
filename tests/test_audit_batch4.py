@@ -106,3 +106,118 @@ def test_sta05_verify_bundle_rejects_symlinked_bundle_files(runs, tmp_path):
         pytest.skip("symlinks unavailable")
     with pytest.raises(RunError, match="symlink"):
         verify_bundle(bundle_dir)
+
+
+def _policy_file(tmp_path, data):
+    import yaml
+
+    path = tmp_path / "policies.yaml"
+    path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+    return path
+
+
+def test_sta06_policies_config_errors_validate_gate_artifact_and_argv(tmp_path):
+    from factory.policies import policies_config_errors
+
+    bad_gate = _policy_file(
+        tmp_path,
+        {
+            "schema_version": "1.0",
+            "policies": {
+                "gate_missing": [
+                    {"id": "a", "type": "required_sections", "artifact": "acceptance", "sections": ["## X"]}
+                ]
+            },
+        },
+    )
+    assert any("does not exist" in error for error in policies_config_errors(bad_gate))
+
+    bad_artifact = _policy_file(
+        tmp_path,
+        {
+            "schema_version": "1.0",
+            "policies": {
+                "gate_s5": [
+                    {"id": "b", "type": "required_sections", "artifact": "../state.json", "sections": ["## X"]}
+                ]
+            },
+        },
+    )
+    assert any("artifact" in error for error in policies_config_errors(bad_artifact))
+
+    bad_argv = _policy_file(
+        tmp_path,
+        {
+            "schema_version": "1.0",
+            "policies": {
+                "gate_s5": [
+                    {"id": "c", "type": "command", "argv": ["rm", "-rf", "/"]}
+                ]
+            },
+        },
+    )
+    assert any("verify_commands" in error for error in policies_config_errors(bad_argv))
+
+
+def test_sta06_command_policy_passes_run_root_and_cwd(tmp_path, monkeypatch):
+    from factory.policies import evaluate_policies
+
+    run_root = tmp_path / "run-01"
+    (run_root / "product").mkdir(parents=True)
+    path = _policy_file(
+        tmp_path,
+        {
+            "schema_version": "1.0",
+            "policies": {
+                "gate_s4": [
+                    {
+                        "id": "suite",
+                        "type": "command",
+                        "argv": ["pytest"],
+                        "cwd_relative": "product",
+                    }
+                ]
+            },
+        },
+    )
+    monkeypatch.setattr("factory.host_verify.sandbox_status", lambda: (True, ""))
+    calls = []
+
+    def fake_run(argv, run_dir, timeout=None, *, cwd=None):
+        calls.append((argv, run_dir, timeout, cwd))
+        return 0, "ok", None
+
+    monkeypatch.setattr("factory.host_verify.run_command", fake_run)
+    result = evaluate_policies(run_root, "gate_s4", path=path)
+    assert result.ok
+    argv, run_dir, _timeout, cwd = calls[0]
+    assert argv == ["pytest"]
+    assert run_dir == run_root.resolve()
+    assert cwd == (run_root / "product").resolve()
+
+
+def test_sta06_command_policy_requires_existing_cwd(tmp_path, monkeypatch):
+    from factory.policies import evaluate_policies
+
+    run_root = tmp_path / "run-01"
+    run_root.mkdir()
+    path = _policy_file(
+        tmp_path,
+        {
+            "schema_version": "1.0",
+            "policies": {
+                "gate_s4": [
+                    {
+                        "id": "suite",
+                        "type": "command",
+                        "argv": ["pytest"],
+                        "cwd_relative": "absent",
+                    }
+                ]
+            },
+        },
+    )
+    monkeypatch.setattr("factory.host_verify.sandbox_status", lambda: (True, ""))
+    result = evaluate_policies(run_root, "gate_s4", path=path)
+    assert not result.ok
+    assert any("not a directory" in failure for failure in result.failures)

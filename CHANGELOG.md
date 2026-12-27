@@ -4,6 +4,36 @@ All notable changes are recorded here. From `1.0.0` the project follows Semantic
 
 ---
 
+## [1.3.0] — 2026-12-27
+
+Закрытие независимого code review пяти батчей (`Audit/code_review_report_batch_1..5`, 78 находок).
+
+### Безопасность (SEC-01..SEC-13)
+- Закрыты обходы sandbox и `host_verify`, path traversal в плагинах и MCP, симлинк- и path-проверки в `quarantine`, строгая валидация аргументов `mcp_server`, `sha256`-контроль `root_helper`.
+- `credential_proxy`: фильтрация кастомного `auth_header`, IPv6 в `sandbox_base_url`, права сокета без `os.umask`, лимит соединений и таймауты в `proxy_bridge`/`_Server`, очистка временного каталога при ошибке старта, корректный `Content-Length` для запросов и обрыва upstream.
+- `root_helper`: stdlib `os.pidfd_open`/`signal.pidfd_send_signal` с fallback, типизированные `ctypes`-вызовы, завершение всей группы процессов при `_stop`.
+
+### Движок и верификация (ENG-01..ENG-16)
+- Запрет `veto()` на `escalated`/`blocked`, read-only `factory next`, синхронизация свежести вердиктов и `RISK_ACCEPTANCE`, кворум смешанных multi-approver гейтов, усиленный `artifact_rerecord`, сохранение JTI при ошибках, валидация графа задач и `pipeline.yaml`, `HelperError`/`sandbox_capability` в `doctor`, устранение гонки `init_run(force=True)`, проверки состояния и ролей, строгие HMAC-токены, `INV-06`.
+
+### Рантайм, цикл и адаптеры (RUN-01..RUN-16)
+- Закрыты обходы `Allowed Files` и прав ролей, drift-проверка до `promote_staging()` с rollback, исправлена сборка промптов и инструкций верификатора, `terminal` в toolset Hermes, параллельные worktree, защита путей в `ReplayExecutor`, multi-approver reject, staging, кодировки и учёт бюджета, `no_progress`, tripwire `guard.py`, `FakeExecutor`, блокировка и валидация `usage`/`evidence`/`submit`.
+
+### Состояние, политики и интеграции (STA-01..STA-18)
+- Укреплены `paths`, `journal`, `artifacts`, `config`, `state`; `backup`/`restore` под `run_lock` с сохранением прав; `policies` с отдельным `run_root`; валидация плагинов; read-only `checkpoint_state`; `gh_import`; Markdown-валидаторы; бюджет `usage_report`/`reliability`; симлинк-проверки `pinning`; `reject_task` и `check_allowed_files`; `metrics`/`compare`; атомарные `retrieval`/`knowledge`; блокировка `observability`; роли плагинов и многострочные Rust-атрибуты.
+
+### Eval, UI, CLI и CI (OPS-01..OPS-15)
+- `eval`: sandbox для `_run_checks()`, валидация seed-архивов, подсчёт тестов, `write_baseline()` без симлинков.
+- UI: CSP без inline-стилей, бинарный SSE-reader с остановкой, кэш/ETag/экспорт/фильтры/deep-link, экранирование.
+- CLI: ранняя валидация `--run-id`, `--max-steps`, `--timeout`, обязательные `--role`, `quarantine-approve` в `approval-token`.
+- Проверки: `check_text_hygiene.py`, `sync_nano_fixture.py --fix`; CI: ruff по `scripts/`, проверка boundary-скипов, sdist-проверки; Docker healthcheck и persistent volume чекпоинтов.
+
+### Проверено
+- `ruff check factory/ tests/ scripts/`, `mypy`, `node --check factory/ui/static/app.js`, `compileall`, `scripts/check_text_hygiene.py`, `scripts/sync_nano_fixture.py --check` — чисто.
+- Полный локальный `pytest` — 1141 passed, 4 skipped (1145 collected), exit 0; CI PR #48 — 13/13 проверок зелёные.
+
+---
+
 ## [1.2.1] — 2026-12-26
 
 Fix-kit пост-фикс аудита v1.2.0 (`Audit/post-fix-audit-v1-2-0.md`): укрепление read-only MCP-сервера и проверка относительных ссылок в Markdown.

@@ -32,6 +32,7 @@ from ..errors import FactoryError
 from ..paths import validate_task_id, write_bytes_nofollow
 from ..state import load_state
 from .base import ExecutionResult, Executor, RunContext, RuntimeFailure, safe_write_text
+from .guard import Fingerprint
 from .loop import _context_limit_tokens, _estimate_prompt_tokens
 from .prompt import build_prompt
 from .staging import (
@@ -232,6 +233,10 @@ class ParallelBatch:
     def ok(self) -> bool:
         return any(item.ok for item in self.outcomes)
 
+    @property
+    def all_ok(self) -> bool:
+        return all(item.ok for item in self.outcomes)
+
 
 def _force_rmtree(path: Path) -> None:
     """Remove a tree even when git marked files read-only (Windows)."""
@@ -298,6 +303,7 @@ class WorktreeWorkspace:
             "-c",
             "core.quotePath=false",
             "status",
+            "--no-renames",
             "--porcelain=v1",
             "--untracked-files=all",
         )
@@ -313,12 +319,14 @@ class WorktreeWorkspace:
                 changed.append(raw)
         return sorted(dict.fromkeys(changed))
 
-    def merge(self, task: dict[str, Any], worktree: Path, changed: list[str]) -> list[tuple[Path, bytes | None]]:
-        """Copy a task's changed files into the run after a base-hash check.
+    def merge_checks(
+        self, task: dict[str, Any], worktree: Path, changed: list[str]
+    ) -> list[tuple[Path, bytes | None, bytes | None]]:
+        """Проверка всех изменений задачи перед любой записью.
 
-        Returns backups for `rollback`.  Raises before writing anything when a
-        target changed since the seed commit: that is a conflict, and running
-        with a half-merged batch would leave state that cannot be verified.
+        Возвращает (цель, базовый хеш, текущее содержимое) на каждую
+        переменную.  Любой конфликт или выход за Allowed Files выбрасывает
+        RuntimeFailure до того, как в run_dir попаст хотя бы один байт.
         """
         allowed = [normalise_allowed(item) for item in task.get("allowed_files") or []]
         deliverable = f"tasks/{task['task_id']}/deliverable.md"
@@ -359,7 +367,15 @@ class WorktreeWorkspace:
                     f"worktree merge conflict: {normalised} changed in the run after the base commit"
                 )
             checks.append((target, base, current))
+        return checks
 
+    def apply_merge(
+        self,
+        checks: list[tuple[Path, bytes | None, bytes | None]],
+        changed: list[str],
+        worktree: Path,
+    ) -> list[tuple[Path, bytes | None]]:
+        """Переносит проверенные файлы задачи в run_dir и возвращает бэкапы."""
         backups: list[tuple[Path, bytes | None]] = []
         for relative, (target, _base, current) in zip(changed, checks, strict=False):
             rel_norm = normalise_allowed(relative)
@@ -373,6 +389,12 @@ class WorktreeWorkspace:
             elif target.exists():
                 target.unlink()
         return backups
+
+    def merge(
+        self, task: dict[str, Any], worktree: Path, changed: list[str]
+    ) -> list[tuple[Path, bytes | None]]:
+        """Проверить и перенести файлы задачи (обёртка над merge_checks/apply_merge)."""
+        return self.apply_merge(self.merge_checks(task, worktree, changed), changed, worktree)
 
     @staticmethod
     def rollback(backups: list[tuple[Path, bytes | None]]) -> None:
@@ -516,9 +538,9 @@ def run_parallel_tasks(  # noqa: C901
                 mode=str(state["mode"]),
                 prompt=prompt,
                 allowed_paths=[str(item.get("path")) for item in order.get("pending_artifacts") or []],
-                runtime_dir=run_dir / "runtime",
+                runtime_dir=worktree / "runtime",
                 control_dir=run_dir,
-                sequence=int(state["event_count"]) + index,
+                sequence=int(state["event_count"]) + index + 1,
                 extra_read_write=tuple(writable),
                 extra_staged=tuple((str(dest), str(src)) for dest, src in prepared.binds),
                 staging_dir=staging,
@@ -567,6 +589,7 @@ def run_parallel_tasks(  # noqa: C901
             )
 
         workers = max_workers or len(tasks)
+        drift_before = Fingerprint.capture(run_dir)
         with ThreadPoolExecutor(max_workers=workers) as pool:
             futures = [pool.submit(worker, task, index) for index, task in enumerate(tasks)]
             outcomes = [future.result() for future in futures]
@@ -574,14 +597,34 @@ def run_parallel_tasks(  # noqa: C901
         workspace.cleanup()
         raise
 
-    merged: list[str] = []
+    # Пока воркеры писали только в свои деревья, run_dir не должен был
+    # измениться ничем внешним — проверяем до любого слияния в прогон
+    # (RUN-11), иначе слияние закрепило бы постороннее вмешательство.
+    drift_after_workers = Fingerprint.capture(run_dir)
+    worker_drift = drift_before.drift(drift_after_workers)
+    if worker_drift:
+        workspace.cleanup()
+        raise RuntimeFailure("; ".join(worker_drift))
+
     try:
+        # Все проверки (конфликты + Allowed Files) для ВСЕЙ пачки — до любой
+        # записи в run_dir (RUN-05): одна упавшая проверка не оставляет уже
+        # закоммиченную половину пачки.
+        planned: list[tuple[TaskOutcome, list[tuple[Path, bytes | None, bytes | None]]]] = []
         for outcome in outcomes:
             if not outcome.ok:
                 continue
             task = by_id[outcome.task_id]
             worktree = worktrees[outcome.task_id]
-            backups = workspace.merge(task, worktree, outcome.changed)
+            planned.append(
+                (outcome, workspace.merge_checks(task, worktree, outcome.changed))
+            )
+
+        merged: list[str] = []
+        for outcome, checks in planned:
+            task = by_id[outcome.task_id]
+            worktree = worktrees[outcome.task_id]
+            backups = workspace.apply_merge(checks, outcome.changed, worktree)
             try:
                 current = load_state(run_dir)["tasks"][outcome.task_id]
                 if current["status"] == "pending":
@@ -600,6 +643,11 @@ def run_parallel_tasks(  # noqa: C901
                 workspace.rollback(backups)
                 raise
             merged.extend(outcome.changed)
+    except FactoryError as exc:
+        # Токены уже потрачены: outcomes едут с исключением, чтобы loop.py
+        # записал usage и при сбое слияния (RUN-05).
+        exc.outcomes = outcomes  # type: ignore[attr-defined]
+        raise
     finally:
         workspace.cleanup()
 

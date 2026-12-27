@@ -28,9 +28,15 @@ STAGING_REL = Path("runtime") / "agent" / "out"
 ROOT_DIRNAME = "_root"
 MAX_FILE_BYTES = 256 * 1024 * 1024
 IGNORED_DIR_NAMES = frozenset(
-    {"__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".git"}
+    {"__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".git",
+     "node_modules", ".venv", "target"}
 )
 IGNORED_FILE_SUFFIXES = (".pyc", ".pyo")
+
+# Предохранитель на размер партии продвижения: защита от OOM и от бесконтрольного
+# раздувания run_dir Executor'ом.
+MAX_PROMOTE_FILES = 4096
+MAX_PROMOTE_BYTES = 64 * 1024 * 1024
 
 
 @dataclass(frozen=True, slots=True)
@@ -222,7 +228,9 @@ def _copy_tree(source: Path, destination: Path) -> None:
             shutil.copyfile(source_file, target_dir / name, follow_symlinks=False)
 
 
-def prepare(plan: Sequence[StagedPath], *, run_dir: Path) -> PreparedStaging:
+def prepare(  # noqa: C901
+    plan: Sequence[StagedPath], *, run_dir: Path
+) -> PreparedStaging:
     """Copy the writable trees into staging and create their bind points."""
     run = Path(run_dir).resolve()
     prepared = PreparedStaging(plan=list(plan))
@@ -254,6 +262,22 @@ def prepare(plan: Sequence[StagedPath], *, run_dir: Path) -> PreparedStaging:
     for entry in plan:
         if entry.root:
             entry.staged.parent.mkdir(parents=True, exist_ok=True)
+            # Корневой артефакт может уже существовать в проекте (например
+            # skills-lock.json): берём его в staging, иначе promote сравнит
+            # пустоту с пустотой и файл не перенесётся при первой записи.
+            # Только обычный файл с nlink == 1: симлинк или жёсткая ссылка
+            # из project_root — это уже подмена, её не копируем (RUN-08).
+            try:
+                info = entry.target.lstat()
+            except FileNotFoundError:
+                info = None
+            if info is not None:
+                if stat.S_ISLNK(info.st_mode):
+                    raise RuntimeFailure(
+                        f"refusing a symlinked root artifact: {entry.target}"
+                    )
+                if stat.S_ISREG(info.st_mode) and info.st_nlink == 1:
+                    shutil.copyfile(entry.target, entry.staged, follow_symlinks=False)
     return prepared
 
 
@@ -392,6 +416,21 @@ def promote(plan: Sequence[StagedPath], *, run_dir: Path, project: Path) -> list
     run = Path(run_dir).resolve()
     project = Path(project).resolve()
     writes: list[tuple[Path, bytes, Path]] = []
+    file_count = 0
+    byte_total = 0
+
+    def consider(target: Path, payload: bytes, anchor: Path) -> None:
+        nonlocal file_count, byte_total
+        file_count += 1
+        byte_total += len(payload)
+        if file_count > MAX_PROMOTE_FILES or byte_total > MAX_PROMOTE_BYTES:
+            raise RuntimeFailure(
+                "партия promote слишком велика: "
+                f"{file_count} файлов / {byte_total} байт "
+                f"(лимит {MAX_PROMOTE_FILES} / {MAX_PROMOTE_BYTES})"
+            )
+        writes.append((target, payload, anchor))
+
     for entry in plan:
         staged = Path(entry.staged)
         target = Path(entry.target)
@@ -402,31 +441,88 @@ def promote(plan: Sequence[StagedPath], *, run_dir: Path, project: Path) -> list
         if entry.kind == "file":
             if not staged.exists():
                 continue
-            writes.append((target, _read_regular(staged), anchor))
+            consider(target, _read_regular(staged), anchor)
         elif entry.kind == "pattern":
             if not staged.is_dir():
                 continue
             for source in sorted(staged.iterdir()):
-                if not source.is_file() or source.is_symlink():
+                if source.is_symlink():
+                    # Симлинк под маской шаблона — попытка подмены, а не
+                    # пропуск: fail-closed.
+                    raise RuntimeFailure(f"refusing to promote a symlinked file: {source}")
+                if not source.is_file():
                     continue
                 if not fnmatch.fnmatch(source.name, entry.pattern or "*"):
                     continue
-                writes.append((target / source.name, _read_regular(source), anchor))
+                consider(target / source.name, _read_regular(source), anchor)
         else:
             if not staged.exists():
                 continue
             target_rel = tuple(target.relative_to(run).parts) if anchor == run else ()
             for relative, payload in _tree_files(staged, target_rel):
-                writes.append((target / relative, payload, anchor))
+                consider(target / relative, payload, anchor)
 
+    backups: list[tuple[Path, bytes | None]] = []
     promoted: list[Path] = []
-    for target, payload, anchor in writes:
-        if target.is_symlink():
-            raise RuntimeFailure(f"refusing to overwrite a symlink: {target}")
-        if target.is_file() and target.read_bytes() == payload:
+    try:
+        for target, payload, anchor in writes:
+            # Цепочка симлинков к цели проверяется до чтения старого содержимого,
+            # иначе подставной симлинк в родительской директории прочитается
+            # «по прямому назначению».
+            reject_symlink_chain(anchor, target)
+            if target.is_symlink():
+                raise RuntimeFailure(f"refusing to overwrite a symlink: {target}")
+            previous = target.read_bytes() if target.is_file() else None
+            if previous == payload:
+                continue
+            backups.append((target, previous))
+            _write(target, payload, anchor)
+            promoted.append(target)
+    except Exception:
+        # Откат уже записанных файлов и удаление созданных — партия не
+        # оставляет после себя битого цикла записи.
+        for target, previous in reversed(backups):
+            try:
+                if previous is None:
+                    if target.exists() and not target.is_symlink():
+                        target.unlink()
+                else:
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    write_bytes_nofollow(target, previous)
+            except OSError:
+                continue
+        raise
+
+    # Дерево Executor мог уменьшить: удаляем из целевого дерева файлы, которых
+    # больше нет в staging (за исключением защищённых путей и кэшей).
+    for entry in plan:
+        if entry.kind != "tree" or not Path(entry.staged).exists():
             continue
-        _write(target, payload, anchor)
-        promoted.append(target)
+        target = Path(entry.target)
+        target_rel = (
+            tuple(target.relative_to(run).parts) if target.is_relative_to(run) else ()
+        )
+        kept = {relative for relative, _ in _tree_files(Path(entry.staged), target_rel)}
+        if not kept:
+            # shortcut: пустой staging означает либо «executor удалил всё
+            # дерево», либо «executor писал прямо в run_dir без песочницы»
+            # (тогда staging так и остался пустым) — различать нечем, а
+            # удалять чужие файлы хуже, чем пропустить очистку дерева.
+            continue
+        if target.is_dir():
+            for current, _dirs, files in os.walk(target, followlinks=False):
+                current_path = Path(current)
+                rel_dir = current_path.relative_to(target)
+                for name in files:
+                    source_file = current_path / name
+                    if source_file.is_symlink() or Path(name).suffix in IGNORED_FILE_SUFFIXES:
+                        continue
+                    rel = rel_dir / name
+                    if rel in kept:
+                        continue
+                    if _protected_parts(target_rel, rel.parts):
+                        continue
+                    source_file.unlink()
     return promoted
 
 

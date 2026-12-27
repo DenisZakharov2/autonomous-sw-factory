@@ -18,7 +18,13 @@ def _is_populated(path: Path) -> bool:
     if path.is_symlink() or not path.exists():
         return False
     if path.is_dir():
-        return any(item.is_file() and not item.is_symlink() for item in path.rglob("*"))
+        return any(
+            item.is_file()
+            and not item.is_symlink()
+            and item.suffix not in {".pyc", ".pyo"}
+            and "__pycache__" not in item.parts
+            for item in path.rglob("*")
+        )
     return True
 
 
@@ -27,6 +33,16 @@ def _recorded_run_path(path: Path, run_dir: Path) -> str:
         return path.relative_to(run_dir.resolve()).as_posix()
     except ValueError:
         return path.as_posix()
+
+
+def _check_allowed_path(run_dir: Path, path: str) -> str:
+    """Нормализует запись Allowed Files и отказывает в цепочке симлинков."""
+    from .staging import reject_symlink_chain
+    from .worktree import normalise_allowed
+
+    normalised = normalise_allowed(path)
+    reject_symlink_chain(run_dir, run_dir / normalised)
+    return normalised
 
 
 def work_order_submit_plan(  # noqa: C901
@@ -45,8 +61,9 @@ def work_order_submit_plan(  # noqa: C901
         candidates.extend(str(item) for item in task.get("allowed_files") or [])
         plan: list[dict[str, str]] = []
         for path in dict.fromkeys(candidates):
-            if _is_populated(run_dir / path):
-                plan.append({"owner": owner, "path": path})
+            normalised = _check_allowed_path(run_dir, path)
+            if _is_populated(run_dir / normalised):
+                plan.append({"owner": owner, "path": normalised})
         return plan
     fallback_owner = str((order.get("roles") or [""])[0])
     plan = []

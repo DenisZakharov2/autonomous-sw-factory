@@ -11,6 +11,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+from ..errors import JournalError
 from ..journal import read_events, sha256_file, utc_now
 from ..paths import write_bytes_nofollow
 from ..state import load_state
@@ -33,7 +34,14 @@ class EvidenceStore:
         try:
             return int(load_state(self.run_dir)["event_count"])
         except Exception:  # noqa: BLE001 - the state may be damaged mid-run
-            return len(read_events(self.run_dir / "blackbox.jsonl"))
+            try:
+                return len(read_events(self.run_dir / "blackbox.jsonl"))
+            except (JournalError, OSError):
+                # State и журнал нечитаемы — нумеруем после уже написанных
+                # файлов доказательств, чтобы не стереть существующее.
+                if self.directory.exists():
+                    return len([p for p in self.directory.iterdir() if p.is_file()])
+                return 0
 
     def _write(self, name: str, payload: dict[str, Any]) -> Path:
         self.directory.mkdir(parents=True, exist_ok=True)
@@ -82,6 +90,20 @@ class EvidenceStore:
                 evidence.append(
                     f"artifact {item.get('path')} sha256 {str(item.get('sha256'))[:16]}"
                 )
+        # Дедуп одинаковых путей (повторная сдача отчёта) оставляет последний
+        # хеш; строки verify/state/journal не трогаем (RUN-15).
+        deduped: dict[str, str] = {}
+        for line in evidence:
+            if line.startswith("artifact "):
+                path, sep, digest = line[len("artifact ") :].partition(" sha256 ")
+                if sep:
+                    deduped[path] = digest
+        evidence = [line for line in evidence if not line.startswith("artifact ")]
+        evidence.extend(f"artifact {path} sha256 {digest}" for path, digest in deduped.items())
         if extra:
-            evidence.extend(str(line) for line in extra)
+            extra_lines = [str(line) for line in extra]
+            # `extra` — обязательная часть доказательств: резервируем под неё
+            # место, иначе срез [:16] выкинул бы её целиком.
+            room = max(0, 16 - len(extra_lines))
+            evidence = evidence[:room] + extra_lines
         return evidence[:16]

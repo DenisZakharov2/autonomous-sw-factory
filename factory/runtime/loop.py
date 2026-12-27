@@ -208,10 +208,14 @@ def _writable_entries(  # noqa: C901
         seen.add(key)
         entries.append(WritableEntry(target=resolved, kind=kind, pattern=pattern, root=root))
 
-    for spec in order.get("artifacts") or []:
+    def add_declared(raw: str, *, is_root: bool, kind: str) -> None:
+        candidate = Path(raw) if Path(raw).is_absolute() else (project if is_root else run) / raw
+        add(candidate, kind, root=is_root)
+
+    def add_spec(spec: dict[str, Any], *, is_root: bool) -> None:
         raw = str(spec.get("resolved_path") or spec.get("path") or "")
         if not raw:
-            continue
+            return
         if "{" in raw:
             if spec.get("per_pattern") and "{num}" in raw:
                 candidate = Path(raw)
@@ -223,24 +227,57 @@ def _writable_entries(  # noqa: C901
                     root=bool(spec.get("root")),
                     pattern=candidate.name.replace("{num}", "*"),
                 )
-            continue
-        is_root = bool(spec.get("root"))
-        candidate = Path(raw) if Path(raw).is_absolute() else (project if is_root else run) / raw
-        if spec.get("directory"):
-            add(candidate, "tree", root=is_root)
-        else:
-            add(candidate, "file", root=is_root)
+            return
+        add_declared(raw, is_root=is_root, kind="tree" if spec.get("directory") else "file")
 
+    next_role = str(order.get("next_role") or "")
     if task is not None and not _is_verification_order(order):
-        # A verifier reads the task's deliverable and allowed files; it must
-        # not get a writable mount for any of them.
-        for entry in task.get("allowed_files") or []:
-            raw = str(entry)
+        # Задача пишет только свой deliverable и свои Allowed Files: широкие
+        # реестровые деревья (product_src/product_tests) из order["artifacts"]
+        # для неё не открываются, иначе исполнитель задачи протащил бы в
+        # run_dir файлы вне Allowed Files и файлы чужих задач.  Явные файловые
+        # артефакты этапа всё ещё проходят через add() — включая отказ на
+        # пути верификатора, который остаётся последней линией защиты.
+        candidates = [f"tasks/{task['task_id']}/deliverable.md"]
+        candidates.extend(str(item) for item in task.get("allowed_files") or [])
+        for raw in dict.fromkeys(candidates):
+            raw = str(raw)
             candidate = Path(raw) if Path(raw).is_absolute() else run / raw
-            if raw.endswith("/") or candidate.is_dir():
-                add(candidate, "tree")
-            else:
-                add(candidate, "file")
+            add_declared(
+                raw,
+                is_root=False,
+                kind="tree" if raw.endswith("/") or candidate.is_dir() else "file",
+            )
+        for spec in order.get("artifacts") or []:
+            if spec.get("directory"):
+                continue
+            add_spec(spec, is_root=bool(spec.get("root")))
+    else:
+        # Этапный порядок монтирует только артефакты без владельца или с
+        # владельцем, который действует на этом шаге.  Корневые артефакты
+        # (skills-lock.json и т.п.) хост продвигает сам, поэтому их владелец
+        # не учитывается.
+        for spec in order.get("artifacts") or []:
+            owner = str(spec.get("owner") or "")
+            if owner not in {"", next_role} and not spec.get("root"):
+                continue
+            raw = str(spec.get("resolved_path") or spec.get("path") or "")
+            if not raw:
+                continue
+            if "{" in raw:
+                if spec.get("per_pattern") and "{num}" in raw:
+                    candidate = Path(raw)
+                    if not candidate.is_absolute():
+                        candidate = (project if spec.get("root") else run) / raw
+                    add(
+                        candidate.parent,
+                        "pattern",
+                        root=bool(spec.get("root")),
+                        pattern=candidate.name.replace("{num}", "*"),
+                    )
+                continue
+            add_declared(raw, is_root=bool(spec.get("root")),
+                         kind="tree" if spec.get("directory") else "file")
 
     if order.get("stage") == "s_in":
         # The drill writes a bundle, a worktree archive and a restore clone
@@ -502,6 +539,7 @@ def run_loop(  # noqa: C901
     steps = 0
     last_order: dict[str, Any] | None = None
     last_digest: str | None = None
+    last_progress_key: tuple[str, str, str, str] | None = None
     no_progress_strikes = 0
     log = get_logger("factory.runtime.loop")
     log.info(
@@ -571,6 +609,14 @@ def run_loop(  # noqa: C901
 
                 stage = find_stage(pipeline, "s4_build")
                 before_parallel = Fingerprint.capture(run_dir)
+                violation = ledger.budget_violation(budget, enforce)
+                if violation:
+                    path = evidence_store.write_step(
+                        step, order, {"status": "budget", "violation": violation}
+                    )
+                    stop = finish("budget", STOP, violation, stage_id)
+                    stop.evidence_path = str(path)
+                    return stop
                 try:
                     batch = run_parallel_tasks(
                         run_id,
@@ -582,6 +628,15 @@ def run_loop(  # noqa: C901
                         max_workers=parallel_tasks,
                     )
                 except FactoryError as exc:
+                    # Воркеры уже могли потратить токены: usage пишется и при
+                    # сбое слияния (RUN-05).
+                    outcomes = getattr(exc, "outcomes", None)
+                    if outcomes:
+                        _record_parallel_usage(
+                            ledger,
+                            outcomes,
+                            executor_name=getattr(executor, "name", type(executor).__name__),
+                        )
                     path = evidence_store.write_step(
                         step, order, {"status": "parallel_failed", "error": str(exc)}
                     )
@@ -642,7 +697,7 @@ def run_loop(  # noqa: C901
                     stop = finish("budget", STOP, violation, stage_id)
                     stop.evidence_path = str(path)
                     return stop
-                if not batch.ok:
+                if not batch.all_ok:
                     errors = [item.error for item in batch.outcomes if item.error]
                     return finish(
                         "parallel_failed",
@@ -695,6 +750,12 @@ def run_loop(  # noqa: C901
                     if isinstance(item, dict)
                 }
                 pending_role = [a for a in role_approvers if a not in signed]
+                # Верификатор подписывает гейт первым: иначе другой аппрувер
+                # получит VerificationError, который цикл превращает в ложный
+                # gate_reject (RUN-07).
+                if VERIFIER in pending_role:
+                    pending_role.remove(VERIFIER)
+                    pending_role.insert(0, VERIFIER)
             else:
                 pending_role = []
             if pending_role:
@@ -718,7 +779,23 @@ def run_loop(  # noqa: C901
                 result.evidence_path = str(path)
                 return result
             else:
-                approver = role_approvers[0] if role_approvers else approvers[0]
+                # Ролевые аппруверы кончились, а человеческого гейта нет:
+                # required_approvals больше числа ролей или все уже подписали.
+                # Повторный gate_approve/gate_reject здесь — ложный rejet;
+                # останавливаем цикл с gate_failed.
+                path = evidence_store.write_step(
+                    step,
+                    order,
+                    {"status": "gate_failed", "reason": "no role approvers left to sign"},
+                )
+                result = finish(
+                    "gate_failed",
+                    STOP,
+                    "нет ролевых аппруверов, которые могли бы подписать гейт",
+                    stage_id,
+                )
+                result.evidence_path = str(path)
+                return result
 
             gate_errors = verify_run(run_dir, str(stage_id), require_gate=False)
             if gate_errors:
@@ -900,6 +977,14 @@ def run_loop(  # noqa: C901
         )
         safe_write_text(context.path_in_runtime("prompt.md"), prompt)
         started = time.monotonic()
+        violation = ledger.budget_violation(budget, enforce)
+        if violation:
+            path = evidence_store.write_step(
+                step, order, {"status": "budget", "violation": violation}
+            )
+            stop = finish("budget", STOP, violation, stage_id)
+            stop.evidence_path = str(path)
+            return stop
         try:
             with record_span(
                 span_recorder,
@@ -933,17 +1018,6 @@ def run_loop(  # noqa: C901
         elapsed = time.monotonic() - started
         after = Fingerprint.capture(run_dir)
 
-        promote_note = ""
-        if result.ok:
-            try:
-                promote_staging(plan, run_dir=run_dir, project=project_root())
-            except FactoryError as exc:
-                promote_note = f"{type(exc).__name__}: {exc}"
-        try:
-            cleanup_staging(prepared, run_dir=run_dir)
-        except FactoryError as exc:
-            promote_note = promote_note or f"staging cleanup failed: {exc}"
-
         allowed_drift: set[str] = set()
         if _is_verification_order(order):
             resolved_run = run_dir.resolve()
@@ -955,6 +1029,33 @@ def run_loop(  # noqa: C901
                 except ValueError:
                     continue
         drift = before.drift(after, allowed_paths=allowed_drift)
+        if drift:
+            # Не доверяем исполнителю: после его шага_run_dir уже не тот, и
+            # переносить staging ещё рано — 먼저 стоп со статусом tampered.
+            path = evidence_store.write_step(
+                step,
+                order,
+                {
+                    "status": "tampered",
+                    "drift": drift,
+                    "stdout": (result.stdout or "")[-4000:],
+                    "stderr": (result.stderr or "")[-4000:],
+                },
+            )
+            stop = finish("tampered", STOP, "; ".join(drift), stage_id)
+            stop.evidence_path = str(path)
+            return stop
+
+        promote_note = ""
+        if result.ok:
+            try:
+                promote_staging(plan, run_dir=run_dir, project=project_root())
+            except FactoryError as exc:
+                promote_note = f"{type(exc).__name__}: {exc}"
+        try:
+            cleanup_staging(prepared, run_dir=run_dir)
+        except FactoryError as exc:
+            promote_note = promote_note or f"staging cleanup failed: {exc}"
         usage: dict[str, Any] = dict(result.usage or {})
         ledger_step = ledger.next_step()
         ledger.append(
@@ -986,20 +1087,6 @@ def run_loop(  # noqa: C901
                 step, order, {"status": "staging_rejected", "error": promote_note}
             )
             stop = finish("staging_rejected", STOP, promote_note, stage_id)
-            stop.evidence_path = str(path)
-            return stop
-        if drift:
-            path = evidence_store.write_step(
-                step,
-                order,
-                {
-                    "status": "tampered",
-                    "drift": drift,
-                    "stdout": (result.stdout or "")[-4000:],
-                    "stderr": (result.stderr or "")[-4000:],
-                },
-            )
-            stop = finish("tampered", STOP, "; ".join(drift), stage_id)
             stop.evidence_path = str(path)
             return stop
         if not result.ok:
@@ -1049,12 +1136,28 @@ def run_loop(  # noqa: C901
                     "исполнитель завершился успешно, но ни один объявленный артефакт "
                     "не появился на диске"
                 )
+        progress_key = (
+            str(stage_id),
+            str(order.get("task_id") or ""),
+            action,
+            str(order.get("next_role") or ""),
+        )
         digest = _artifact_digest(order, run_dir, task)
         stage_now = load_state(run_dir)["stage_status"].get(str(order.get("stage")))
-        if digest == last_digest and digest:
+        if (
+            progress_key == last_progress_key
+            and digest == last_digest
+            and digest
+        ):
+            # Те же объявленные артефакты того же шага не менялись два шага
+            # подряд — стадия застряла без участия человека.
             no_progress_strikes += 1
         else:
+            # Новый шаг, стадия или роль — отсчёт сбрасывается; совпадение
+            # пустого дайджеста при переходе между стадиями не считается
+            # отсутствием прогресса.
             no_progress_strikes = 0
+        last_progress_key = progress_key
         last_digest = digest
         if no_progress_strikes >= 2:
             path = evidence_store.write_step(

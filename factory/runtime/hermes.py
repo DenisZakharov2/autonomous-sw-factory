@@ -60,7 +60,7 @@ class HermesExecutor:
         parser.add_argument(
             "--executor-tools",
             default="auto",
-            help="Hermes toolsets for a step (`auto`: file, plus terminal on s4_build; `all` keeps the full set)",
+            help="Hermes toolsets for a step (`auto`: file, plus terminal on s4_build and every verify step; `all` keeps the full set)",
         )
         parser.add_argument(
             "--executor-skills",
@@ -97,17 +97,31 @@ class HermesExecutor:
         self.extra_args = tuple(extra_args)
         self.executor_user = executor_user
 
-    def toolset_for(self, stage: str | None) -> str | None:
+    def toolset_for(self, stage: str | None, *, action: str | None = None) -> str | None:
         """The narrowest toolset that can do this stage's work.
 
         `s4_build` runs the product's check command and `s_in` runs the real
         backup/restore drill (`git bundle`, `tar`, a restore clone), so both
-        keep `terminal`.  Every other stage produces Markdown/JSON, which the
+        keep `terminal`.  Every verification step (`action == "verify"`) also
+        needs `terminal` — the verifier runs `factory verify` and the stage's
+        check commands.  Every other stage produces Markdown/JSON, which the
         `file` toolset covers; loading web, browser, delegation and image
         schemas there costs tokens without changing the artifact.
         """
+        if self.toolset and self.toolset.strip().lower() == "all":
+            return None
         if self.toolset and self.toolset.strip().lower() == "auto":
-            return "file,terminal" if stage in {"s4_build", "s_in"} else "file"
+            verify_stages = {
+                "s_in",
+                "s4_build",
+                "s5_acceptance",
+                "s6_security",
+                "s7_release",
+                "s8_docs",
+            }
+            if action == "verify" or stage in verify_stages:
+                return "file,terminal"
+            return "file"
         return self.toolset
 
     def command(
@@ -122,6 +136,7 @@ class HermesExecutor:
         staged: tuple[tuple[str, str], ...] = (),
         credential_proxy: CredentialProxy | None = None,
         prompt_file: Path | None = None,
+        action: str | None = None,
     ) -> list[str]:
         if prompt_file is None:
             prompt_file = _write_prompt_file(run_dir, prompt, seq)
@@ -140,7 +155,7 @@ class HermesExecutor:
             cmd.extend(["-m", self.model])
         if self.reasoning:
             cmd.extend(["--reasoning", self.reasoning])
-        toolset = self.toolset_for(stage)
+        toolset = self.toolset_for(stage, action=action)
         if toolset:
             cmd.extend(["-t", toolset])
         if self.skills is not None:
@@ -177,7 +192,9 @@ class HermesExecutor:
             return f"\nfailed to stop executor process: {stop_exc}"
         return ""
 
-    def execute(self, _order: dict[str, Any], context: RunContext) -> ExecutionResult:
+    def execute(  # noqa: C901
+        self, _order: dict[str, Any], context: RunContext
+    ) -> ExecutionResult:
         transcript = context.path_in_runtime()
         prompt_file = context.path_in_runtime("prompt.md")
         safe_write_text(prompt_file, context.prompt)
@@ -212,12 +229,23 @@ class HermesExecutor:
                 seq=context.sequence or context.step,
                 credential_proxy=proxy,
                 prompt_file=prompt_file,
+                action=_order.get("action"),
             )
         except Exception:
             if proxy is not None:
                 proxy.stop()
             raise
-        env = sandbox_env()
+        if self.sandbox:
+            env = sandbox_env()
+        else:
+            # Без песочницы ключи провайдеров в окружении не вырезаются:
+            # это ответственность ОС. Runtime только не подсовывает свои
+            # контрольные переменные.
+            env = os.environ.copy()
+            env.pop("PYTHONPATH", None)
+            for key in list(env):
+                if key.startswith("FACTORY_"):
+                    env.pop(key, None)
         if proxy is not None:
             env.update(proxy.environment())
         started = time.monotonic()
@@ -228,6 +256,8 @@ class HermesExecutor:
                 env=env,
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 timeout=self.timeout,
                 check=False,
             )
@@ -274,7 +304,9 @@ class HermesExecutor:
         tokens = usage_raw.get("total_tokens")
         usage = {
             "seconds": round(elapsed, 3),
-            "tokens_total": int(tokens) if isinstance(tokens, (int, float)) else None,
+            "tokens_total": int(tokens)
+            if isinstance(tokens, (int, float)) and not isinstance(tokens, bool)
+            else None,
             "tokens_in": usage_raw.get("input_tokens"),
             "tokens_out": usage_raw.get("output_tokens"),
             "cache_read": usage_raw.get("cache_read_tokens"),

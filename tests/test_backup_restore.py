@@ -55,8 +55,10 @@ def test_backup_restore_roundtrip(runs, tmp_path, monkeypatch):
     result = restore_bundle(bundle, root=other)
     assert result["files"] > 20
     restored = other / "nano-todo"
-    for name in ("state.json", "blackbox.jsonl", "blackbox.lock"):
+    for name in ("state.json", "blackbox.jsonl"):
         assert (restored / name).read_bytes() == (runs / "nano-todo" / name).read_bytes()
+    # A runtime lock is recreated by the next writer, never restored from a bundle.
+    assert not (restored / "blackbox.lock").exists()
     assert verify_chain(restored / "blackbox.jsonl", restored / "state.json") == []
 
 

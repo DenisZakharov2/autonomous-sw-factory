@@ -1,0 +1,108 @@
+"""Audit batch 4 regressions (STA-05..STA-18, excluding closed phase-1 items)."""
+from __future__ import annotations
+
+import contextlib
+import json
+import os
+import shutil
+import tarfile
+from pathlib import Path
+
+import pytest
+
+from factory import backup
+from factory.backup import (
+    MANIFEST,
+    PAYLOAD,
+    SIGNATURE,
+    create_backup,
+    restore_bundle,
+    verify_bundle,
+)
+from factory.errors import RunError
+
+ROOT = Path(__file__).resolve().parent.parent
+EXAMPLE = ROOT / "examples" / "nano-todo"
+KEY = "z" * 32
+
+
+@pytest.fixture()
+def runs(tmp_path, monkeypatch):
+    base = tmp_path / "runs"
+    base.mkdir()
+    monkeypatch.setenv("FACTORY_RUNS_ROOT", str(base))
+    monkeypatch.setenv("FACTORY_BACKUP_KEY", KEY)
+    run = base / "nano-todo"
+    shutil.copytree(EXAMPLE, run)
+    return base
+
+
+def test_sta05_backup_keeps_idea_constraints_modes_and_skips_lock(runs, tmp_path):
+    run = runs / "nano-todo"
+    (run / "idea.md").write_text("# Идея\n", encoding="utf-8")
+    (run / "constraints.md").write_text("# Ограничения\n", encoding="utf-8")
+    script = run / "artifacts" / "run.sh"
+    script.parent.mkdir(exist_ok=True)
+    script.write_text("#!/bin/sh\necho ok\n", encoding="utf-8")
+    script.chmod(0o755)
+    (run / "blackbox.lock").write_text("", encoding="utf-8")
+
+    bundle_dir = tmp_path / "bundle"
+    create_backup("nano-todo", bundle_dir, root=runs)
+    with tarfile.open(bundle_dir / PAYLOAD, "r:gz") as tar:
+        names = {member.name for member in tar.getmembers()}
+    assert "idea.md" in names
+    assert "constraints.md" in names
+    assert "blackbox.lock" not in names
+
+    restored_root = tmp_path / "restored"
+    restored_root.mkdir()
+    restore_bundle(bundle_dir, root=restored_root)
+    restored = restored_root / "nano-todo"
+    assert (restored / "idea.md").read_text(encoding="utf-8") == "# Идея\n"
+    assert (restored / "constraints.md").read_text(encoding="utf-8") == "# Ограничения\n"
+    assert restored.joinpath("artifacts", "run.sh").stat().st_mode & 0o777 == 0o755
+    assert not (restored / "blackbox.lock").exists()
+
+
+def test_sta05_backup_holds_the_run_lock(runs, tmp_path, monkeypatch):
+    entered: list[Path] = []
+
+    @contextlib.contextmanager
+    def fake_lock(path):
+        entered.append(Path(path))
+        yield
+
+    monkeypatch.setattr(backup, "run_lock", fake_lock)
+    create_backup("nano-todo", tmp_path / "locked", root=runs)
+    assert entered == [runs / "nano-todo"]
+
+
+def test_sta05_verify_bundle_rejects_file_count_mismatch(runs, tmp_path):
+    bundle_dir = tmp_path / "bundle"
+    create_backup("nano-todo", bundle_dir, root=runs)
+    manifest = json.loads((bundle_dir / MANIFEST).read_text(encoding="utf-8"))
+    manifest["file_count"] += 1
+    (bundle_dir / MANIFEST).write_text(
+        json.dumps(manifest, indent=2, ensure_ascii=False, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+    (bundle_dir / SIGNATURE).write_text(
+        backup._signature(KEY.encode("utf-8"), manifest) + "\n", encoding="utf-8"
+    )
+    with pytest.raises(RunError, match="file_count"):
+        verify_bundle(bundle_dir)
+
+
+def test_sta05_verify_bundle_rejects_symlinked_bundle_files(runs, tmp_path):
+    bundle_dir = tmp_path / "bundle"
+    create_backup("nano-todo", bundle_dir, root=runs)
+    outside = tmp_path / "outside"
+    outside.write_text("x", encoding="utf-8")
+    (bundle_dir / SIGNATURE).unlink()
+    try:
+        (bundle_dir / SIGNATURE).symlink_to(outside)
+    except OSError:
+        pytest.skip("symlinks unavailable")
+    with pytest.raises(RunError, match="symlink"):
+        verify_bundle(bundle_dir)

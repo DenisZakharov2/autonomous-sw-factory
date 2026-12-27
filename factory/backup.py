@@ -28,7 +28,7 @@ from typing import Any
 from . import __version__
 from .checkpoint import _refuse_key_inside_run, key_id, load_key
 from .errors import RunError
-from .journal import canonical_json, verify_chain
+from .journal import canonical_json, run_lock, verify_chain
 from .paths import ensure_within, run_dir, validate_run_id
 
 FORMAT = "factory-backup-v1"
@@ -39,8 +39,9 @@ PAYLOAD = "payload.tar.gz"
 INCLUDED_GLOBS = (
     "state.json",
     "blackbox.jsonl",
-    "blackbox.lock",
     "checkpoint.json",
+    "idea.md",
+    "constraints.md",
     "artifacts",
     "tasks",
     "product",
@@ -201,9 +202,6 @@ def create_backup(
     run_path = run_dir(run_id, root)
     if not run_path.is_dir():
         raise RunError(f"run not found: {run_id} ({run_path})")
-    errors = verify_chain(run_path / "blackbox.jsonl", run_path / "state.json")
-    if errors:
-        raise RunError("refusing to back up a broken journal: " + "; ".join(errors[:3]))
     _refuse_key_inside_run(run_path, key_file)
     secret = key if key is not None else load_backup_key(key_file)
     target = Path(output).expanduser().resolve()
@@ -211,36 +209,42 @@ def create_backup(
         raise RunError(f"backup output already exists: {target}")
     target.parent.mkdir(parents=True, exist_ok=True)
 
-    roots = _included_roots(run_path)
-    files = _collect(run_path, roots)
-    if not files:
-        raise RunError(f"run {run_id} has no files to back up")
-    manifest = {
-        "format": FORMAT,
-        "run_id": validate_run_id(run_id),
-        "factory_version": __version__,
-        "created_at": utc_now(),
-        "creator": f"{getpass.getuser()}@{socket.gethostname()}",
-        "included_globs": list(roots),
-        "excluded_globs": list(EXCLUDED_GLOBS),
-        "file_count": len(files),
-        "payload_sha256": "",
-    }
-    staging = Path(tempfile.mkdtemp(prefix=f".{run_id}-backup-", dir=target.parent))
-    try:
-        payload = staging / PAYLOAD
-        _write_payload(payload, run_path, files)
-        manifest["payload_sha256"] = _sha256(payload)
-        (staging / MANIFEST).write_text(
-            json.dumps(manifest, indent=2, ensure_ascii=False, sort_keys=True) + "\n",
-            encoding="utf-8",
-        )
-        (staging / SIGNATURE).write_text(_signature(secret, manifest) + "\n", encoding="utf-8")
-        os.chmod(staging / SIGNATURE, 0o600)
-        staging.rename(target)
-    except BaseException:
-        shutil.rmtree(staging, ignore_errors=True)
-        raise
+    # Hold the run lock from verifying the chain through writing the payload:
+    # state.json and blackbox.jsonl must come from one transaction snapshot.
+    with run_lock(run_path):
+        errors = verify_chain(run_path / "blackbox.jsonl", run_path / "state.json")
+        if errors:
+            raise RunError("refusing to back up a broken journal: " + "; ".join(errors[:3]))
+        roots = _included_roots(run_path)
+        files = _collect(run_path, roots)
+        if not files:
+            raise RunError(f"run {run_id} has no files to back up")
+        manifest = {
+            "format": FORMAT,
+            "run_id": validate_run_id(run_id),
+            "factory_version": __version__,
+            "created_at": utc_now(),
+            "creator": f"{getpass.getuser()}@{socket.gethostname()}",
+            "included_globs": list(roots),
+            "excluded_globs": list(EXCLUDED_GLOBS),
+            "file_count": len(files),
+            "payload_sha256": "",
+        }
+        staging = Path(tempfile.mkdtemp(prefix=f".{run_id}-backup-", dir=target.parent))
+        try:
+            payload = staging / PAYLOAD
+            _write_payload(payload, run_path, files)
+            manifest["payload_sha256"] = _sha256(payload)
+            (staging / MANIFEST).write_text(
+                json.dumps(manifest, indent=2, ensure_ascii=False, sort_keys=True) + "\n",
+                encoding="utf-8",
+            )
+            (staging / SIGNATURE).write_text(_signature(secret, manifest) + "\n", encoding="utf-8")
+            os.chmod(staging / SIGNATURE, 0o600)
+            staging.rename(target)
+        except BaseException:
+            shutil.rmtree(staging, ignore_errors=True)
+            raise
     return {
         "bundle": str(target),
         "run_id": run_id,
@@ -257,15 +261,21 @@ def verify_bundle(  # noqa: C901
     key_file: Path | None = None,
 ) -> dict[str, Any]:
     """Validate a bundle and return its manifest, or raise ``RunError``."""
-    base = Path(bundle).expanduser().resolve()
+    raw_bundle = Path(bundle).expanduser()
+    if raw_bundle.is_symlink():
+        raise RunError(f"backup bundle must not be a symlink: {raw_bundle}")
+    base = raw_bundle.resolve()
     if not base.is_dir():
         raise RunError(f"backup bundle not found: {base}")
     for name in (MANIFEST, SIGNATURE, PAYLOAD):
-        if not (base / name).is_file():
+        artifact = base / name
+        if artifact.is_symlink():
+            raise RunError(f"backup bundle file must not be a symlink: {name}")
+        if not artifact.is_file():
             raise RunError(f"backup bundle is missing {name}: {base}")
     try:
         manifest = json.loads((base / MANIFEST).read_text(encoding="utf-8"))
-    except json.JSONDecodeError as exc:
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise RunError(f"backup manifest is not valid JSON: {exc}") from exc
     if not isinstance(manifest, dict) or manifest.get("format") != FORMAT:
         raise RunError(f"unsupported backup format: {manifest.get('format')!r}")
@@ -288,6 +298,7 @@ def verify_bundle(  # noqa: C901
     max_member_bytes = 256 * 1024 * 1024
     max_total_bytes = 2 * 1024 * 1024 * 1024
     total_bytes = 0
+    file_count = 0
     with tarfile.open(base / PAYLOAD, "r:gz") as tar:
         names: set[str] = set()
         for member in tar.getmembers():
@@ -304,9 +315,99 @@ def verify_bundle(  # noqa: C901
             if total_bytes > max_total_bytes:
                 raise RunError(f"backup payload exceeds total extracted size limit ({max_total_bytes} bytes)")
             names.add(name)
+            if member.isfile():
+                file_count += 1
             if len(names) > max_files:
                 raise RunError(f"backup payload exceeds member count limit ({max_files})")
+    declared = manifest.get("file_count")
+    if isinstance(declared, bool) or not isinstance(declared, int) or declared != file_count:
+        raise RunError(
+            f"backup manifest file_count {declared!r} does not match payload ({file_count})"
+        )
     return manifest
+
+
+def _copy_payload_verified(source: Path, destination: Path, expected_sha256: str) -> None:
+    """Copy the payload through one no-follow descriptor, hashing the same bytes."""
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        descriptor = os.open(source, flags)
+    except OSError as exc:
+        raise RunError(f"cannot open backup payload: {exc}") from exc
+    digest = hashlib.sha256()
+    try:
+        with os.fdopen(descriptor, "rb") as stream, destination.open("wb") as out:
+            for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                digest.update(chunk)
+                out.write(chunk)
+    except OSError as exc:
+        raise RunError(f"cannot read backup payload: {exc}") from exc
+    if not hmac.compare_digest(digest.hexdigest(), expected_sha256):
+        raise RunError("backup payload hash does not match its manifest")
+
+
+def _extract_payload(payload: Path, staging: Path, manifest: dict[str, Any]) -> None:  # noqa: C901
+    """Extract a private, hash-checked payload copy into staging with 0644/0755 modes."""
+    max_files = 20_000
+    max_member_bytes = 256 * 1024 * 1024
+    max_total_bytes = 2 * 1024 * 1024 * 1024
+    total_bytes = 0
+    file_count = 0
+    names: set[str] = set()
+    with tarfile.open(payload, "r:gz") as tar:
+        for member in tar.getmembers():
+            name = member.name
+            if not name or name.startswith("/") or "\\" in name or ".." in name.split("/"):
+                raise RunError(f"unsafe path in backup payload: {name!r}")
+            if not (member.isfile() or member.isdir()):
+                raise RunError(f"unsafe member type in backup payload: {name!r}")
+            if name in names:
+                raise RunError(f"duplicate member in backup payload: {name!r}")
+            if member.size < 0 or member.size > max_member_bytes:
+                raise RunError(f"backup member exceeds size limit ({max_member_bytes} bytes): {name!r}")
+            total_bytes += member.size
+            if total_bytes > max_total_bytes:
+                raise RunError(f"backup payload exceeds total extracted size limit ({max_total_bytes} bytes)")
+            names.add(name)
+            if len(names) > max_files:
+                raise RunError(f"backup payload exceeds member count limit ({max_files})")
+            path = ensure_within(staging / name, staging)
+            if member.isdir():
+                path.mkdir(parents=True, exist_ok=True)
+                continue
+            file_count += 1
+            path.parent.mkdir(parents=True, exist_ok=True)
+            source = tar.extractfile(member)
+            if source is None:
+                raise RunError(f"cannot read backup member: {member.name}")
+            mode = 0o755 if member.mode & 0o111 else 0o644
+            flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+            try:
+                descriptor = os.open(path, flags, mode)
+            except OSError as exc:
+                raise RunError(f"cannot create restored file {name!r}: {exc}") from exc
+            try:
+                os.fchmod(descriptor, mode)
+                with os.fdopen(descriptor, "wb") as out, source:
+                    descriptor = -1
+                    member_bytes = 0
+                    while True:
+                        chunk = source.read(65536)
+                        if not chunk:
+                            break
+                        member_bytes += len(chunk)
+                        if member_bytes > max_member_bytes:
+                            raise RunError(f"backup member exceeds size limit at {name!r}")
+                        out.write(chunk)
+            except OSError as exc:
+                if descriptor >= 0:
+                    os.close(descriptor)
+                raise RunError(f"cannot restore backup member {name!r}: {exc}") from exc
+    declared = manifest.get("file_count")
+    if isinstance(declared, bool) or not isinstance(declared, int) or declared != file_count:
+        raise RunError(
+            f"backup manifest file_count {declared!r} does not match extracted files ({file_count})"
+        )
 
 
 def restore_bundle(  # noqa: C901
@@ -327,57 +428,52 @@ def restore_bundle(  # noqa: C901
             f"backup is for run {source_id!r}, not {target_id!r}; "
             "restore under the original run id"
         )
-    base = runs = run_dir(target_id, root).parent
-    target = runs / target_id
+    raw_source = Path(bundle).expanduser()
+    if raw_source.is_symlink():
+        raise RunError(f"backup bundle must not be a symlink: {raw_source}")
+    base = run_dir(target_id, root).parent
+    target = base / target_id
     _refuse_key_inside_run(target, key_file)
+    if target.exists() and not force:
+        raise RunError(
+            f"run {target_id} already exists; pass --force to archive it before restoring"
+        )
+    base.mkdir(parents=True, exist_ok=True)
+    staging = Path(tempfile.mkdtemp(prefix=f".{target_id}-restore-", dir=base))
     archived: str | None = None
-    if target.exists():
-        if not force:
-            raise RunError(
-                f"run {target_id} already exists; pass --force to archive it before restoring"
-            )
-        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-        archive = base / ".archive" / f"{target_id}-{stamp}"
-        archive.parent.mkdir(parents=True, exist_ok=True)
-        if archive.exists():
-            raise RunError(f"archive target already exists: {archive}")
-        shutil.move(str(target), str(archive))
-        archived = str(archive)
-
-    payload = Path(bundle).expanduser().resolve() / PAYLOAD
     try:
-        with tarfile.open(payload, "r:gz") as tar:
-            max_member_bytes = 256 * 1024 * 1024
-            max_total_bytes = 2 * 1024 * 1024 * 1024
-            extracted_bytes = 0
-            for member in tar.getmembers():
-                path = ensure_within(target / member.name, target)
-                if member.isdir():
-                    path.mkdir(parents=True, exist_ok=True)
-                    continue
-                path.parent.mkdir(parents=True, exist_ok=True)
-                source = tar.extractfile(member)
-                if source is None:
-                    raise RunError(f"cannot read backup member: {member.name}")
-                member_bytes = 0
-                with source, path.open("wb") as out:
-                    while True:
-                        chunk = source.read(65536)
-                        if not chunk:
-                            break
-                        member_bytes += len(chunk)
-                        extracted_bytes += len(chunk)
-                        if member_bytes > max_member_bytes or extracted_bytes > max_total_bytes:
-                            raise RunError(f"backup extraction exceeded size limit at {member.name!r}")
-                        out.write(chunk)
-        errors = verify_chain(target / "blackbox.jsonl", target / "state.json")
+        staged_payload = staging / ".payload.tar.gz"
+        _copy_payload_verified(
+            raw_source.resolve() / PAYLOAD, staged_payload, str(manifest["payload_sha256"])
+        )
+        run_staging = staging / "run"
+        run_staging.mkdir()
+        _extract_payload(staged_payload, run_staging, manifest)
+        staged_payload.unlink()
+        errors = verify_chain(run_staging / "blackbox.jsonl", run_staging / "state.json")
         if errors:
             raise RunError("restored journal does not verify: " + "; ".join(errors[:3]))
+        if target.exists():
+            stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+            archive = base / ".archive" / f"{target_id}-{stamp}"
+            archive.parent.mkdir(parents=True, exist_ok=True)
+            if archive.exists():
+                raise RunError(f"archive target already exists: {archive}")
+            shutil.move(str(target), str(archive))
+            archived = str(archive)
+        try:
+            os.rename(run_staging, target)
+        except OSError as exc:
+            if archived:
+                shutil.move(archived, str(target))
+                archived = None
+            raise RunError(f"cannot install restored run: {exc}") from exc
     except BaseException:
-        shutil.rmtree(target, ignore_errors=True)
-        if archived:
-            shutil.move(str(archived), str(target))
+        if archived and not target.exists():
+            shutil.move(archived, str(target))
         raise
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
     return {
         "run_id": target_id,
         "restored_to": str(target),

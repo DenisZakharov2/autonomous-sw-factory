@@ -257,11 +257,19 @@ def verify_lock(
     root = (skills_root or path.parent).resolve()
     for entry in data.get("skills", []):
         rel = Path(str(entry.get("path", "")))
+        if rel.is_absolute() or ".." in rel.parts:
+            errors.append(
+                f"{entry.get('name')}: path must stay inside the skills root: {rel}"
+            )
+            continue
         if _has_symlink_component(root, rel):
             errors.append(f"{entry.get('name')}: symlink forbidden in skill path: {rel}")
             continue
         candidate = (root / rel).resolve()
-        if root not in candidate.parents and candidate != root:
+        if candidate == root:
+            errors.append(f"{entry.get('name')}: path must name a skill directory, not the skills root")
+            continue
+        if root not in candidate.parents:
             errors.append(f"{entry.get('name')}: path escapes skills root")
             continue
         if not candidate.exists():
@@ -338,6 +346,12 @@ def quarantine_skill(
     skill_dir = Path(skill_dir)
     if skill_dir.is_symlink() or _has_symlink_component(skill_dir.parent, Path(skill_dir.name)):
         raise QuarantineError(f"symlink forbidden in skill directory: {skill_dir}")
+    lock_root = lock_path.parent.resolve()
+    resolved_skill = skill_dir.resolve()
+    if resolved_skill == lock_root or not resolved_skill.is_relative_to(lock_root):
+        raise QuarantineError(
+            f"skill directory must be a subdirectory of the lock root {lock_root}: {skill_dir}"
+        )
     validate_approved_by(approved_by)
     exit_code, result, _ = scan_skill(
         skill_dir, scanner=scanner, min_coverage=min_coverage, no_llm=no_llm, runner=runner

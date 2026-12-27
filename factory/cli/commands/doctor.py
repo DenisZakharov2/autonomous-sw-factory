@@ -4,7 +4,6 @@ from __future__ import annotations
 import argparse
 import re
 
-from ... import __version__
 from ...config import PACKAGE_ROOT, project_root
 from ...verify import doctor_report
 from ..common import _json_envelope, _print_json
@@ -20,9 +19,8 @@ def collect_doctor_report(*, strict: bool = False, strict_lock: bool = False) ->
     pkg_repo = PACKAGE_ROOT.parent
     if project == pkg_repo and (project / "pyproject.toml").exists():
         version_file = project / "VERSION"
-        if version_file.exists() and version_file.read_text(encoding="utf-8").strip() != __version__:
-            errors.append("VERSION does not match factory.__version__")
-        # When using dynamic version from VERSION file, pyproject.toml has a placeholder
+        # VERSION vs package version is INV-07 in doctor_report(); here only
+        # the repository's own pyproject.toml and LICENSE are checked.
         # Read the actual version from VERSION file for comparison
         if version_file.exists():
             actual_version = version_file.read_text(encoding="utf-8").strip()

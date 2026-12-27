@@ -23,13 +23,14 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from ..config import load_pipeline
+from ..config import PACKAGE_ROOT, load_pipeline
 from ..engine import status_summary
 from ..errors import FactoryError, RunError
 from ..journal import EVENT_TYPES, VERDICTS, read_events, verify_chain
 from ..metrics import compute_metrics
 from ..paths import run_dir as safe_run_dir
 from ..paths import runs_root as default_runs_root
+from ..plugins import plugins_fingerprint
 from ..reliability import budget_block, reliability_check
 from ..state import load_state
 from ..trace import build_matrix
@@ -81,6 +82,14 @@ def clear_cache() -> None:
         _cache.clear()
 
 
+def _cache_put(key: str, signature: Any, value: Any) -> None:
+    with _cache_lock:
+        _cache[key] = (signature, value)
+        _cache.move_to_end(key)
+        while len(_cache) > _CACHE_MAX_SIZE:
+            _cache.popitem(last=False)
+
+
 def _cached(key: str, signature: Any, produce: Callable[[], Any]) -> Any:
     with _cache_lock:
         hit = _cache.get(key)
@@ -88,32 +97,37 @@ def _cached(key: str, signature: Any, produce: Callable[[], Any]) -> Any:
             _cache.move_to_end(key)
             return hit[1]
     value = produce()
-    with _cache_lock:
-        _cache[key] = (signature, value)
-        _cache.move_to_end(key)
-        while len(_cache) > _CACHE_MAX_SIZE:
-            _cache.popitem(last=False)
+    _cache_put(key, signature, value)
     return value
 
 
-def _stamp(path: Path) -> tuple[int, int] | None:
+def _stamp(path: Path) -> tuple[int, int, int] | None:
     try:
         stat = path.stat()
     except OSError:
         return None
-    return (stat.st_mtime_ns, stat.st_size)
+    return (stat.st_mtime_ns, stat.st_size, stat.st_ino)
 
 
 def _pipeline() -> dict[str, Any]:
     # load_pipeline validates the whole file against its schema on every call
-    # (65 ms warm); it is a package asset that cannot change under a server.
-    return _cached("pipeline", "package", load_pipeline)
+    # (65 ms warm); the file is a package asset, and its stamp keeps a plugin
+    # or pipeline edit from serving a stale cached copy.
+    path = PACKAGE_ROOT / "pipeline.yaml"
+    return _cached(
+        f"pipeline:{path}",
+        (_stamp(path), plugins_fingerprint()),
+        load_pipeline,
+    )
 
 
 def project_title(run_path: Path) -> str:
     """First line of `idea.md`, at most 120 characters; the run id without it."""
+    idea = run_path / "idea.md"
+    if idea.is_symlink():
+        return run_path.name
     try:
-        text = (run_path / "idea.md").read_text(encoding="utf-8")
+        text = idea.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):
         return run_path.name
     for line in text.splitlines():
@@ -288,9 +302,9 @@ def _timeseries(run_path: Path, metrics: list[str], bucket: str) -> dict[str, An
             order_seen: dict[int, set[str]] = {}
             for record in usage_records:
                 rec_stage = record.get("stage")
-                if not rec_stage:
+                if rec_stage not in stage_order:
                     continue
-                order_value = stage_order.get(str(rec_stage), 0)
+                order_value = stage_order[rec_stage]
                 totals = order_totals.setdefault(order_value, {})
                 present = order_seen.setdefault(order_value, set())
                 for metric, field in fields.items():
@@ -301,7 +315,7 @@ def _timeseries(run_path: Path, metrics: list[str], bucket: str) -> dict[str, An
             cumulative: dict[int, dict[str, int | float | None]] = {}
             running: dict[str, int | float] = {}
             seen: set[str] = set()
-            for order_value in sorted(set(stage_order.values()) | {0}):
+            for order_value in sorted(stage_order.values()):
                 for metric in fields:
                     if metric in order_seen.get(order_value, set()):
                         running[metric] = running.get(metric, 0) + order_totals[order_value].get(metric, 0)
@@ -309,28 +323,31 @@ def _timeseries(run_path: Path, metrics: list[str], bucket: str) -> dict[str, An
                 cumulative[order_value] = {
                     metric: running[metric] if metric in seen else None for metric in fields
                 }
-            # One point per event, using event timestamp
+            # One point per event, using event timestamp.  Events outside the
+            # pipeline (INIT has stage "init") are not folded into s_in, which
+            # also has order 0: their value stays unmeasured (None).
             for event in events:
                 ts = event.get("timestamp_utc")
                 stage = event.get("stage")
+                order_value = stage_order.get(str(stage)) if stage is not None else None
                 for metric in metrics:
                     if metric not in fields:
                         continue
-                    if not stage:
-                        value: int | float | None = 0
+                    if order_value is None:
+                        value: int | float | None = None
                     else:
-                        value = cumulative.get(stage_order.get(str(stage), 0), {}).get(metric)
-                    if value is None:
-                        value = 0
+                        value = cumulative.get(order_value, {}).get(metric)
                     points.append({"t": ts, "stage": stage, "metric": metric, "value": value})
 
         elif bucket == "stage":
             # One point per stage transition, using first event timestamp for stage
+            pipeline = _pipeline()
+            stage_order_ids = {s["id"] for s in pipeline["stages"]}
             stage_first_ts: dict[str, str] = {}
             stage_order: list[str] = []
             for event in events:
                 stage = event.get("stage")
-                if stage and stage not in stage_first_ts:
+                if stage and stage in stage_order_ids and stage not in stage_first_ts:
                     stage_first_ts[stage] = event.get("timestamp_utc")
                     stage_order.append(stage)
 
@@ -339,15 +356,14 @@ def _timeseries(run_path: Path, metrics: list[str], bucket: str) -> dict[str, An
                 for metric in metrics:
                     value = None
                     if metric == "tokens":
-                        value = _usage_for_stage(usage_records, stage, "tokens_total") or 0
+                        value = _usage_for_stage(usage_records, stage, "tokens_total")
                     elif metric == "seconds":
-                        value = _usage_for_stage(usage_records, stage, "seconds") or 0.0
+                        value = _usage_for_stage(usage_records, stage, "seconds")
                     elif metric == "usd":
-                        value = _usage_for_stage(usage_records, stage, "usd") or 0.0
+                        value = _usage_for_stage(usage_records, stage, "usd")
                     elif metric == "api_calls":
-                        value = _usage_for_stage(usage_records, stage, "api_calls") or 0
-                    if value is not None:
-                        points.append({"t": ts, "stage": stage, "metric": metric, "value": value})
+                        value = _usage_for_stage(usage_records, stage, "api_calls")
+                    points.append({"t": ts, "stage": stage, "metric": metric, "value": value})
 
         elif bucket == "minute":
             # Bucket events by minute, using usage timestamps
@@ -472,21 +488,21 @@ def read_events_from(path: Path, offset: int) -> tuple[list[dict[str, Any]], int
     size = path.stat().st_size
     if offset > size:
         offset = 0
-    with path.open("r", encoding="utf-8") as handle:
+    with path.open("rb") as handle:
         handle.seek(offset)
         while True:
             position = handle.tell()
             line = handle.readline()
             if not line:
                 break
-            if not line.endswith("\n"):
+            if not line.endswith(b"\n"):
                 handle.seek(position)
                 break
             if not line.strip():
                 continue
             try:
-                event = json.loads(line)
-            except json.JSONDecodeError as exc:
+                event = json.loads(line.decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError) as exc:
                 raise FactoryError(f"{path}: invalid JSON at byte {position}: {exc}") from exc
             if isinstance(event, dict):
                 events.append(event)
@@ -541,9 +557,13 @@ def _state(run_path: Path) -> dict[str, Any]:
     return _cached(f"state:{run_path}", _stamp(run_path / "state.json"), lambda: load_state(run_path))
 
 
-def _tail(run_path: Path) -> list[dict[str, Any]]:
+def _tail(run_path: Path, limit: int = TAIL_LIMIT) -> list[dict[str, Any]]:
     journal = run_path / "blackbox.jsonl"
-    return _cached(f"tail:{run_path}", _stamp(journal), lambda: tail_events(journal, TAIL_LIMIT))
+    return _cached(
+        f"tail:{run_path}:{limit}",
+        _stamp(journal),
+        lambda: tail_events(journal, limit),
+    )
 
 
 def _status(run_id: str, run_path: Path) -> dict[str, Any]:
@@ -639,7 +659,6 @@ def _chain_cache(run_path: Path) -> dict[str, Any] | None:
         return None
     return hit[1]
 
-
 def chain_report(run_id: str, root: str | Path | None = None, refresh: bool = False) -> dict[str, Any]:
     """`verify_chain` on demand (1.8 ms per event), cached by journal `(mtime, size)`."""
     run_path = _run_path(run_id, root)
@@ -665,9 +684,24 @@ def chain_report(run_id: str, root: str | Path | None = None, refresh: bool = Fa
         "seqs": sorted(set(seqs)),
         "checked_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }
-    with _cache_lock:
-        _cache[key] = (signature, report)
+    _cache_put(key, signature, report)
     return report
+
+
+def _delta(a_val: Any, b_val: Any) -> dict[str, Any] | None:
+    if a_val is None and b_val is None:
+        return None
+    if a_val is None:
+        return {"a": None, "b": b_val, "delta": None, "delta_pct": None}
+    if b_val is None:
+        return {"a": a_val, "b": None, "delta": None, "delta_pct": None}
+    if _number(a_val) is not None and _number(b_val) is not None:
+        delta = b_val - a_val
+        delta_pct = None
+        if a_val != 0:
+            delta_pct = round(delta / abs(a_val) * 100, 1)
+        return {"a": a_val, "b": b_val, "delta": delta, "delta_pct": delta_pct}
+    return {"a": a_val, "b": b_val, "delta": None, "delta_pct": None}
 
 
 def compare_runs(run_id_a: str, run_id_b: str, root: str | Path | None = None) -> dict[str, Any]:  # noqa: C901
@@ -685,21 +719,6 @@ def compare_runs(run_id_a: str, run_id_b: str, root: str | Path | None = None) -
     payload_a = run_payload(run_id_a, root)
     payload_b = run_payload(run_id_b, root)
 
-    def _delta(a_val: Any, b_val: Any) -> dict[str, Any] | None:
-        if a_val is None and b_val is None:
-            return None
-        if a_val is None:
-            return {"a": None, "b": b_val, "delta": None, "delta_pct": None}
-        if b_val is None:
-            return {"a": a_val, "b": None, "delta": None, "delta_pct": None}
-        if isinstance(a_val, (int, float)) and isinstance(b_val, (int, float)):
-            delta = b_val - a_val
-            delta_pct = None
-            if a_val != 0:
-                delta_pct = round(delta / abs(a_val) * 100, 1)
-            return {"a": a_val, "b": b_val, "delta": delta, "delta_pct": delta_pct}
-        return {"a": a_val, "b": b_val, "delta": None, "delta_pct": None}
-
     # Metrics delta
     metrics_a = payload_a.get("metrics", {})
     metrics_b = payload_b.get("metrics", {})
@@ -713,7 +732,11 @@ def compare_runs(run_id_a: str, run_id_b: str, root: str | Path | None = None) -
     # Stages delta
     stages_a = {s["id"]: s for s in payload_a.get("stages", [])}
     stages_b = {s["id"]: s for s in payload_b.get("stages", [])}
-    stage_ids = sorted(set(stages_a.keys()) | set(stages_b.keys()))
+    stage_order = {stage["id"]: int(stage["order"]) for stage in _pipeline()["stages"]}
+    stage_ids = sorted(
+        set(stages_a.keys()) | set(stages_b.keys()),
+        key=lambda stage_id: (stage_order.get(stage_id, 10**6), stage_id),
+    )
     stages_delta = []
     for stage_id in stage_ids:
         sa = stages_a.get(stage_id)
@@ -982,14 +1005,19 @@ def artifact_revision(run_id: str, root: str | Path | None = None, name: str = "
 
 
 def compare_artifact_revision(run_id_a: str, run_id_b: str, root: str | Path | None = None, name: str = "spec") -> str | None:
-    """ETag for /api/compare/artifact: hash of both artifact stamps + name."""
+    """ETag for /api/compare/artifact: hash of both artifact stamps + name.
+
+    A missing artifact is part of the comparison, not a missing revision: its
+    stamp is the literal ``missing`` so the ETag stays stable and a 304 still
+    works while only one side has the file.
+    """
     if name not in ARTIFACT_NAMES:
         return None
-    rev_a = artifact_revision(run_id_a, root, name)
-    rev_b = artifact_revision(run_id_b, root, name)
-    if not rev_a or not rev_b:
-        return None
-    return hashlib.sha1(f"{rev_a}|{rev_b}|{name}".encode()).hexdigest()[:20]  # noqa: S324
+    path_a = _run_path(run_id_a, root)
+    path_b = _run_path(run_id_b, root)
+    stamp_a = _artifact_stamp(path_a, name) or "missing"
+    stamp_b = _artifact_stamp(path_b, name) or "missing"
+    return hashlib.sha1(f"{stamp_a}|{stamp_b}|{name}".encode()).hexdigest()[:20]  # noqa: S324
 
 
 def compare_artifact_data(run_id_a: str, run_id_b: str, root: str | Path | None = None, name: str = "spec") -> dict[str, Any]:
@@ -1125,7 +1153,7 @@ def run_payload(run_id: str, root: str | Path | None = None,
             }
         )
 
-    tail = _tail(run_path)
+    tail = _tail(run_path, limit)
     tasks = list(state["tasks"].values())
     counts: dict[str, int] = {}
     for task in tasks:
@@ -1272,7 +1300,11 @@ def list_runs(root: str | Path | None = None) -> dict[str, Any]:
     stamps = []
     if base.is_dir():
         for entry in base.iterdir():
-            if not entry.is_dir() or not (entry / "state.json").is_file():
+            if entry.is_symlink() or not entry.is_dir():
+                continue
+            if not (entry / "state.json").is_file():
+                continue
+            if (entry / "state.json").is_symlink():
                 continue
             stamps.append(f"{entry.name}={_stamp(entry / 'state.json')}{_stamp(entry / 'runtime' / 'usage.jsonl')}")
             signature = (_stamp(entry / "state.json"), _stamp(entry / "runtime" / "usage.jsonl"))
@@ -1300,7 +1332,10 @@ def portfolio_summary(root: str | Path | None = None) -> dict[str, Any]:
     if base.is_dir():
         entries = sorted(
             entry for entry in base.iterdir()
-            if entry.is_dir() and (entry / "state.json").is_file()
+            if not entry.is_symlink()
+            and entry.is_dir()
+            and (entry / "state.json").is_file()
+            and not (entry / "state.json").is_symlink()
         )
     stamps = [
         f"{entry.name}={_stamp(entry / 'state.json')}{_stamp(entry / 'runtime' / 'usage.jsonl')}"
@@ -1364,4 +1399,4 @@ def portfolio_summary(root: str | Path | None = None) -> dict[str, Any]:
             "revision": hashlib.sha1("|".join(stamps).encode("utf-8")).hexdigest()[:20] if stamps else "empty",  # noqa: S324
         }
 
-    return _cached("portfolio", signature, produce)
+    return _cached(f"portfolio:{base}", signature, produce)

@@ -84,9 +84,11 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -e ".[dev]"
       - name: Ruff
-        run: ruff check factory/ tests/
+        run: ruff check factory/ tests/ scripts/
       - name: Text hygiene
         run: python scripts/check_text_hygiene.py
+      - name: Nano fixture sync
+        run: python scripts/sync_nano_fixture.py --check
       - name: Mypy
         run: mypy
 
@@ -198,6 +200,14 @@ jobs:
         run: |
           set -o pipefail
           pytest -q --timeout=180 tests/test_runtime_trust_boundary.py -rs | tee /tmp/boundary.txt
+      - name: Fail on skipped boundary checks
+        run: |
+          # A skipped trust-boundary check is an unproven boundary, not a pass.
+          if grep -q "^SKIPPED" /tmp/boundary.txt; then
+            echo "::error::trust-boundary checks were skipped; the boundary is unproven:"
+            grep "^SKIPPED" /tmp/boundary.txt
+            exit 1
+          fi
       - name: What did not run
         run: |
           {
@@ -235,6 +245,8 @@ jobs:
           mkdir -p /tmp/sdist-src
           tar -xzf dist/*.tar.gz -C /tmp/sdist-src --strip-components=1
           cd /tmp/sdist-src
+          /tmp/sdist-venv/bin/python scripts/check_text_hygiene.py
+          /tmp/sdist-venv/bin/python -m factory.mcp_server --help > /dev/null
           /tmp/sdist-venv/bin/python -m pytest -q
       - name: Test the built wheel in a clean environment
         run: |

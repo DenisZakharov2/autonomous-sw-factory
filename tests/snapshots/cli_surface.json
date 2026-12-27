@@ -309,6 +309,7 @@
         "--gate",
         "--help",
         "--run-id",
+        "--skill",
         "--stage",
         "--task-id",
         "--ttl",

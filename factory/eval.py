@@ -63,6 +63,10 @@ SEED_PROTECTED = (
     "runtime",
     "checks",
 )
+# A seed is an input to one eval case, never a disk-filling archive: cap the
+# member count and the declared unpacked size before extraction starts.
+SEED_MAX_MEMBERS = 5000
+SEED_MAX_BYTES = 100 * 1024 * 1024
 DEFAULT_MAX_STEPS = 200
 DEFAULT_MAX_CYCLES = 20
 DEFAULT_THRESHOLDS = {
@@ -140,13 +144,28 @@ def _seed_errors(seed: dict[str, Any]) -> list[str]:
     members = _seed_members(seed["archive"])
     if not members:
         return [f"seed archive is empty: {seed['archive']}"]
+    if len(members) > SEED_MAX_MEMBERS:
+        errors.append(
+            f"seed archive has {len(members)} members; limit is {SEED_MAX_MEMBERS}"
+        )
+    unpacked = sum(member.size for member in members if member.isfile())
+    if unpacked > SEED_MAX_BYTES:
+        errors.append(
+            f"seed archive unpacks to {unpacked} bytes; limit is {SEED_MAX_BYTES}"
+        )
     names = {_normalised_member(member.name).as_posix() for member in members}
     if seed["manifest"].get("require_git") and ".git/HEAD" not in names:
         errors.append("seed archive has no .git/HEAD, so the restore drill has no history")
     for member in members:
         path = _normalised_member(member.name)
+        if "\\" in member.name:
+            errors.append(f"seed archive member uses a backslash: {member.name}")
         if path.is_absolute() or ".." in path.parts:
             errors.append(f"seed archive member escapes the run: {member.name}")
+        if path.parts and path.parts[0] in SEED_PROTECTED:
+            errors.append(
+                f"seed archive member {member.name!r} would overwrite the run control plane"
+            )
         if member.issym() or member.islnk():
             target = PurePosixPath(member.linkname)
             if target.is_absolute() or ".." in target.parts:
@@ -358,7 +377,9 @@ def _budget_for(case: dict[str, Any], mode_budget: dict[str, Any] | None) -> dic
 
 
 def _case_run_id(case_id: str, stamp: str) -> str:
-    run_id = f"{case_id}-{stamp}"
+    suffix = f"-{stamp}"
+    prefix = case_id[: max(1, 63 - len(suffix))].rstrip("-")
+    run_id = prefix + suffix
     validate_run_id(run_id)
     return run_id
 
@@ -431,11 +452,15 @@ def _run_command(
 
 
 def _parse_test_count(output: str) -> int | None:
-    """Extract executed test count across pytest, unittest, cargo, Go, JS/TS and ctest."""
+    """Extract executed test count across pytest, unittest, cargo, Go, JS/TS and ctest.
+
+    Several test blocks in one output (cargo's per-binary `test result:` lines,
+    repeated pytest summaries) are summed, not reduced to the first match.
+    """
     for pattern in (RAN_RE, JS_TESTS_RE, PASSED_RE, CTEST_PASS_RE, PASS_COUNT_RE):
-        match = pattern.search(output)
-        if match:
-            return int(match.group(1))
+        matches = pattern.findall(output)
+        if matches:
+            return sum(int(match) for match in matches)
     go_matches = GO_PASS_RE.findall(output)
     if go_matches:
         return len(go_matches)
@@ -540,23 +565,47 @@ def _run_checks(run_dir: Path, checks_dir: Path | None) -> dict[str, Any]:
         copied.append(destination.relative_to(run_dir).as_posix())
     if not copied:
         return {"ran": False, "ok": True, "files": [], "note": "checks/ has no Python files"}
-    env = _sanitized_eval_env()
+    from .host_verify import run_command as _sandboxed_command
+    from .host_verify import sandbox_status
+    from .runtime.sandbox import sandbox_available
+
     command = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", str(target)]
-    try:
-        completed = _run_command(command, run_dir, 300, env)
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        return {"ran": True, "ok": False, "files": copied, "error": f"pytest could not run: {exc}"}
-    output = (completed.stdout or "") + (completed.stderr or "")
+    timeout = 300
+    usable, detail = sandbox_status()
+    if usable:
+        exit_code, output, problem = _sandboxed_command(command, run_dir, timeout)
+        if problem is not None:
+            return {
+                "ran": True,
+                "ok": False,
+                "files": copied,
+                "error": f"checks could not run: {problem}",
+            }
+    elif sys.platform == "linux" or sandbox_available():
+        return {
+            "ran": True,
+            "ok": False,
+            "files": copied,
+            "error": f"checks require the bubblewrap sandbox: {detail}",
+        }
+    else:
+        env = _sanitized_eval_env()
+        try:
+            completed = _run_command(command, run_dir, timeout, env)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            return {"ran": True, "ok": False, "files": copied, "error": f"pytest could not run: {exc}"}
+        exit_code = completed.returncode
+        output = (completed.stdout or "") + (completed.stderr or "")
     error = None
     if "No module named pytest" in output:
         error = "checks require pytest; install the dev extra"
-    elif completed.returncode != 0:
-        error = f"checks exited {completed.returncode}"
+    elif exit_code != 0:
+        error = f"checks exited {exit_code}"
     return {
         "ran": True,
         "ok": error is None,
         "files": copied,
-        "exit_code": completed.returncode,
+        "exit_code": exit_code,
         "error": error,
         "output_tail": output[-1500:],
     }
@@ -574,9 +623,15 @@ def _artifact_errors(
         spec = dict(spec)
         spec["id"] = artifact_id
         if spec.get("per_task"):
+            tasks = state.get("tasks") or {}
+            if not tasks:
+                errors.append(
+                    f"expected per-task artifact {artifact_id!r} but the run has no tasks"
+                )
+                continue
             missing = [
                 task_id
-                for task_id in state["tasks"]
+                for task_id in tasks
                 if not artifact_path(run_dir, spec, task_id=task_id).is_file()
             ]
             if missing:
@@ -584,6 +639,13 @@ def _artifact_errors(
             continue
         if spec.get("per_pattern"):
             if not pattern_paths(run_dir, spec):
+                errors.append(f"missing artifact: {artifact_id} ({spec['path']})")
+            continue
+        if "{stage}" in str(spec["path"]):
+            # expected.json names the artifact, not a stage: one stage report
+            # satisfies it, and no stage id is available to resolve the path.
+            stages = list((state.get("stage_status") or {}).keys())
+            if not any(artifact_path(run_dir, spec, stage_id=stage_id).is_file() for stage_id in stages):
                 errors.append(f"missing artifact: {artifact_id} ({spec['path']})")
             continue
         path = artifact_path(run_dir, spec)
@@ -780,23 +842,25 @@ def run_case(
     max_steps = int(case.get("max_steps", DEFAULT_MAX_STEPS))
     max_cycles = int(case.get("max_cycles", DEFAULT_MAX_CYCLES))
 
-    def _run_with_scope() -> dict[str, Any]:
+    with _factory_root(run_dir):
+        init_run(
+            run_id,
+            case["mode"],
+            root=runs_root,
+            idea=bundle["idea"],
+            force=run_dir.exists(),
+            artifact_paths=case_artifact_paths,
+        )
+        constraints = bundle.get("constraints")
+        if constraints:
+            (run_dir / CONSTRAINTS_NAME).write_text(constraints, encoding="utf-8")
+        seed = bundle.get("seed")
+        if seed is not None:
+            _seed_into(run_dir, seed)
+
+    def _drive() -> dict[str, Any]:
         with _factory_root(run_dir):
-            init_run(
-                run_id,
-                case["mode"],
-                root=runs_root,
-                idea=bundle["idea"],
-                force=run_dir.exists(),
-                artifact_paths=case_artifact_paths,
-            )
-            constraints = bundle.get("constraints")
-            if constraints:
-                (run_dir / CONSTRAINTS_NAME).write_text(constraints, encoding="utf-8")
-            seed = bundle.get("seed")
-            if seed is not None:
-                _seed_into(run_dir, seed)
-            drive = _drive_run(
+            return _drive_run(
                 run_id,
                 executor,
                 runs_root,
@@ -805,59 +869,65 @@ def run_case(
                 budget=budget,
                 span_recorder=span_recorder,
             )
-            state = load_state(run_dir)
-            events = read_events(run_dir / "blackbox.jsonl")
-            usage_rows = _usage_rows(run_dir)
-            verification_errors = verify_run(run_dir)
-            artifact_errors = _artifact_errors(run_dir, state, expected, registry)
-            requirement_errors = _requirement_errors(run_dir, expected)
-            state_errors = _state_errors(state, expected)
-            submitter_errors = _submitter_errors(events, expected)
-            product_tests = _product_tests(run_dir, expected.get("product_tests"))
-            checks = _run_checks(run_dir, bundle["checks"])
-            observed = _observed(
-                run_dir,
-                drive,
-                product_tests,
-                checks,
-                verification_errors,
-                state,
-                events,
-                usage_rows,
-            )
-            observed["artifact_errors"] = artifact_errors
-            observed["requirement_errors"] = requirement_errors
-            observed["state_errors"] = state_errors
-            observed["submitter_errors"] = submitter_errors
-            errors = _case_errors(observed, verification_errors)
-            try:
-                health = compute_metrics(run_dir)
-            except FactoryError as exc:
-                health = {"error": str(exc)}
 
-        expected_status = str(expected.get("status", "complete"))
-        if drive["status"] != expected_status:
-            errors.insert(0, f"run finished as {drive['status']!r}, expected {expected_status!r}")
-        return {
-            "case": case["id"],
-            "title": case["title"],
-            "mode": case["mode"],
-            "run_id": run_id,
-            "run_dir": str(run_dir),
-            "ok": not errors,
-            "status": drive["status"],
-            "message": drive["message"],
-            "errors": errors,
-            "observed": observed,
-            "metrics": health,
-        }
-
+    # The executor user's ACL grant needs the run tree to exist, and a fresh
+    # init_run must stop replacing the directory after the grant: prepare the
+    # run first, then open the scope around the loop only.
     if executor_user:
         from .runtime.sandbox import sandbox_env
 
         with executor_user_scope(executor_user, run_id, run_dir, sandbox_env()):
-            return _run_with_scope()
-    return _run_with_scope()
+            drive = _drive()
+    else:
+        drive = _drive()
+
+    with _factory_root(run_dir):
+        state = load_state(run_dir)
+        events = read_events(run_dir / "blackbox.jsonl")
+        usage_rows = _usage_rows(run_dir)
+        verification_errors = verify_run(run_dir)
+        artifact_errors = _artifact_errors(run_dir, state, expected, registry)
+        requirement_errors = _requirement_errors(run_dir, expected)
+        state_errors = _state_errors(state, expected)
+        submitter_errors = _submitter_errors(events, expected)
+        product_tests = _product_tests(run_dir, expected.get("product_tests"))
+        checks = _run_checks(run_dir, bundle["checks"])
+        observed = _observed(
+            run_dir,
+            drive,
+            product_tests,
+            checks,
+            verification_errors,
+            state,
+            events,
+            usage_rows,
+        )
+        observed["artifact_errors"] = artifact_errors
+        observed["requirement_errors"] = requirement_errors
+        observed["state_errors"] = state_errors
+        observed["submitter_errors"] = submitter_errors
+        errors = _case_errors(observed, verification_errors)
+        try:
+            health = compute_metrics(run_dir)
+        except FactoryError as exc:
+            health = {"error": str(exc)}
+
+    expected_status = str(expected.get("status", "complete"))
+    if drive["status"] != expected_status:
+        errors.insert(0, f"run finished as {drive['status']!r}, expected {expected_status!r}")
+    return {
+        "case": case["id"],
+        "title": case["title"],
+        "mode": case["mode"],
+        "run_id": run_id,
+        "run_dir": str(run_dir),
+        "ok": not errors,
+        "status": drive["status"],
+        "message": drive["message"],
+        "errors": errors,
+        "observed": observed,
+        "metrics": health,
+    }
 
 
 def _baseline_record(result: dict[str, Any]) -> dict[str, Any]:
@@ -937,7 +1007,11 @@ def write_baseline(path: Path, results: list[dict[str, Any]]) -> None:
     }
     validate_against_schema(payload, "eval-baseline.schema.json", str(path))
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    from .paths import write_bytes_nofollow
+
+    write_bytes_nofollow(
+        path, (json.dumps(payload, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+    )
 
 
 def run_eval_set(

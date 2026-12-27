@@ -49,15 +49,28 @@ def cmd_verify(args: argparse.Namespace) -> int:
                 print(f"- {error}")
         else:
             print(f"VERIFY OK: {run_dir} stage={args.stage or 'current'}")
-            if status["status"] == "unsigned":
+            checkpoint_status = status["status"]
+            if checkpoint_status == "unsigned":
                 print("checkpoint: unsigned (factory sign --run-id ... anchors the journal head)")
-            elif status["status"] == "stale":
+            elif checkpoint_status == "stale":
                 print(
                     f"checkpoint: stale (signed {status['signed_event_count']} events, "
                     f"journal has {status['event_count']}) - re-sign to move the anchor"
                 )
+            elif checkpoint_status == "missing_store":
+                print(
+                    "checkpoint: missing_store (run has a checkpoint copy but the "
+                    f"store {status.get('store', '')} has none)"
+                )
+            elif checkpoint_status == "foreign":
+                print(
+                    "checkpoint: foreign (store belongs to run "
+                    f"{status.get('run_id')!r}, not {args.run_id!r})"
+                )
             else:
-                print(f"checkpoint: {status['status']} ({status['event_count']} events)")
+                count = status.get("event_count")
+                suffix = f" ({count} events)" if count is not None else ""
+                print(f"checkpoint: {checkpoint_status}{suffix}")
     return 1 if errors else 0
 
 

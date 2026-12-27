@@ -60,6 +60,13 @@ def cmd_quarantine(args: argparse.Namespace) -> int:  # noqa: C901
             return 1
         raise FactoryError("a skill path is required for quarantine scan")
     try:
+        # Resolve the journal target before the scan writes the lock: a typo in
+        # --run-id must not leave an installed skill entry behind.
+        run_dir = None
+        if args.run_id:
+            run_dir = safe_run_dir(args.run_id, _runs_root(args))
+            if not run_dir.is_dir():
+                raise FactoryError(f"run {args.run_id!r} does not exist")
         action, result, entry = quarantine_skill(
             Path(args.path), name=args.name, pack=args.pack, commit=args.commit,
             license=args.license, lock_path=Path(args.lock), approved_by=args.approved_by,
@@ -90,29 +97,48 @@ def cmd_quarantine(args: argparse.Namespace) -> int:  # noqa: C901
         if entry:
             print(f"lock entry written: {args.lock}")
     human_approved = action == ESCALATE_HUMAN and entry is not None
-    if entry and args.run_id:
-        run_dir = safe_run_dir(args.run_id, _runs_root(args))
+    if entry and args.run_id and run_dir is not None:
         model = resolve_model("tier-2-balanced")
-        append_event(
-            run_dir,
-            stage="s15_quarantine",
-            task_id=None,
-            role="00-orchestrator",
-            event_type="SKILL_INSTALL",
-            why=(
-                f"Human ({args.approved_by}) approved CAUTION skill"
-                if human_approved
-                else "Quarantine scan auto-allowed the skill"
-            ),
-            for_what=f"Install {display}",
-            action=f"Installed {display} sha256={entry['sha256'][:12]}",
-            verdict_status="DRAFT",
-            verified_by="00-orchestrator",
-            evidence=[f"lock: {args.lock}", f"scan: {result.recommendation}/{result.severity}"],
-            model_tier=model["tier"],
-            model_id=model["model_id"],
-            reasoning_effort=model["effort"],
-        )
+        try:
+            append_event(
+                run_dir,
+                stage="s15_quarantine",
+                task_id=None,
+                role="00-orchestrator",
+                event_type="SKILL_INSTALL",
+                why=(
+                    f"Human ({args.approved_by}) approved CAUTION skill"
+                    if human_approved
+                    else "Quarantine scan auto-allowed the skill"
+                ),
+                for_what=f"Install {display}",
+                action=f"Installed {display} sha256={entry['sha256'][:12]}",
+                verdict_status="DRAFT",
+                verified_by="00-orchestrator",
+                evidence=[f"lock: {args.lock}", f"scan: {result.recommendation}/{result.severity}"],
+                model_tier=model["tier"],
+                model_id=model["model_id"],
+                reasoning_effort=model["effort"],
+            )
+        except FactoryError as exc:
+            if want_json:
+                _print_json(
+                    _json_envelope(
+                        False,
+                        errors=[str(exc)],
+                        details={
+                            "command": "quarantine scan",
+                            "action": action,
+                            "skill": display,
+                            "lock_entry_written": True,
+                            "lock": str(args.lock),
+                        },
+                    )
+                )
+                return exc.exit_code
+            raise FactoryError(
+                f"skill installed and lock entry written, but SKILL_INSTALL was not logged: {exc}"
+            ) from exc
         if not want_json:
             print(f"SKILL_INSTALL logged: {args.run_id}")
     if human_approved:

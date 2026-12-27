@@ -139,7 +139,9 @@ def test_doctor_checks_the_package_repository_against_its_version(tmp_path, monk
 
     assert doctor_module.cmd_doctor(argparse.Namespace(json=True)) == 1
     errors = json.loads(capsys.readouterr().out)["errors"]
-    assert "VERSION does not match factory.__version__" in errors
+    # VERSION vs package version is INV-07 in doctor_report(), not a second
+    # duplicate check here.
+    assert "VERSION does not match factory.__version__" not in errors
     assert any("LICENSE" in error for error in errors)
 
 

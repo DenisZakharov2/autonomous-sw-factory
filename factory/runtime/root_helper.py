@@ -498,8 +498,8 @@ def _retire_legacy() -> None:
 
 # Linux syscall numbers for pidfd operations (x86_64 and aarch64 agree):
 # pidfd_open: 434, pidfd_send_signal: 424. (436 is close_range — the previous
-# constant made every stop fail with EINVAL.) ctypes calls them directly
-# since they may not be in libc on all systems.
+# constant made every stop fail with EINVAL.) The stdlib wrappers are used when
+# present; the raw syscall is the fallback for older Python builds.
 _PIDFD_OPEN_NR = 434
 _PIDFD_SEND_SIGNAL_NR = 424
 _STOP_GRACE_SECONDS = 5.0
@@ -508,8 +508,13 @@ _STOP_POLL_SECONDS = 0.05
 
 def _pidfd_open(pid: int, flags: int = 0) -> int:
     """Open a pidfd for the given PID. Raises OSError with errno set."""
+    if hasattr(os, "pidfd_open"):
+        return os.pidfd_open(pid, flags)
     libc = ctypes.CDLL(None, use_errno=True)
-    fd = libc.syscall(_PIDFD_OPEN_NR, pid, flags)
+    libc.syscall.restype = ctypes.c_long
+    fd = libc.syscall(
+        ctypes.c_long(_PIDFD_OPEN_NR), ctypes.c_long(pid), ctypes.c_long(flags)
+    )
     if fd < 0:
         err = ctypes.get_errno()
         raise OSError(err, os.strerror(err))
@@ -518,8 +523,18 @@ def _pidfd_open(pid: int, flags: int = 0) -> int:
 
 def _pidfd_send_signal(pidfd: int, sig: int, info: int = 0, flags: int = 0) -> None:
     """Send a signal via pidfd. Raises OSError with errno set (ESRCH = dead)."""
+    if not info and hasattr(signal, "pidfd_send_signal"):
+        signal.pidfd_send_signal(pidfd, sig, None, flags)
+        return
     libc = ctypes.CDLL(None, use_errno=True)
-    result = libc.syscall(_PIDFD_SEND_SIGNAL_NR, pidfd, sig, info, flags)
+    libc.syscall.restype = ctypes.c_long
+    result = libc.syscall(
+        ctypes.c_long(_PIDFD_SEND_SIGNAL_NR),
+        ctypes.c_long(pidfd),
+        ctypes.c_long(sig),
+        ctypes.c_void_p(info or None),
+        ctypes.c_long(flags),
+    )
     if result < 0:
         err = ctypes.get_errno()
         raise OSError(err, os.strerror(err))
@@ -583,6 +598,28 @@ def _signal_pidfd(pidfd: int, sig: int) -> bool:
     return True
 
 
+def _own_process_group(pidfd: int, pid: int) -> int | None:
+    """PGID, когда процесс за pidfd — лидер собственной группы (`setsid`)."""
+    if _pid_from_pidfd(pidfd) != pid:
+        return None
+    try:
+        pgid = os.getpgid(pid)
+    except ProcessLookupError:
+        return None
+    return pgid if pgid == pid else None
+
+
+def _signal_group(pgid: int, sig: int) -> bool:
+    """Доставить сигнал всей группе; False — группы уже нет (ESRCH)."""
+    try:
+        os.killpg(pgid, sig)
+    except OSError as exc:
+        if exc.errno == errno.ESRCH:
+            return False
+        raise HelperError(f"killpg({pgid}, {sig}) failed: {exc}") from exc
+    return True
+
+
 def _wait_pidfd_dead(pidfd: int, pid: int) -> bool:
     deadline = time.monotonic() + _STOP_GRACE_SECONDS
     while time.monotonic() < deadline:
@@ -616,6 +653,16 @@ def _terminate(pidfd: int, pid: int, uid: int, user: str) -> bool:
         raise
     if target_uid != uid:
         raise HelperError(f"pid {target_pid} is not owned by {user}")
+    pgid = _own_process_group(pidfd, target_pid)
+    if pgid is not None:
+        if not _signal_group(pgid, signal.SIGTERM):
+            return True
+        if _wait_pidfd_dead(pidfd, target_pid):
+            _signal_group(pgid, signal.SIGKILL)  # добить оставшихся в группе
+            return True
+        if not _signal_group(pgid, signal.SIGKILL):
+            return True
+        return _wait_pidfd_dead(pidfd, target_pid)
     if not _signal_pidfd(pidfd, signal.SIGTERM):
         return True
     if _wait_pidfd_dead(pidfd, target_pid):
@@ -692,11 +739,23 @@ def _drop_privileges() -> None:
     а `capsh --drop=all` в дочернем процессе родителя не трогал.
     """
     libc = ctypes.CDLL(None, use_errno=True)
-    if libc.prctl(_PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0:
+    if libc.prctl(
+        ctypes.c_long(_PR_SET_NO_NEW_PRIVS),
+        ctypes.c_long(1),
+        ctypes.c_long(0),
+        ctypes.c_long(0),
+        ctypes.c_long(0),
+    ) != 0:
         err = ctypes.get_errno()
         raise HelperError(f"prctl(PR_SET_NO_NEW_PRIVS) failed: {os.strerror(err)}")
     for cap in range(64):
-        if libc.prctl(_PR_CAPBSET_DROP, cap, 0, 0, 0) != 0:
+        if libc.prctl(
+            ctypes.c_long(_PR_CAPBSET_DROP),
+            ctypes.c_long(cap),
+            ctypes.c_long(0),
+            ctypes.c_long(0),
+            ctypes.c_long(0),
+        ) != 0:
             err = ctypes.get_errno()
             if err != errno.EINVAL:  # EINVAL — capability выше CAP_LAST_CAP ядра
                 raise HelperError(f"prctl(PR_CAPBSET_DROP, {cap}) failed: {os.strerror(err)}")

@@ -25,6 +25,7 @@ directory, the sandbox environment, or evidence.
 """
 from __future__ import annotations
 
+import contextlib
 import http.client
 import json
 import os
@@ -56,6 +57,9 @@ OPENCODE_API_MODES = frozenset({"chat_completions", "openai", "openai-compatible
 TOKEN_PREFIX = "factory-proxy-key-"  # noqa: S105
 MAX_BODY = 32 * 1024 * 1024
 TIMEOUT_S = 600.0
+# One sandbox step opens a handful of connections; the cap keeps a runaway
+# executor from exhausting host threads and file descriptors.
+MAX_CONNECTIONS = 64
 HOP_BY_HOP = frozenset(
     {
         "connection",
@@ -100,7 +104,10 @@ class ProxySettings:
 
     @property
     def sandbox_base_url(self) -> str:
-        return f"http://{self.upstream_host}{self.path_prefix}"
+        host = self.upstream_host
+        if ":" in host and not host.startswith("["):
+            host = f"[{host}]"
+        return f"http://{host}{self.path_prefix}"
 
     @property
     def real_key_env(self) -> str:
@@ -631,7 +638,32 @@ if _UNIX_STREAM_SERVER is not None:
         def __init__(self, path: str, settings: ProxySettings) -> None:
             self.settings = settings
             self.request_queue_size = 64
+            self._slots = threading.BoundedSemaphore(MAX_CONNECTIONS)
             super().__init__(path, _Handler)
+
+        def server_bind(self) -> None:
+            super().server_bind()
+            # The socket is chmod'ed before listen/exposure; the directory is
+            # 0700, so no global umask race is needed.
+            with contextlib.suppress(OSError):
+                os.chmod(self.server_address, 0o600)
+
+        def process_request(self, request: Any, client_address: Any) -> None:
+            if not self._slots.acquire(blocking=False):
+                with contextlib.suppress(OSError):
+                    request.close()
+                return
+            try:
+                super().process_request(request, client_address)
+            except Exception:
+                self._slots.release()
+                raise
+
+        def process_request_thread(self, request: Any, client_address: Any) -> None:
+            try:
+                super().process_request_thread(request, client_address)
+            finally:
+                self._slots.release()
 
 else:
 
@@ -749,9 +781,12 @@ class _Handler(BaseHTTPRequestHandler):
             if token.strip()
         }
         forwarded: list[tuple[str, str]] = []
+        custom_auth = settings.auth_header.lower()
         for name, value in self.headers.items():
             lower = name.lower()
             if lower in HOP_BY_HOP or lower in AUTH_HEADERS or lower == "host":
+                continue
+            if custom_auth and lower == custom_auth:
                 continue
             if lower in connection_tokens:
                 continue
@@ -796,7 +831,8 @@ class _Handler(BaseHTTPRequestHandler):
             connection.putheader("Host", host_header)
             for name, value in forwarded:
                 connection.putheader(name, value)
-            connection.putheader("Content-Length", str(len(body)))
+            if body or method not in {"GET", "HEAD", "OPTIONS"}:
+                connection.putheader("Content-Length", str(len(body)))
             connection.endheaders()
             if body:
                 connection.send(body)
@@ -805,9 +841,7 @@ class _Handler(BaseHTTPRequestHandler):
             self.send_response_only(response.status, response.reason)
             for name, value in response.getheaders():
                 lower = name.lower()
-                if lower in HOP_BY_HOP and lower != "content-length":
-                    continue
-                if lower in {"content-length", "transfer-encoding", "connection"}:
+                if lower != "content-length" and lower in HOP_BY_HOP:
                     continue
                 self.send_header(name, value)
             self.send_header("Connection", "close")
@@ -879,11 +913,13 @@ class CredentialProxy:
         shutil.copyfile(source, bridge)
         os.chmod(bridge, 0o644)
         socket_path = directory / SOCKET_NAME
-        old_umask = os.umask(0o177)
         try:
             self._server = _Server(str(socket_path), self.settings)
-        finally:
-            os.umask(old_umask)
+        except BaseException:
+            shutil.rmtree(directory, ignore_errors=True)
+            self.directory = None
+            self.config_path = None
+            raise
         os.chmod(socket_path, 0o600)
         self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
         self._thread.start()

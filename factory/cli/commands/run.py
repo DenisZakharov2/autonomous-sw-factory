@@ -15,6 +15,13 @@ def cmd_run(args: argparse.Namespace) -> int:  # noqa: C901
     from ...observability import SpanRecorder
     from ...runtime.loop import run_loop
 
+    if args.max_steps <= 0:
+        raise FactoryError("--max-steps must be greater than 0")
+    if getattr(args, "timeout", 1.0) is not None and args.timeout <= 0:
+        raise FactoryError("--timeout must be greater than 0")
+    if args.parallel_tasks < 0:
+        raise FactoryError("--parallel-tasks must be 0 or greater")
+
     span_recorder = (
         SpanRecorder(args.spans_path) if getattr(args, "spans_path", None) else None
     )
@@ -31,12 +38,32 @@ def cmd_run(args: argparse.Namespace) -> int:  # noqa: C901
             overrides["product_tests"] = str(args.tests_dir)
         init_run(
             args.run_id,
-            args.mode,
+            args.mode or "nano",
             root=root,
             idea=args.idea,
-            autonomy_level=getattr(args, "autonomy_level", "strict"),
+            autonomy_level=getattr(args, "autonomy_level", None) or "strict",
             artifact_paths=overrides or None,
         )
+    else:
+        # Creation-only flags on an existing run are silently dropped today;
+        # reject them so the operator knows the run keeps its original mode
+        # and product paths.
+        conflicts = [
+            flag
+            for flag, value in (
+                ("--mode", args.mode),
+                ("--idea", args.idea),
+                ("--src-dir", getattr(args, "src_dir", None)),
+                ("--tests-dir", getattr(args, "tests_dir", None)),
+                ("--autonomy-level", getattr(args, "autonomy_level", None)),
+            )
+            if value
+        ]
+        if conflicts:
+            raise FactoryError(
+                f"run {args.run_id!r} already exists; "
+                f"{', '.join(conflicts)} only apply when creating a new run"
+            )
     executor = _build_executor(args)
     if not args.json:
         print(f"RUN {args.run_id} executor={args.executor} max_steps={args.max_steps}")
@@ -118,7 +145,7 @@ def cmd_run(args: argparse.Namespace) -> int:  # noqa: C901
 def register(sub: argparse._SubParsersAction) -> None:
     parser = sub.add_parser("run", help="execute work orders with a runtime executor")
     parser.add_argument("--run-id", required=True)
-    parser.add_argument("--mode", default="nano", choices=["nano", "standard", "enterprise", "brownfield"])
+    parser.add_argument("--mode", choices=["nano", "standard", "enterprise", "brownfield"], help="mode for a new run (default: nano)")
     add_executor_arguments(parser)
     parser.add_argument("--max-steps", type=int, default=60)
     parser.add_argument(
@@ -140,9 +167,9 @@ def register(sub: argparse._SubParsersAction) -> None:
     )
     parser.add_argument(
         "--autonomy-level",
-        default="strict",
+        default=None,
         choices=["strict", "balanced", "aggressive"],
-        help="attempt-limit multiplier when creating a new run",
+        help="attempt-limit multiplier when creating a new run (default: strict)",
     )
     parser.add_argument("--json", action="store_true")
     parser.add_argument("--budget-tokens", type=int, help="override the mode token budget for this run")

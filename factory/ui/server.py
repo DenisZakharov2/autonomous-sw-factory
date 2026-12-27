@@ -44,6 +44,9 @@ DEFAULT_PORT = 8420
 # instead of a thread that lives forever.
 SSE_POLL_INTERVAL_S = 0.25
 SSE_HEARTBEAT_INTERVAL_S = 15.0
+# A client that stops reading must not pin a handler thread forever; the
+# heartbeat writes every 15 s, so a stalled socket times out within 30 s.
+SSE_SOCKET_TIMEOUT_S = 30.0
 
 # Each SSE connection keeps a handler thread and a file descriptor for as
 # long as the tab is open; without a cap a client could exhaust both.
@@ -206,7 +209,12 @@ class DashboardHandler(BaseHTTPRequestHandler):
         offered = self.headers.get("If-None-Match", "")
         if not offered:
             return False
-        tags = [item.strip().strip('"') for item in offered.split(",")]
+        tags = []
+        for item in offered.split(","):
+            tag = item.strip()
+            if tag.startswith("W/"):
+                tag = tag[2:].strip()
+            tags.append(tag.strip('"'))
         return "*" in tags or etag in tags
 
     # -- routes -----------------------------------------------------------
@@ -305,7 +313,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
             return
         etag = hashlib.sha256(content).hexdigest()[:16]
         if self._not_modified(etag):
-            self._not_modified_response(etag)
+            self._not_modified_response(etag, "no-cache")
             return
         self._send(
             HTTPStatus.OK,
@@ -389,6 +397,10 @@ class DashboardHandler(BaseHTTPRequestHandler):
             event = data.event_by_seq(run_id, seq, self.runs_dir)
         except data.RunNotFound as exc:
             return self._json(HTTPStatus.NOT_FOUND, {"error": str(exc), "run_id": run_id})
+        except FactoryError:
+            return self._json(
+                HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "internal error", "run_id": run_id}
+            )
         if event is None:
             return self._json(
                 HTTPStatus.NOT_FOUND,
@@ -447,9 +459,15 @@ class DashboardHandler(BaseHTTPRequestHandler):
 
             journal = run_path / "blackbox.jsonl"
             offset = 0
+            if not raw_from and journal.exists():
+                # Live tail only: never replay what the page already has.
+                offset = journal.stat().st_size
+            stopping = getattr(server, "stopping", None)
+            with contextlib.suppress(OSError):
+                self.connection.settimeout(SSE_SOCKET_TIMEOUT_S)
             last_beat = time.monotonic()
             try:
-                while True:
+                while stopping is None or not stopping.is_set():
                     events, offset = data.read_events_from(journal, offset)
                     for event in events:
                         seq = event.get("seq")
@@ -734,6 +752,10 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 )
             except data.RunNotFound as exc:
                 return self._json(HTTPStatus.NOT_FOUND, {"error": str(exc), "run_id": run_id})
+            except FactoryError:
+                return self._json(
+                    HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "internal error", "run_id": run_id}
+                )
             raw = (query.get("limit") or [""])[0].strip()
             if raw:
                 if not raw.isdigit() or int(raw) < 1:
@@ -791,6 +813,10 @@ class DashboardHandler(BaseHTTPRequestHandler):
             return self._json(
                 HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "internal error", "run_id": run_id}
             )
+        except (OSError, ValueError):
+            return self._json(
+                HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "export failed", "run_id": run_id}
+            )
         self._download(
             body,
             export.xlsx_filename(run_id),
@@ -798,10 +824,10 @@ class DashboardHandler(BaseHTTPRequestHandler):
         )
         return None
 
-    def _not_modified_response(self, etag: str) -> None:
+    def _not_modified_response(self, etag: str, cache_control: str = "no-store") -> None:
         self.send_response(HTTPStatus.NOT_MODIFIED)
         self.send_header("ETag", f'"{etag}"')
-        self.send_header("Cache-Control", "no-store")
+        self.send_header("Cache-Control", cache_control)
         self.end_headers()
 
 
@@ -814,6 +840,11 @@ class DashboardServer(ThreadingHTTPServer):
         super().__init__(*args, **kwargs)
         self.sse_lock = threading.Lock()
         self.sse_active = 0
+        self.stopping = threading.Event()
+
+    def shutdown(self) -> None:
+        self.stopping.set()
+        super().shutdown()
 
 
 def make_server(

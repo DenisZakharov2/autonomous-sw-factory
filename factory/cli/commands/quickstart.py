@@ -69,13 +69,15 @@ def _ask_sandbox() -> bool:
 
 
 def cmd_quickstart(args: argparse.Namespace) -> int:
-    mode = args.mode or _ask_mode()
-
     if args.yes:
-        # Non-interactive: run_id is required.
+        # Non-interactive: never prompt for a value the caller omitted.
+        if not args.mode:
+            print("ERROR: --mode is required with --yes", file=sys.stderr)
+            return 1
         if not args.run_id:
             print("ERROR: --run-id is required with --yes", file=sys.stderr)
             return 1
+        mode = args.mode
         try:
             run_id = validate_run_id(args.run_id)
         except RunError as exc:
@@ -83,9 +85,17 @@ def cmd_quickstart(args: argparse.Namespace) -> int:
             return 1
         sandbox = True if args.sandbox is None else bool(args.sandbox)
     else:
-        # Interactive flow.
-        run_id = _ask_run_id()
-        sandbox = _ask_sandbox()
+        # Interactive flow: flags that were passed win over the prompts.
+        mode = args.mode or _ask_mode()
+        if args.run_id:
+            try:
+                run_id = validate_run_id(args.run_id)
+            except RunError as exc:
+                print(f"ERROR: Invalid run id: {exc}", file=sys.stderr)
+                return 1
+        else:
+            run_id = _ask_run_id()
+        sandbox = _ask_sandbox() if args.sandbox is None else bool(args.sandbox)
 
     root = _runs_root(args)
     try:

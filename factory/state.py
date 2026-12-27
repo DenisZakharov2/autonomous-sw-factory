@@ -252,6 +252,8 @@ def stage_gate(state: dict[str, Any], stage: dict[str, Any]) -> dict[str, Any]:
             "decided_at": None,
             "evidence": [],
             "attempts": 0,
+            "external_webhook": gate_def.get("external_webhook"),
+            "approval_ttl_seconds": gate_def.get("approval_ttl_seconds"),
         }
     return gates[gate_id]
 
@@ -287,10 +289,24 @@ def claim_task(state: dict[str, Any], task_id: str, owner: str) -> dict[str, Any
 
 
 def _resolve_under(run_dir: Path, raw: str) -> Path:
+    run_root = run_dir.resolve()
     candidate = Path(raw)
     if not candidate.is_absolute():
-        candidate = run_dir / candidate
-    return candidate.resolve()
+        candidate = run_root / candidate
+    lexical = Path(os.path.normpath(str(candidate)))
+    if lexical != run_root and run_root not in lexical.parents:
+        raise RunError(f"path escapes {run_root}: {raw}")
+    from .runtime.base import RuntimeFailure
+    from .runtime.staging import reject_symlink_chain
+
+    try:
+        reject_symlink_chain(run_root, lexical)
+    except RuntimeFailure as exc:
+        raise RunError(str(exc)) from exc
+    resolved = lexical.resolve()
+    if resolved != run_root and run_root not in resolved.parents:
+        raise RunError(f"path escapes {run_root}: {raw}")
+    return resolved
 
 
 def _allowed_paths(task: dict[str, Any], run_dir: Path) -> list[tuple[Path, bool]]:
@@ -357,11 +373,20 @@ def reject_task(
 ) -> dict[str, Any]:
     validate_task_id(task_id)
     task = get_task(state, task_id)
+    if task["status"] not in {"in_progress", "review"}:
+        raise RunError(
+            f"task {task_id} is {task['status']}; only a task in progress or review can be rejected"
+        )
+    budget = load_budget()
     if max_attempts is None:
-        max_attempts = int(load_budget()["default_max_attempts"])
+        max_attempts = int(budget["default_max_attempts"])
     limit = effective_max_attempts(state, int(max_attempts))
     task["attempts"] += 1
-    task["status"] = "escalated" if task["attempts"] >= limit else "pending"
+    if task["attempts"] >= limit:
+        policy = str(budget.get("on_attempts_exhausted", "escalate"))
+        task["status"] = "blocked" if policy == "pause" else "escalated"
+    else:
+        task["status"] = "pending"
     task["lease"] = None
     task.setdefault("reject_reasons", []).append(reason)
     return task

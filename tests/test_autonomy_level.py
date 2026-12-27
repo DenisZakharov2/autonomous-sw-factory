@@ -59,8 +59,10 @@ def test_balanced_doubles_the_task_attempt_limit(tmp_path):
     state = load_state(run_dir)
     # default_max_attempts is 3; balanced escalates on the 6th reject, not the 3rd.
     for attempt in range(5):
+        state["tasks"]["TASK-001"]["status"] = "in_progress"
         reject_task(state, "TASK-001", f"attempt {attempt}")
     assert get_task(state, "TASK-001")["status"] == "pending"
+    state["tasks"]["TASK-001"]["status"] = "in_progress"
     reject_task(state, "TASK-001", "last")
     assert get_task(state, "TASK-001")["status"] == "escalated"
 

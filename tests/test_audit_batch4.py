@@ -589,3 +589,69 @@ def test_sta12_pinning_rejects_missing_root_files_and_symlinks(tmp_path):
     result = check_lock(root, lock_path=link)
     assert result["status"] == "invalid"
     assert "symlink" in result["problems"][0]
+
+
+def test_sta13_reject_task_checks_status_and_pause_policy(tmp_path, monkeypatch):
+    from factory.engine import init_run
+    from factory.state import get_task, load_state, reject_task
+
+    run_dir, _state, _event = init_run("run-01", "nano", root=tmp_path)
+    state = load_state(run_dir)
+    state["tasks"]["TASK-001"] = {
+        "task_id": "TASK-001",
+        "stage": "s4_build",
+        "owner": "12-fullstack-developer",
+        "reqs": ["REQ-001"],
+        "allowed_files": [],
+        "deps": [],
+        "status": "pending",
+        "attempts": 0,
+        "artifacts": [],
+        "lease": None,
+    }
+    with pytest.raises(RunError, match="only a task in progress or review"):
+        reject_task(state, "TASK-001", "not started")
+    state["tasks"]["TASK-001"]["status"] = "in_progress"
+    monkeypatch.setattr(
+        "factory.state.load_budget",
+        lambda: {"default_max_attempts": 1, "on_attempts_exhausted": "pause"},
+    )
+    reject_task(state, "TASK-001", "exhausted")
+    assert get_task(state, "TASK-001")["status"] == "blocked"
+
+
+def test_sta13_check_allowed_files_rejects_symlinks_and_escapes(tmp_path):
+    from factory.state import check_allowed_files
+
+    run_dir = tmp_path / "run-01"
+    (run_dir / "product" / "src").mkdir(parents=True)
+    outside = tmp_path / "secret.txt"
+    outside.write_text("x", encoding="utf-8")
+    try:
+        (run_dir / "product" / "src" / "link.py").symlink_to(outside)
+    except OSError:
+        pytest.skip("symlinks unavailable")
+    task = {"task_id": "TASK-001", "allowed_files": ["product/src"]}
+    with pytest.raises(RunError, match="symlink"):
+        check_allowed_files(task, ["product/src/link.py"], run_dir)
+    with pytest.raises(RunError):
+        check_allowed_files(task, ["../secret.txt"], run_dir)
+
+
+def test_sta13_stage_gate_fallback_keeps_gate_options():
+    from factory.state import stage_gate
+
+    state = {"gate_status": {}}
+    stage = {
+        "id": "s00_intake",
+        "gate": {
+            "id": "gate_s00",
+            "approvers": ["human"],
+            "required_approvals": 1,
+            "external_webhook": "https://example.invalid/hook",
+            "approval_ttl_seconds": 900,
+        },
+    }
+    gate = stage_gate(state, stage)
+    assert gate["external_webhook"] == "https://example.invalid/hook"
+    assert gate["approval_ttl_seconds"] == 900

@@ -512,6 +512,9 @@ def test_eval_case_run_id_is_truncated_to_the_schema_limit():
     validate_run_id(run_id)
 
 
+@pytest.mark.skipif(
+    not hasattr(os, "O_NOFOLLOW"), reason="symlink-safe writes are POSIX-only"
+)
 def test_eval_write_baseline_refuses_a_symlink_target(tmp_path):
     victim = tmp_path / "victim.json"
     victim.write_text("original\n", encoding="utf-8")

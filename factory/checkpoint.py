@@ -36,9 +36,9 @@ try:  # Windows
 except ImportError:  # pragma: no cover - POSIX
     msvcrt = None  # type: ignore[assignment]
 
-from .errors import ConfigError, RunError
+from .errors import ConfigError, JournalError, RunError
 from .journal import canonical_json, read_events, run_lock, verify_chain
-from .paths import ensure_within, write_bytes_nofollow
+from .paths import ensure_within, validate_run_id, write_bytes_nofollow
 
 KEY_ENV = "FACTORY_JOURNAL_KEY"
 STORE_ENV = "FACTORY_CHECKPOINT_DIR"
@@ -100,7 +100,7 @@ def store_dir(explicit: str | Path | None = None) -> Path:
 
 
 def store_path(run_id: str, store: Path | None = None) -> Path:
-    return (store or store_dir()) / f"{run_id}.json"
+    return (store or store_dir()) / f"{validate_run_id(run_id)}.json"
 
 
 def _signature(key: bytes, body: dict[str, Any]) -> str:
@@ -287,8 +287,9 @@ def checkpoint_state(run_dir: Path, store: Path | None = None) -> dict[str, Any]
     checkpoints = list(document.get("checkpoints") or [])
     if not checkpoints:
         return {"status": "unsigned", "checkpoints": 0, "store": str(store_path(run_dir.name, store))}
-    with run_lock(run_dir):
-        events = read_events(run_dir / "blackbox.jsonl")
+    # Read-only: no run_lock here, so `factory verify` and MCP work on a
+    # read-only filesystem and do not create blackbox.lock.
+    events = read_events(run_dir / "blackbox.jsonl")
     head = str(events[-1]["hash"]) if events else ""
     count = len(events)
     newest = checkpoints[-1]
@@ -321,11 +322,11 @@ def checkpoint_state(run_dir: Path, store: Path | None = None) -> dict[str, Any]
             else:
                 result["status"] = "diverged"
     run_copy = run_dir / RUN_COPY
-    if run_copy.is_symlink() or (
-        run_copy.is_file()
-        and run_copy.read_text(encoding="utf-8")
-        != json.dumps(document, indent=2, ensure_ascii=False, sort_keys=True) + "\n"
-    ):
+    if run_copy.is_symlink():
+        result["run_copy_edited"] = True
+    elif not run_copy.is_file():
+        result["run_copy_missing"] = True
+    elif run_copy.read_text(encoding="utf-8") != json.dumps(document, indent=2, ensure_ascii=False, sort_keys=True) + "\n":
         result["run_copy_edited"] = True
     return result
 
@@ -343,7 +344,10 @@ def verify_checkpoint(  # noqa: C901
     `checkpoint_state`, not turned into a failure of a journal that is still
     internally consistent.
     """
-    state = checkpoint_state(run_dir, store)
+    try:
+        state = checkpoint_state(run_dir, store)
+    except (ConfigError, JournalError) as exc:
+        return [f"checkpoint state cannot be read: {exc}"]
     if state["status"] == "unsigned":
         return []
     if state["status"] == "missing_store":
@@ -357,7 +361,10 @@ def verify_checkpoint(  # noqa: C901
             f"{state.get('run_id')!r}, not {Path(run_dir).resolve().name!r}"
         ]
     errors: list[str] = []
-    document = read_store(Path(run_dir).resolve().name, store) or {}
+    try:
+        document = read_store(Path(run_dir).resolve().name, store) or {}
+    except (ConfigError, JournalError) as exc:
+        return [f"checkpoint store cannot be read: {exc}"]
     checkpoints = list(document.get("checkpoints") or [])
     secret = key if key is not None else None
     if secret is None:
@@ -404,5 +411,9 @@ def verify_checkpoint(  # noqa: C901
     if state.get("run_copy_edited"):
         errors.append(
             f"{RUN_COPY} inside the run differs from the checkpoint store copy"
+        )
+    if state.get("run_copy_missing"):
+        errors.append(
+            f"{RUN_COPY} inside the run is missing while the external checkpoint store exists"
         )
     return errors

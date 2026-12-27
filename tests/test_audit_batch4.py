@@ -221,3 +221,62 @@ def test_sta06_command_policy_requires_existing_cwd(tmp_path, monkeypatch):
     result = evaluate_policies(run_root, "gate_s4", path=path)
     assert not result.ok
     assert any("not a directory" in failure for failure in result.failures)
+
+
+def _signed_run(tmp_path, monkeypatch):
+    from factory.checkpoint import sign_run
+    from factory.engine import init_run
+
+    runs = tmp_path / "runs"
+    runs.mkdir(parents=True)
+    run_dir, _state, _event = init_run("run-01", "nano", root=runs)
+    key_file = tmp_path / "journal.key"
+    key_file.write_bytes(bytes(range(32)).hex().encode("ascii"))
+    store = tmp_path / "store"
+    sign_run(run_dir, key_file=key_file, store=store)
+    return run_dir, key_file, store
+
+
+def test_sta08_checkpoint_state_is_read_only_without_run_lock(tmp_path, monkeypatch):
+    from factory import checkpoint
+
+    run_dir, _key_file, store = _signed_run(tmp_path, monkeypatch)
+
+    def forbidden(_path):
+        raise AssertionError("checkpoint_state must not take the write lock")
+
+    monkeypatch.setattr(checkpoint, "run_lock", forbidden)
+    assert checkpoint.checkpoint_state(run_dir, store)["status"] == "signed"
+
+
+def test_sta08_missing_run_copy_is_an_error(tmp_path, monkeypatch):
+    from factory.checkpoint import checkpoint_state, verify_checkpoint
+
+    run_dir, key_file, store = _signed_run(tmp_path, monkeypatch)
+    (run_dir / "checkpoint.json").unlink()
+    state = checkpoint_state(run_dir, store)
+    assert state.get("run_copy_missing") is True
+    errors = verify_checkpoint(run_dir, key_file=key_file, store=store)
+    assert any("missing" in error for error in errors)
+
+
+def test_sta08_verify_checkpoint_reports_broken_store_and_journal(tmp_path, monkeypatch):
+    from factory.checkpoint import verify_checkpoint
+
+    run_dir, key_file, store = _signed_run(tmp_path, monkeypatch)
+    (store / "run-01.json").write_text("{broken", encoding="utf-8")
+    errors = verify_checkpoint(run_dir, key_file=key_file, store=store)
+    assert errors and "cannot be read" in errors[0]
+
+    run_dir2, key_file2, store2 = _signed_run(tmp_path / "second", monkeypatch)
+    with (run_dir2 / "blackbox.jsonl").open("a", encoding="utf-8") as handle:
+        handle.write("not json\n")
+    errors = verify_checkpoint(run_dir2, key_file=key_file2, store=store2)
+    assert errors and "cannot be read" in errors[0]
+
+
+def test_sta08_store_path_validates_run_id(tmp_path):
+    from factory.checkpoint import store_path
+
+    with pytest.raises(RunError):
+        store_path("../escape", tmp_path)

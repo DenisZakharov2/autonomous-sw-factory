@@ -14,7 +14,8 @@ from pathlib import Path
 
 import pytest
 
-from factory.engine import artifact_rerecord
+from factory.engine import artifact_rerecord as _artifact_rerecord
+from factory.engine import make_approval_token
 from factory.errors import JournalError, RunError
 from factory.journal import read_events, verify_chain
 from factory.verify import rerecord_summary, verify_run
@@ -25,6 +26,22 @@ SPEC = "artifacts/spec.md"
 OWNER = "01-smart-interviewer"
 TASK_FILE = "product/src/todo.py"
 TASK_ID = "TASK-001"
+KEY = b"r" * 32
+
+
+def artifact_rerecord(run_id, *, path, role, reason, evidence, root=None,
+                      approver=None, approval_token=None):
+    """Re-record through the human gate of an accepted stage (ENG-06)."""
+    if root is not None and approver is None:
+        approver = "human:reviewer"
+        approval_token = make_approval_token(
+            key=KEY, run_id=run_id, subject="gate_s1",
+            approver=approver, action="approve",
+        )
+    return _artifact_rerecord(
+        run_id, path=path, role=role, reason=reason, evidence=evidence,
+        root=root, approver=approver, approval_token=approval_token,
+    )
 
 
 @pytest.fixture()
@@ -33,6 +50,8 @@ def run(tmp_path, monkeypatch) -> Path:
     target = tmp_path / "nano-todo"
     shutil.copytree(EXAMPLE, target)
     monkeypatch.setenv("FACTORY_ROOT", str(target))
+    monkeypatch.setenv("FACTORY_APPROVAL_KEY", KEY.decode())
+    monkeypatch.setenv("FACTORY_CHECKPOINT_DIR", str(tmp_path / "ckpt"))
     assert verify_run(target) == []
     return target
 

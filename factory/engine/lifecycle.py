@@ -5,12 +5,13 @@ import shutil
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 from ..config import load_pipeline
 from ..errors import RunError
-from ..journal import record_event, run_lock
+from ..journal import _locked, record_event, run_lock
 from ..paths import run_dir as safe_run_dir
-from ..paths import runs_root, validate_run_id
+from ..paths import runs_root, safe_write_text, validate_run_id
 from ..state import (
     AUTONOMY_MULTIPLIERS,
     load_state,
@@ -24,7 +25,10 @@ from .common import _model_for
 
 def _archive_existing(run_dir: Path) -> Path:
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    archive = run_dir.parent / ".archive" / f"{run_dir.name}-{stamp}"
+    # Микросекунды разрешают метку до секунды, а короткий uuid разрешает два
+    # архива в одну и ту же секунду — иначе второй `init --force` вложит
+    # архив внутрь первого (ENG-12).
+    archive = run_dir.parent / ".archive" / f"{run_dir.name}-{stamp}-{uuid4().hex[:6]}"
     archive.parent.mkdir(parents=True, exist_ok=True)
     shutil.move(str(run_dir), str(archive))
     return archive
@@ -51,11 +55,15 @@ def init_run(
     validated_paths = validate_artifact_paths(artifact_paths)
     base = runs_root(root)
     target = safe_run_dir(run_id, base)
-    if target.exists() and any(target.iterdir()):
-        if not force:
-            raise RunError(f"run {run_id!r} already exists; use --force to archive it")
-        _archive_existing(target)
-    target.mkdir(parents=True, exist_ok=True)
+    # Проверка существования и архивация под блокировкой runs_root, чтобы два
+    # параллельных `init --force` в одну секунду не наложили архивы друг на
+    # друга (ENG-12).
+    with _locked(base / ".init-lock"):
+        if target.exists() and any(target.iterdir()):
+            if not force:
+                raise RunError(f"run {run_id!r} already exists; use --force to archive it")
+            _archive_existing(target)
+        target.mkdir(parents=True, exist_ok=True)
     subdirs = [
         "backups", "artifacts", "artifacts/adr", "artifacts/screens", "artifacts/patches",
         "artifacts/verification", "tasks", "runtime", "runtime/agent", "runtime/evidence",
@@ -67,9 +75,11 @@ def init_run(
     for sub in subdirs:
         (target / sub).mkdir(parents=True, exist_ok=True)
     # Create usage.jsonl as a regular file so ro-bind works from the first step.
-    (target / "runtime" / "usage.jsonl").write_text("", encoding="utf-8")
+    # Symlink-safe writes: a symlinked `usage.jsonl` must not be followed
+    # (ENG-12).
+    safe_write_text(target / "runtime" / "usage.jsonl", "")
     if idea:
-        (target / "idea.md").write_text(idea.strip() + "\n", encoding="utf-8")
+        safe_write_text(target / "idea.md", idea.strip() + "\n")
     model = _model_for("00-orchestrator", "tier-3-frontier")
     with run_lock(target):
         state = new_state(

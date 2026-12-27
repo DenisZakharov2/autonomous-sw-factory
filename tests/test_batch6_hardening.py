@@ -55,6 +55,8 @@ def example_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     target = tmp_path / "nano-todo"
     shutil.copytree(EXAMPLE, target)
     monkeypatch.setenv("FACTORY_ROOT", str(target))
+    monkeypatch.setenv("FACTORY_APPROVAL_KEY", KEY.decode())
+    monkeypatch.setenv("FACTORY_CHECKPOINT_DIR", str(tmp_path / "ckpt"))
     return target
 
 
@@ -145,6 +147,11 @@ def test_rerecord_rejects_plan_traceability_api_contract_and_lock(
         artifact_rerecord(
             "nano-todo", path="artifacts/traceability.json", role="01-smart-interviewer",
             reason="missing test", evidence=["e"], root=root,
+            approver="human:reviewer",
+            approval_token=make_approval_token(
+                key=KEY, run_id="nano-todo", subject="gate_s1",
+                approver="human:reviewer", action="approve",
+            ),
         )
 
     contract = example_run / "artifacts" / "api-contract.md"

@@ -56,6 +56,11 @@ def _advance_to(run, target):
         if stage["order"] < order[target]:
             state["stage_status"][stage["id"]] = "accepted"
             state["gate_status"][stage["gate"]["id"]]["status"] = "approved"
+    # Accepted human-gated / restore-drill stages carry the matching flags.
+    if order["s_in"] < order[target]:
+        state["restore_drill_passed"] = True
+    if order["s1_spec"] < order[target]:
+        state["human_spec_approved"] = True
     state["stage_status"][target] = "in_progress"
     state["current_stage"] = target
     save_state(run, state)
@@ -75,6 +80,15 @@ def test_gate_reject_accepts_declared_human(nano_run):
     run, _, _ = nano_run
     # Set approval key and generate token for human approver
     os.environ["FACTORY_APPROVAL_KEY"] = "a" * 32
+    _file(run, "artifacts/interview-brief.md",
+           "## 1. Цель (JTBD)\n\nХранить задачи.\n## 2. Out-of-Scope\n\nНет.\n"
+           "## 3. Требования\n\nОдна строка.\n## 4. Профиль\n\nОдин пользователь.\n")
+    _file(run, "artifacts/GLOSSARY.md", "## Термины\n\nЗадача — единица работы.\n")
+    submit_work(
+        "run-01", stage_id="s00_intake", role="01-smart-interviewer",
+        artifacts=["artifacts/interview-brief.md", "artifacts/GLOSSARY.md"],
+        root=run.parent,
+    )
     token = make_approval_token(
         key=b"a" * 32,
         run_id="run-01",
@@ -282,7 +296,15 @@ def test_gate_reject_and_reset_cycle(nano_run):
     """Test that gate can be rejected, reset, and rejected again."""
     run, _, _ = nano_run
     os.environ["FACTORY_APPROVAL_KEY"] = "a" * 32
-    
+    _file(run, "artifacts/interview-brief.md",
+           "## 1. Цель (JTBD)\n\nХранить задачи.\n## 2. Out-of-Scope\n\nНет.\n"
+           "## 3. Требования\n\nОдна строка.\n## 4. Профиль\n\nОдин пользователь.\n")
+    _file(run, "artifacts/GLOSSARY.md", "## Термины\n\nЗадача — единица работы.\n")
+    submit_work(
+        "run-01", stage_id="s00_intake", role="01-smart-interviewer",
+        artifacts=["artifacts/interview-brief.md", "artifacts/GLOSSARY.md"],
+        root=run.parent,
+    )
     # First rejection
     token1 = make_approval_token(
         key=b"a" * 32,
@@ -299,7 +321,7 @@ def test_gate_reject_and_reset_cycle(nano_run):
     assert state["gate_status"]["gate_s00"]["status"] == "rejected"
     assert state["gate_status"]["gate_s00"]["attempts"] == 1
     
-    # Reset the gate (attempts should persist across resets for escalation tracking)
+    # Reset the gate: attempts are zeroed (the journal keeps the history).
     from factory.engine import stage_reset
     token2 = make_approval_token(
         key=b"a" * 32,
@@ -313,9 +335,17 @@ def test_gate_reject_and_reset_cycle(nano_run):
     
     state = load_state(run)
     assert state["gate_status"]["gate_s00"]["status"] == "pending"
-    assert state["gate_status"]["gate_s00"]["attempts"] == 1  # Attempts persist across resets
+    assert state["gate_status"]["gate_s00"]["attempts"] == 0
     
-    # Second rejection after reset
+    # Re-submit, then reject again after reset.
+    _file(run, "artifacts/interview-brief.md",
+           "## 1. Цель (JTBD)\n\nХранить задачи.\n## 2. Out-of-Scope\n\nНет.\n"
+           "## 3. Требования\n\nОдна строка.\n## 4. Профиль\n\nОдин пользователь.\n\n")
+    submit_work(
+        "run-01", stage_id="s00_intake", role="01-smart-interviewer",
+        artifacts=["artifacts/interview-brief.md", "artifacts/GLOSSARY.md"],
+        root=run.parent,
+    )
     token3 = make_approval_token(
         key=b"a" * 32,
         run_id="run-01",
@@ -328,7 +358,7 @@ def test_gate_reject_and_reset_cycle(nano_run):
     
     state = load_state(run)
     assert state["gate_status"]["gate_s00"]["status"] == "rejected"
-    assert state["gate_status"]["gate_s00"]["attempts"] == 2  # Attempts accumulate
+    assert state["gate_status"]["gate_s00"]["attempts"] == 1
     
     # Reset again
     token4 = make_approval_token(
@@ -343,9 +373,17 @@ def test_gate_reject_and_reset_cycle(nano_run):
     
     state = load_state(run)
     assert state["gate_status"]["gate_s00"]["status"] == "pending"
-    assert state["gate_status"]["gate_s00"]["attempts"] == 2  # Attempts persist
+    assert state["gate_status"]["gate_s00"]["attempts"] == 0
     
     # Third rejection
+    _file(run, "artifacts/interview-brief.md",
+           "## 1. Цель (JTBD)\n\nХранить задачи.\n## 2. Out-of-Scope\n\nНет.\n"
+           "## 3. Требования\n\nОдна строка.\n## 4. Профиль\n\nОдин пользователь.\n\n\n")
+    submit_work(
+        "run-01", stage_id="s00_intake", role="01-smart-interviewer",
+        artifacts=["artifacts/interview-brief.md", "artifacts/GLOSSARY.md"],
+        root=run.parent,
+    )
     token5 = make_approval_token(
         key=b"a" * 32,
         run_id="run-01",
@@ -358,7 +396,7 @@ def test_gate_reject_and_reset_cycle(nano_run):
     
     state = load_state(run)
     assert state["gate_status"]["gate_s00"]["status"] == "rejected"
-    assert state["gate_status"]["gate_s00"]["attempts"] == 3  # Attempts accumulate
+    assert state["gate_status"]["gate_s00"]["attempts"] == 1
     
     # Verify multiple reject/reset cycles work
     del os.environ["FACTORY_APPROVAL_KEY"]

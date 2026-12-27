@@ -14,6 +14,7 @@ from factory.engine import (
     approval_key_bytes,
     gate_approve,
     gate_reject,
+    import_plan,
     make_approval_token,
     next_action,
     stage_reset,
@@ -68,6 +69,10 @@ def _advance_to(run: Path, target: str) -> None:
         if stage["order"] < order[target]:
             state["stage_status"][stage["id"]] = "accepted"
             state["gate_status"][stage["gate"]["id"]]["status"] = "approved"
+    if order["s_in"] < order[target]:
+        state["restore_drill_passed"] = True
+    if order["s1_spec"] < order[target]:
+        state["human_spec_approved"] = True
     state["stage_status"][target] = "in_progress"
     state["current_stage"] = target
     save_state(run, state)
@@ -266,6 +271,7 @@ def test_task_dispatch_claim_submit_accept(nano_run, monkeypatch):
     monkeypatch.setenv("FACTORY_APPROVAL_KEY", "a" * 32)
     _advance_to(run, "s4_build")
     _write(run, "artifacts/plan.md", PLAN)
+    import_plan("run-01", root=run.parent)
     first = next_action("run-01", root=run.parent)
     assert first["task_id"] == "TASK-001"
     assert first["next_command"].startswith("factory task claim")
@@ -288,6 +294,7 @@ def test_dependent_task_is_not_dispatched_early(nano_run, monkeypatch):
     monkeypatch.setenv("FACTORY_APPROVAL_KEY", "a" * 32)
     _advance_to(run, "s4_build")
     _write(run, "artifacts/plan.md", PLAN_DEP)
+    import_plan("run-01", root=run.parent)
     order = next_action("run-01", root=run.parent)
     assert order["task_id"] == "TASK-001"
     task_claim("run-01", "TASK-001", "12-fullstack-developer", root=run.parent)
@@ -322,6 +329,7 @@ def test_accept_risk_unblocks_an_escalated_gate(nano_run, monkeypatch):
     run, _, _ = nano_run
     monkeypatch.setenv("FACTORY_APPROVAL_KEY", "a" * 32)
     key = b"a" * 32
+    _submit_intake(run)
     for attempt in range(3):
         token = _approval_token(key, "run-01", "gate_s00", "human:reviewer", "reject")
         gate_reject("run-01", gate_id="gate_s00", approver="human:reviewer",
@@ -339,11 +347,12 @@ def test_accept_risk_unblocks_an_escalated_gate(nano_run, monkeypatch):
     assert state["gate_status"]["gate_s00"]["status"] == "approved"
 
 
-def test_stage_reset_unblocks_and_preserves_attempts(nano_run, monkeypatch):
-    """A reset opens a new decision cycle but keeps the escalation counter."""
+def test_stage_reset_unblocks_and_clears_attempts(nano_run, monkeypatch):
+    """A reset opens a new decision cycle and zeroes attempts (ENG-16)."""
     run, _, _ = nano_run
     monkeypatch.setenv("FACTORY_APPROVAL_KEY", "a" * 32)
     key = b"a" * 32
+    _submit_intake(run)
     for attempt in range(3):
         token = _approval_token(key, "run-01", "gate_s00", "human:reviewer", "reject")
         gate_reject("run-01", gate_id="gate_s00", approver="human:reviewer",
@@ -355,7 +364,7 @@ def test_stage_reset_unblocks_and_preserves_attempts(nano_run, monkeypatch):
     assert state["stage_status"]["s00_intake"] == "pending"
     assert state["gate_status"]["gate_s00"]["status"] == "pending"
     assert state["gate_status"]["gate_s00"]["approvals"] == []
-    assert state["gate_status"]["gate_s00"]["attempts"] == 3
+    assert state["gate_status"]["gate_s00"]["attempts"] == 0
 
 
 def test_blocking_veto_reopens_and_then_escalates(nano_run, monkeypatch):
@@ -574,6 +583,11 @@ def test_gate_reject_self_rework_returns_produce_with_feedback(nano_run, monkeyp
     # Верификатор вернул FAIL — отчёт на диске.
     write_stage_verification(run, "s4_build", verdict="FAIL",
                              reason="хакерские байты в product/src/todo.py")
+    submit_work(
+        "run-01", stage_id="s4_build", role="02-independent-verifier",
+        artifacts=["artifacts/verification/s4_build/verification.md"],
+        root=run.parent,
+    )
 
     token = _approval_token(key, "run-01", "gate_s4", "02-independent-verifier", "reject")
     gate_reject("run-01", gate_id="gate_s4", approver="02-independent-verifier",

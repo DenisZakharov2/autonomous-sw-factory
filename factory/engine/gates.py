@@ -6,6 +6,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import secrets
 import time
 from collections.abc import Iterator
@@ -41,7 +42,7 @@ from ..state import (
     stage_gate,
 )
 from ..verify import parse_role, verify_run
-from .common import VERIFIER, _model_for, verification_policy
+from .common import VERIFIER, _model_for, open_gate_slots, verification_policy
 from .core import (
     _import_plan_state,
     _prepare_plan,
@@ -262,6 +263,8 @@ def make_approval_token(
         raise RunError(f"unknown approval action {action!r}")
     if not 1 <= int(ttl_s) <= MAX_APPROVAL_TTL_S:
         raise RunError(f"approval ttl must be 1..{MAX_APPROVAL_TTL_S} seconds")
+    if "|" in subject or "|" in approver:
+        raise RunError("approval token subject and approver must not contain '|'")
     exp = int(now if now is not None else time.time()) + int(ttl_s)
     jti = secrets.token_urlsafe(16)
     digest = hmac.new(
@@ -303,15 +306,21 @@ def _verify_approval_token(
             "for human gate decisions (format: exp.jti.hmac)"
         )
     exp_text, jti, digest = token.split(".", 2)
+    if "|" in subject or "|" in approver:
+        raise RunError("approval token subject and approver must not contain '|'")
     try:
         exp = int(exp_text)
     except ValueError as exc:
         raise RunError("approval token expiry is not an integer") from exc
     now = int(time.time())
-    if exp < now:
+    if exp <= now:
         raise RunError("approval token has expired; mint a new --approval-token")
     if exp > now + MAX_APPROVAL_TTL_S:
         raise RunError("approval token expiry is too far in the future")
+    if not re.fullmatch(r"[A-Za-z0-9_-]{8,128}", jti or ""):
+        raise RunError(
+            f"approval token jti is invalid: must be 8..128 chars of [A-Za-z0-9_-], got {jti!r}"
+        )
     expected = hmac.new(
         key,
         f"{run_id}|{subject}|{approver}|{action}|{exp}|{jti}".encode(),
@@ -445,6 +454,12 @@ def gate_approve(  # noqa: C901
             raise VerificationError(
                 "gate policies failed:\n- " + "\n- ".join(policy_result.failures)
             )
+        # Validate the plan before anything is journaled or any token is
+        # spent: an invalid plan.md must refuse the decision without burning
+        # the operator's approval token or recording a VERIFY PASS (ENG-07).
+        prepared_plan = (
+            _prepare_plan(run_dir, state) if stage["id"] == "s3_plan" else None
+        )
         if needs_role_verification:
             # The verdict is recorded before the gate decision, so the journal
             # always reads producer → VERIFY → GATE_DECISION.  The verifier
@@ -503,6 +518,26 @@ def gate_approve(  # noqa: C901
         # Check for duplicate approval
         if any(a["approver"] == approver for a in gate["approvals"]):
             raise RunError(f"{approver} already approved this gate")
+        # Each `approvers` slot decides at most once: a single "human" slot is
+        # consumed by the first human signature, so two different humans cannot
+        # satisfy a mixed gate ["02-independent-verifier", "human"] without its
+        # role approver (ENG-05).  Named human:<id> slots are literal.
+        gate_approvers = [
+            str(a) for a in stage["gate"].get("approvers", [stage["gate"].get("approver", "human")])
+        ]
+        open_slots = open_gate_slots(gate_approvers, gate["approvals"])
+        can_take = approver in open_slots or (
+            is_human_approver(approver) and "human" in open_slots
+        )
+        if not can_take:
+            if is_human_approver(approver):
+                raise RunError(
+                    f"gate {gate_id} has no free human approval slot "
+                    f"for {approver}"
+                )
+            raise RunError(
+                f"gate {gate_id} has no free approval slot for {approver}"
+            )
         
         # Add approval
         gate["approvals"].append({
@@ -534,7 +569,6 @@ def gate_approve(  # noqa: C901
                 state["restore_drill_passed"] = True
             set_current_stage(state, pipeline)
             
-            prepared_plan = _prepare_plan(run_dir, state) if stage["id"] == "s3_plan" else None
             model = _model_for("00-orchestrator" if is_human_approver(approver) else approver, "tier-3-frontier")
             role = "00-orchestrator" if is_human_approver(approver) else approver
             event = record_event(
@@ -614,22 +648,45 @@ def gate_reject(  # noqa: RET503
         state = load_state(run_dir)
         registry = load_run_artifacts(run_dir, state)
         _require_current(state, pipeline, stage)
+        # A reject reopens work in progress or under review; pending,
+        # escalated and blocked stages carry no live decision to reject.
+        _require_stage_status(state, stage, {"in_progress", "review"})
         # Multi-approver logic for reject: validate gate status before writing any journal event
         gate = stage_gate(state, stage)
         if gate["status"] == "approved":
             raise RunError(f"gate {gate_id} already approved")
+        # Validate the FAIL report before spending the token or journaling:
+        # a FAIL report that predates the last producer submission describes
+        # bytes that moved since it was written, and rejecting on it would
+        # close the stage on old work (ENG-07).
+        fail_report_path: Path | None = None
         if verification_policy(state) == "role" and stage_declares_verification(
             registry, stage
         ):
-            _path, report_errors, verdict, _reason = verification_report(
+            path, report_errors, verdict, _reason = verification_report(
                 run_dir, registry, stage_id=stage["id"]
             )
             if not report_errors and verdict == "FAIL":
-                _record_verification_locked(
-                    run_dir, state, registry, stage_id=stage["id"], task_id=None,
-                    evidence=evidence or ["gate rejected"],
-                )
-                save_state(run_dir, state)
+                from .verification import _report_is_current
+
+                if not _report_is_current(
+                    run_dir, stage_id=stage["id"], task_id=None, report_path=path
+                ):
+                    raise VerificationError(
+                        f"gate {gate_id}: the FAIL report predates the last "
+                        "submission; re-verify before rejecting"
+                    )
+                fail_report_path = path
+        # Spend the human token after every precondition passed, before any
+        # journal or state mutation (fail-closed replay protection, ENG-07).
+        if jti is not None:
+            _spend_jti(jti)
+        if fail_report_path is not None:
+            _record_verification_locked(
+                run_dir, state, registry, stage_id=stage["id"], task_id=None,
+                evidence=evidence or ["gate rejected"],
+            )
+            save_state(run_dir, state)
         entries = _stage_entries(run_dir, stage, pipeline, registry, state)
 
         # Add rejection (reject immediately overrides any partial approvals)
@@ -676,8 +733,6 @@ def gate_reject(  # noqa: RET503
         set_current_stage(state, pipeline)
         model = _model_for("00-orchestrator" if is_human_approver(approver) else approver)
         role = "00-orchestrator" if is_human_approver(approver) else approver
-        if jti is not None:
-            _spend_jti(jti)
         event = record_event(
             run_dir,
             state,
@@ -738,6 +793,18 @@ def accept_risk(
             raise RunError(f"stage {stage['id']} is {status}; there is no risk to accept")
         events = read_events(run_dir / "blackbox.jsonl")
         overridden = _latest_judgement(events, stage_id=stage["id"], task_id=None)
+        # A role-gated stage cannot be closed under accepted risk when there is
+        # no verdict to override: that would let a human close a stage the
+        # verifier never looked at (ENG-04).
+        if (
+            verification_policy(state) == "role"
+            and stage_declares_verification(registry, stage)
+            and overridden is None
+        ):
+            raise RunError(
+                f"stage {stage['id']} has no recorded verdict to accept risk "
+                "against; the verifier must judge it first"
+            )
         entries = _stage_entries(run_dir, stage, pipeline, registry, state)
         evidence = [f"risk: {risk}", f"mitigation: {mitigation}"]
         if expires:
@@ -812,13 +879,15 @@ def stage_reset(
         gate = stage_gate(state, stage)
         gate["status"] = "pending"
         # A fresh cycle starts after a human reset: old partial approvals and
-        # rejections must not decide the next round.  Attempts are kept so a
-        # reset cannot be used to bypass escalation.
+        # rejections must not decide the next round, and attempts are reset so
+        # the stage does not escalate on the first reject after a manual reset
+        # (the history stays in blackbox.jsonl) (ENG-16).
         gate["approvals"] = []
         gate["rejections"] = []
         gate["decided_by"] = None
         gate["decided_at"] = None
         gate["evidence"] = []
+        gate["attempts"] = 0
         state["veto_counters"][stage["id"]] = 0
         for task in state["tasks"].values():
             if task.get("stage") == stage["id"] and task.get("status") in {
@@ -943,6 +1012,10 @@ def veto(
     with run_lock(run_dir):
         state = load_state(run_dir)
         _require_current(state, pipeline, stage)
+        # A veto on an already-closed stage would silently reopen a decision a
+        # human already made (or an escalation nobody resolved).  Only work in
+        # progress or under review may be vetoed back to rework.
+        _require_stage_status(state, stage, {"in_progress", "review"})
         if role not in effective_roles(pipeline, state["mode"], stage):
             raise RunError(f"role {role} is not active on {stage_id}")
         budget = load_budget()
@@ -954,7 +1027,14 @@ def veto(
             action = f"Veto {code} by {role}: limit {limit} reached, escalated to human"
         else:
             state["stage_status"][stage["id"]] = "in_progress"
-            _reopen_stage_tasks(state, stage["id"])
+            # Veto returns work to its rework target.  When the target is a
+            # different stage (s5_acceptance / s6_security -> s4_build) the
+            # whole chain between them reopens; otherwise just this stage's
+            # tasks go back to pending.
+            if stage["rework_to"] != stage["id"]:
+                _reset_rework_chain(state, pipeline, stage["rework_to"], stage)
+            else:
+                _reopen_stage_tasks(state, stage["id"])
             if stage["id"] == "s1_spec":
                 state["human_spec_approved"] = False
             elif stage["id"] == "s_in":

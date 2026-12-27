@@ -3,11 +3,29 @@ from __future__ import annotations
 
 from typing import Any
 
-from ..config import resolve_model
+from ..config import is_human_approver, resolve_model
 from ..verify import parse_role
 
 VERIFIER = "02-independent-verifier"
 VERIFICATION_IDS = {"verification", "task_verification"}
+
+
+def open_gate_slots(
+    approvers: list[str], approvals: list[dict[str, Any]]
+) -> list[str]:
+    """Declared approver slots that no recorded approval has consumed yet.
+
+    A `"human"` slot is a wildcard: any `human:*` signature consumes it.  A
+    named `human:<id>` slot is literal and only that identity consumes it.
+    """
+    slots = [str(a) for a in approvers]
+    for item in approvals:
+        name = str(item.get("approver") or "")
+        if name in slots:
+            slots.remove(name)
+        elif is_human_approver(name) and "human" in slots:
+            slots.remove("human")
+    return slots
 
 
 def verification_policy(state: dict[str, Any]) -> str | None:

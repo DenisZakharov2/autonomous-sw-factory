@@ -30,4 +30,31 @@ def check_state_consistency(run_dir: Path, state: dict[str, Any], pipeline: dict
             errors.append(
                 f"stage {item['id']}: accepted while gate is {gate.get('status', 'missing')!r}"
             )
+    # `s1_spec` закрывается только человеком, `s_in` — только после успешной
+    # восстановительной проверки.  Принятая стадия без соответствующего флага
+    # означает, что человек не участвовал (ENG-13).
+    if state["stage_status"].get("s1_spec") == "accepted" and not state.get(
+        "human_spec_approved"
+    ):
+        errors.append("stage s1_spec is accepted but human_spec_approved is false")
+    if state["stage_status"].get("s_in") == "accepted" and not state.get(
+        "restore_drill_passed"
+    ):
+        errors.append("stage s_in is accepted but restore_drill_passed is false")
+    # Принятые стадии могут идти только до current_stage: ни одна принятая
+    # стадия не может опережать текущую.
+    stage = current_stage(state, pipeline)
+    current_order = stage["order"] if stage else None
+    if current_order is not None:
+        accepted_after = [
+            item["id"]
+            for item in pipeline["stages"]
+            if state["stage_status"].get(item["id"]) == "accepted"
+            and item["order"] > current_order
+        ]
+        if accepted_after:
+            errors.append(
+                f"accepted stages after current stage {state['current_stage']!r}: "
+                f"{sorted(accepted_after)}"
+            )
     return errors

@@ -75,10 +75,27 @@ def _submit_intake(run: Path) -> dict:
     )
 
 
-def _set_required(run: Path, gate_id: str, required: int) -> None:
+def _set_required(
+    run: Path, gate_id: str, required: int, monkeypatch=None
+) -> None:
     state = load_state(run)
-    state["gate_status"][gate_id]["required_approvals"] = required
+    gate = state["gate_status"][gate_id]
+    gate["required_approvals"] = required
+    approvers = list(gate.get("approvers") or ["human"])
+    while len(approvers) < required:
+        approvers.append(approvers[-1] if approvers else "human")
+    gate["approvers"] = approvers
     save_state(run, state)
+    if monkeypatch is not None:
+        # Gate approval reads the declared slots from the pipeline config:
+        # a second human approval needs a second declared human slot (ENG-05).
+        patched = copy.deepcopy(load_pipeline())
+        for stage in patched["stages"]:
+            if stage["gate"]["id"] == gate_id:
+                stage["gate"]["approvers"] = approvers
+                stage["gate"].pop("approver", None)
+                stage["gate"]["required_approvals"] = required
+        monkeypatch.setattr(gates_mod, "load_pipeline", lambda: copy.deepcopy(patched))
 
 
 def _approve(run: Path, approver: str, token: str, gate_id: str = "gate_s00") -> dict:
@@ -104,15 +121,19 @@ def _advance_to(run: Path, target: str) -> None:
         if stage["order"] < order[target]:
             state["stage_status"][stage["id"]] = "accepted"
             state["gate_status"][stage["gate"]["id"]]["status"] = "approved"
+    if order["s_in"] < order[target]:
+        state["restore_drill_passed"] = True
+    if order["s1_spec"] < order[target]:
+        state["human_spec_approved"] = True
     state["stage_status"][target] = "in_progress"
     state["current_stage"] = target
     save_state(run, state)
 
 
-def test_multi_approver_partial_then_pass(nano_run, approval_env):
+def test_multi_approver_partial_then_pass(nano_run, approval_env, monkeypatch):
     run, _, _ = nano_run
     _submit_intake(run)
-    _set_required(run, "gate_s00", 2)
+    _set_required(run, "gate_s00", 2, monkeypatch)
 
     event = _approve(run, "human:alice", _token(run, "gate_s00", "human:alice", "approve"))
     assert event["event_type"] == "GATE_DECISION"
@@ -132,10 +153,10 @@ def test_multi_approver_partial_then_pass(nano_run, approval_env):
     assert verify_chain(run / "blackbox.jsonl", run / "state.json") == []
 
 
-def test_duplicate_approver_is_refused_without_burning_the_token(nano_run, approval_env):
+def test_duplicate_approver_is_refused_without_burning_the_token(nano_run, approval_env, monkeypatch):
     run, _, _ = nano_run
     _submit_intake(run)
-    _set_required(run, "gate_s00", 2)
+    _set_required(run, "gate_s00", 2, monkeypatch)
     _approve(run, "human:alice", _token(run, "gate_s00", "human:alice", "approve"))
 
     second = _token(run, "gate_s00", "human:alice", "approve")
@@ -147,10 +168,10 @@ def test_duplicate_approver_is_refused_without_burning_the_token(nano_run, appro
     assert _gate(run)["status"] == "pending"
 
 
-def test_reject_resets_partial_approvals(nano_run, approval_env):
+def test_reject_resets_partial_approvals(nano_run, approval_env, monkeypatch):
     run, _, _ = nano_run
     _submit_intake(run)
-    _set_required(run, "gate_s00", 2)
+    _set_required(run, "gate_s00", 2, monkeypatch)
     _approve(run, "human:alice", _token(run, "gate_s00", "human:alice", "approve"))
 
     gate_reject(
@@ -177,10 +198,10 @@ def test_reject_resets_partial_approvals(nano_run, approval_env):
     assert verify_chain(run / "blackbox.jsonl", run / "state.json") == []
 
 
-def test_spent_token_replay_is_refused(nano_run, approval_env):
+def test_spent_token_replay_is_refused(nano_run, approval_env, monkeypatch):
     run, _, _ = nano_run
     _submit_intake(run)
-    _set_required(run, "gate_s00", 2)
+    _set_required(run, "gate_s00", 2, monkeypatch)
     alice_token = _token(run, "gate_s00", "human:alice", "approve")
     _approve(run, "human:alice", alice_token)
 

@@ -97,7 +97,9 @@ def test_run_without_the_field_reads_as_strict(nano_run):
 def test_gate_attempt_limit_uses_the_multiplier(tmp_path, monkeypatch):
     """s00_intake declares max_attempts=3 (veto cap 3): balanced escalates on the 6th reject."""
     monkeypatch.setenv("FACTORY_APPROVAL_KEY", "a" * 32)
-    run_dir, _state, _ = init_run("run-01", "nano", root=tmp_path, autonomy_level="balanced")
+    run_dir, state, _ = init_run("run-01", "nano", root=tmp_path, autonomy_level="balanced")
+    state["stage_status"]["s00_intake"] = "review"
+    save_state(run_dir, state)
     for attempt in range(5):
         token = make_approval_token(
             key=b"a" * 32, run_id="run-01", subject="gate_s00",

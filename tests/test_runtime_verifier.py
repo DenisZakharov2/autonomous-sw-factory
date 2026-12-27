@@ -77,6 +77,8 @@ def _advance_to(run_dir: Path, stage_id: str) -> None:
             break
         state["stage_status"][stage["id"]] = "accepted"
         state["gate_status"][stage["gate"]["id"]]["status"] = "approved"
+    state["restore_drill_passed"] = True
+    state["human_spec_approved"] = True
     state["stage_status"][stage_id] = "in_progress"
     state["current_stage"] = stage_id
     save_state(run_dir, state)
@@ -803,6 +805,13 @@ def _reject_s4(run_dir: Path, reason: str = "тесты не покрывают 
     write_task_verification(run_dir, "TASK-001")
     task_accept("run-01", "TASK-001", root=run_dir.parent)
     write_stage_verification(run_dir, "s4_build", verdict="FAIL", reason=reason)
+    submit_work(
+        "run-01",
+        stage_id="s4_build",
+        role=VERIFIER,
+        artifacts=["artifacts/verification/s4_build/verification.md"],
+        root=run_dir.parent,
+    )
     gate_reject(
         "run-01",
         gate_id="gate_s4",

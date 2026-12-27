@@ -133,6 +133,7 @@ def _next_role(
     order: dict[str, Any],
     stage: dict[str, Any],
     task: dict[str, Any] | None,
+    approved_approvers: list[dict[str, Any]] | None = None,
 ) -> str | None:
     if task is not None:
         if task.get("status") == "review":
@@ -141,17 +142,19 @@ def _next_role(
     if order.get("action") == "verify":
         return VERIFIER
     if order.get("action") == "gate":
-        from ..config import is_human_approver
-
         approvers = [
             str(a) for a in stage["gate"].get("approvers", [stage["gate"].get("approver", "human")])
         ]
-        # All-human gates stop for a human; a mixed gate first lets its role
-        # approver(s) sign, then stops for the human.
-        role_approvers = [a for a in approvers if not is_human_approver(a)]
-        if not role_approvers:
-            return None
-        return role_approvers[0]
+        # Offer each still-open role slot in order; an all-human gate, or a
+        # mixed gate whose role approver(s) already signed, stops for the
+        # human with no role to offer (ENG-05).  A "human" wildcard slot is
+        # consumed by any human:* signature.
+        from ..config import is_human_approver
+        from .common import open_gate_slots
+
+        slots = open_gate_slots(approvers, approved_approvers or [])
+        role_slots = [a for a in slots if not is_human_approver(a)]
+        return role_slots[0] if role_slots else None
     if pending:
         owner = str(pending[0].get("owner") or "")
         if owner and not owner.startswith("{"):
@@ -410,5 +413,7 @@ def _stage_work_order(
                 for item in order["pending_artifacts"]
                 if item["id"] not in VERIFICATION_IDS
             ]
-    order["next_role"] = _next_role(order["pending_artifacts"], order, stage, None)
+    order["next_role"] = _next_role(
+        order["pending_artifacts"], order, stage, None, gate.get("approvals", [])
+    )
     return order

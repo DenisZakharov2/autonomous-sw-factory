@@ -294,7 +294,10 @@ def test_doctor_says_when_the_sandbox_cannot_run(monkeypatch):
     from factory import verify
     from factory.runtime import sandbox
 
-    monkeypatch.setattr(sandbox, "sandbox_available", lambda *a, **k: False)  # noqa: ARG005
+    monkeypatch.setattr(
+        sandbox, "sandbox_capability",
+        lambda *a, **k: (False, "bubblewrap не установлен"),  # noqa: ARG005
+    )
     warnings = verify._sandbox_boundary_warnings()
     assert any("bubblewrap не установлен" in warning for warning in warnings), warnings
 

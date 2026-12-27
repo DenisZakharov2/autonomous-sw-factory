@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Any
 
 from ..artifacts import resolve_recorded_path, sha256_dir
-from ..config import load_run_artifacts
+from ..config import load_pipeline, load_run_artifacts
 from ..errors import ConfigError, FactoryError
 from ..journal import read_events, sha256_file
 
@@ -64,22 +64,62 @@ def artifact_integrity_errors(  # noqa: C901
     submitted: dict[str, dict[str, dict[str, Any]]] = {}
     task_done: dict[str, list[dict[str, Any]]] = {}
     task_submitted: dict[str, dict[str, dict[str, Any]]] = {}
+    by_id = {stage["id"]: stage for stage in load_pipeline()["stages"]}
     for event in events:
         artifacts = event.get("artifacts") or []
-        if not isinstance(artifacts, list) or not artifacts:
-            continue
         verdict = (event.get("verdict") or {}).get("status")
+        event_type = event.get("event_type")
         stage = str(event.get("stage") or "")
         task = event.get("task_id")
-        if event.get("event_type") == "GATE_DECISION" and verdict in {"PASS", "ACCEPTED_RISK"} and not task:
+        # Clearing events drop previously recorded submissions so a rejected
+        # or reworked stage/task is verified only against its current bytes.
+        # A producer that deleted or renamed a file after a rework must not
+        # make `verify` fail on the artifact that is no longer there (ENG-08).
+        # REWORK/TASK_RESET may carry no artifacts, so this branch runs before
+        # the artifacts-empty check below.
+        if event_type in {"STAGE_RESET", "VETO", "REWORK", "TASK_RESET"} or (
+            event_type == "GATE_DECISION" and verdict in {"FAIL", "BLOCKED", "NEEDS_HUMAN"}
+        ):
+            if task:
+                task_submitted.pop(str(task), None)
+            elif stage:
+                submitted.pop(stage, None)
+                # A rejecting decision sends work back down the `rework_to`
+                # chain: submissions on every stage it reopens are stale too.
+                if event_type == "GATE_DECISION" and verdict in {
+                    "FAIL", "BLOCKED", "NEEDS_HUMAN"
+                }:
+                    cursor = stage
+                    seen = {stage}
+                    while True:
+                        target = str(by_id.get(cursor, {}).get("rework_to") or "")
+                        if not target or target == cursor or target in seen:
+                            break
+                        submitted.pop(target, None)
+                        seen.add(target)
+                        cursor = target
+                # Resetting a stage reopens every task on it: drop their
+                # submissions so a stale task record cannot bind a removed file.
+                if event_type == "STAGE_RESET":
+                    for task_id, task_record in state["tasks"].items():
+                        if task_record.get("stage") == stage:
+                            task_submitted.pop(str(task_id), None)
+            continue
+        if not isinstance(artifacts, list) or not artifacts:
+            continue
+        if (
+            event_type in {"GATE_DECISION", "RISK_ACCEPTANCE"}
+            and verdict in {"PASS", "ACCEPTED_RISK"}
+            and not task
+        ):
             approved[stage] = artifacts
-        elif event.get("event_type") == "TASK_DONE" and task:
+        elif event_type == "TASK_DONE" and task:
             task_done[str(task)] = artifacts
-        elif event.get("event_type") == "ARTIFACT_SUBMIT" and task:
+        elif event_type == "ARTIFACT_SUBMIT" and task:
             task_submitted.setdefault(str(task), {}).update(
                 {str(item.get("path")): item for item in artifacts}
             )
-        elif event.get("event_type") == "ARTIFACT_SUBMIT" and stage:
+        elif event_type == "ARTIFACT_SUBMIT" and stage:
             submitted.setdefault(stage, {}).update(
                 {str(item.get("path")): item for item in artifacts}
             )

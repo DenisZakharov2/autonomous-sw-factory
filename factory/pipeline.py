@@ -133,6 +133,10 @@ def validate_pipeline(pipeline: dict[str, Any] | None = None, registry: dict[str
     for stage in stages:
         if stage["rework_to"] not in by_id:
             errors.append(f"{stage['id']}: rework_to points to unknown stage {stage['rework_to']}")
+        elif by_id[stage["rework_to"]]["order"] > stage["order"]:
+            errors.append(
+                f"{stage['id']}: rework_to {stage['rework_to']} points to a later stage"
+            )
         for entry in stage["entry"]:
             if not entry.endswith(".exit"):
                 errors.append(f"{stage['id']}: entry {entry!r} must look like '<stage>.exit'")
@@ -140,6 +144,11 @@ def validate_pipeline(pipeline: dict[str, Any] | None = None, registry: dict[str
             source = entry[: -len(".exit")]
             if source not in by_id:
                 errors.append(f"{stage['id']}: entry points to unknown stage {source}")
+                continue
+            if by_id[source]["order"] >= stage["order"]:
+                errors.append(
+                    f"{stage['id']}: entry {entry!r} references a later-or-equal stage {source}"
+                )
         for role in stage["roles"]:
             if role not in roles:
                 errors.append(f"{stage['id']}: unknown role {role}")
@@ -155,6 +164,18 @@ def validate_pipeline(pipeline: dict[str, Any] | None = None, registry: dict[str
         for approver in approvers:
             if not is_human_approver(str(approver)) and approver not in roles:
                 errors.append(f"{stage['id']}: gate approver {approver} is not a role")
+        if not approvers:
+            errors.append(f"{stage['id']}: gate {gate['id']} has no approvers")
+        required_approvals = gate.get("required_approvals", 1)
+        if (
+            not isinstance(required_approvals, int)
+            or isinstance(required_approvals, bool)
+            or not 1 <= required_approvals <= len(approvers)
+        ):
+            errors.append(
+                f"{stage['id']}: required_approvals {required_approvals!r} "
+                f"must be between 1 and {len(approvers)}"
+            )
         if not stage["exit"]:
             errors.append(f"{stage['id']}: exit criteria are empty")
     for stage in stages:
@@ -179,7 +200,9 @@ def validate_pipeline(pipeline: dict[str, Any] | None = None, registry: dict[str
             except ConfigError as exc:
                 errors.append(f"mode {mode}: {exc}")
                 continue
-            registry = mode_registry
+            active_registry = mode_registry
+        else:
+            active_registry = registry
         for stage_id, selected in cfg.get("stage_roles", {}).items():
             if stage_id not in by_id:
                 errors.append(f"mode {mode}: stage_roles references unknown stage {stage_id}")
@@ -188,7 +211,7 @@ def validate_pipeline(pipeline: dict[str, Any] | None = None, registry: dict[str
             if unknown:
                 errors.append(f"mode {mode} stage {stage_id}: roles outside mode {unknown}")
         for artifact_id, owner in cfg.get("artifact_owners", {}).items():
-            if artifact_id not in registry["artifacts"]:
+            if artifact_id not in active_registry["artifacts"]:
                 errors.append(f"mode {mode}: artifact_owners references unknown artifact {artifact_id}")
             if owner not in mode_set:
                 errors.append(f"mode {mode}: artifact owner {owner} is not active")
@@ -202,7 +225,7 @@ def validate_pipeline(pipeline: dict[str, Any] | None = None, registry: dict[str
                 errors.append(f"mode {mode}: stage {stage['id']} has no active role")
                 continue
             for artifact_id in stage["artifacts"]:
-                spec = registry["artifacts"].get(artifact_id)
+                spec = active_registry["artifacts"].get(artifact_id)
                 if spec is None:
                     continue
                 owner = effective_owner(pipeline, mode, artifact_id, str(spec.get("owner", "")))

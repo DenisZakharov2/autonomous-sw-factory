@@ -139,25 +139,47 @@ def verification_is_stale(  # noqa: C901
             last = index
     if last is None:
         return True
+    pipeline = load_pipeline()
+    # Stages whose `rework_to` points at this stage: a rejecting, escalating
+    # or resetting decision on one of them reopens this stage's work, so its
+    # old verdict can no longer vouch for the current bytes.
+    rework_from = {
+        str(stage["id"]) for stage in pipeline["stages"] if str(stage.get("rework_to")) == stage_id
+    }
     for event in events[last + 1 :]:
-        if task_id is not None:
-            if event.get("task_id") != task_id:
-                continue
-        elif str(event.get("stage") or "") != stage_id or event.get("task_id"):
-            continue
         event_type = str(event.get("event_type") or "")
+        event_stage = str(event.get("stage") or "")
+        event_task = event.get("task_id")
+        if task_id is not None:
+            concerned = event_task == task_id
+        else:
+            concerned = event_stage == stage_id
+            # A decision on a later stage that sends work back to this one
+            # reopens this stage: treat it as churn of this subject.
+            if (
+                not concerned
+                and event_stage in rework_from
+                and event_type in {"VETO", "REWORK", "STAGE_RESET", "TASK_RESET", "GATE_DECISION"}
+            ):
+                concerned = True
+            # A producer's (re)submission on this stage — including a child
+            # task's `ARTIFACT_SUBMIT` on s4_build — moves the bytes under
+            # the stage-level verdict.
+            if event_type == "ARTIFACT_SUBMIT" and event_stage != stage_id:
+                concerned = False
+        if not concerned:
+            continue
         if event_type in {"VETO", "REWORK", "STAGE_RESET", "TASK_RESET"}:
             return True
         if event_type == "GATE_DECISION" and (event.get("verdict") or {}).get("status") in {
             "FAIL", "BLOCKED", "NEEDS_HUMAN"
         }:
-            # PASS closes the stage and PARTIAL only counts one approver:
-            # neither says the judged bytes moved, so neither stales the
-            # verdict.  A rejecting or escalating decision reopens the work.
+            return True
+        if event_type == "ARTIFACT_RERECORD" and (
+            task_id is None or event_task == task_id
+        ):
             return True
         if event_type == "ARTIFACT_SUBMIT":
-            # The verifier submits its own report; that is not new evidence
-            # about the producers' work.  Any other submit is.
             if str(event.get("role") or "") == VERIFIER:
                 continue
             return True
@@ -444,14 +466,27 @@ def _latest_judgement(
     bytes?" answerable from the journal alone.
     """
     for event in reversed(events):
-        if event.get("event_type") not in {"VERIFY", "REWORK", "TASK_RESET"}:
+        if event.get("event_type") not in {"VERIFY", "REWORK", "TASK_RESET", "STAGE_RESET", "VETO"}:
             continue
+        # A reset or veto of the whole stage discards every task verdict on it:
+        # nothing judged before it can stand as this task's judgement (ENG-03).
+        if (
+            task_id is not None
+            and event.get("event_type") in {"STAGE_RESET", "VETO"}
+            and str(event.get("stage") or "") == stage_id
+            and not event.get("task_id")
+        ):
+            return None
         if in_verdict_scope(event, stage_id=stage_id, task_id=task_id):
+            # A reset or veto discards the verdict it reset: nothing recorded
+            # before it can stand as this subject's judgement (ENG-04).
+            if event.get("event_type") in {"STAGE_RESET", "VETO"}:
+                return None
             return event
     return None
 
 
-def _verdict_is_fresh(
+def _verdict_is_fresh(  # noqa: C901
     run_dir: Path, *, stage_id: str, task_id: str | None, report_path: Path
 ) -> bool:
     """Is the report on disk still a verdict about the bytes on disk?
@@ -474,11 +509,14 @@ def _verdict_is_fresh(
     if task_id is None and not _report_is_current(
         run_dir, stage_id=stage_id, task_id=None, report_path=report_path
     ):
-        # A stage report reaches the gate through the verifier's handover, and
-        # the handover is what says the verifier saw the current artifacts.  A
-        # task report has no handover of its own: the runtime hands the task
-        # over to `task_accept` in the same breath, and `task_reject` records
-        # the bytes it judged.
+        # A stage report reaches the gate through the verifier's handover,
+        # and the handover is what says the verifier saw the current
+        # artifacts.  A task report has no handover event of its own: the
+        # runtime hands the task over to `task_accept` in the same breath,
+        # and `task_reject` records the report digest in its witness.  For a
+        # task, freshness is therefore judged below against the hashes of
+        # the latest judgement (report included), and a resubmission of the
+        # very same bytes keeps the verdict (ENG-03).
         return False
     events = read_events(run_dir / "blackbox.jsonl")
     judgement = _latest_judgement(events, stage_id=stage_id, task_id=task_id)
@@ -493,11 +531,16 @@ def _verdict_is_fresh(
         if spec.get("root")
     ]
     relative = _relative(run_dir, report_path)
+    judged_items = [
+        item for item in judgement.get("artifacts") or [] if isinstance(item, dict)
+    ]
+    if not judged_items:
+        # A rejection recorded before any report existed judged no bytes (its
+        # witness is empty).  It cannot make a later, valid report stale.
+        return True
     recorded_report = ""
     moved = False
-    for item in judgement.get("artifacts") or []:
-        if not isinstance(item, dict):
-            continue
+    for item in judged_items:
         path = str(item.get("path") or "")
         if path == relative:
             recorded_report = str(item.get("sha256") or "")
@@ -510,6 +553,30 @@ def _verdict_is_fresh(
             continue
         if current != str(item.get("sha256") or ""):
             moved = True
+    # A task's verdict is about every file it currently declares, not only the
+    # ones the previous verdict happened to record: a newly added or removed
+    # file makes the old verdict stale even if nothing previously judged moved.
+    if task_id is not None:
+        tasks = load_state(run_dir).get("tasks", {})
+        task = tasks.get(task_id) or {}
+        for raw_path in task.get("artifacts") or []:
+            path = str(raw_path)
+            target = resolve_recorded_path(run_dir, path, root_paths=root_paths)
+            try:
+                current = sha256_dir(target) if path.endswith("/") else sha256_file(target)
+            except (OSError, ConfigError):
+                moved = True
+                continue
+            recorded = next(
+                (
+                    str(item.get("sha256") or "")
+                    for item in judged_items
+                    if str(item.get("path")) == path
+                ),
+                None,
+            )
+            if recorded is None or current != recorded:
+                moved = True
     if not moved:
         return True
     # The bytes moved.  Only a report the verifier wrote after that can

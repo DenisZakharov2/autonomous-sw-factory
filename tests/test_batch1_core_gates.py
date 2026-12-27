@@ -71,6 +71,10 @@ def _advance_to(run: Path, target: str) -> None:
         if stage["order"] < order[target]:
             state["stage_status"][stage["id"]] = "accepted"
             state["gate_status"][stage["gate"]["id"]]["status"] = "approved"
+    if order["s_in"] < order[target]:
+        state["restore_drill_passed"] = True
+    if order["s1_spec"] < order[target]:
+        state["human_spec_approved"] = True
     state["stage_status"][target] = "in_progress"
     state["current_stage"] = target
     save_state(run, state)
@@ -85,6 +89,16 @@ def test_cli_approval_token_reset_works_with_stage_reset(tmp_path: Path) -> None
         "FACTORY_CHECKPOINT_DIR": str(tmp_path / "ckpt"),
     }
     assert _cli("init", "--run-id", "demo", "--mode", "nano", runs_root=tmp_path, env=env).returncode == 0
+    run_dir = tmp_path / "demo"
+    _write(run_dir, "artifacts/interview-brief.md", BRIEF)
+    _write(run_dir, "artifacts/GLOSSARY.md", GLOSSARY)
+    assert _cli(
+        "submit", "--run-id", "demo", "--stage", "s00_intake",
+        "--role", "01-smart-interviewer",
+        "--artifact", "artifacts/interview-brief.md",
+        "--artifact", "artifacts/GLOSSARY.md",
+        runs_root=tmp_path, env=env,
+    ).returncode == 0
     reject_tok = _cli(
         "approval-token",
         "--run-id", "demo",
@@ -133,6 +147,13 @@ def test_stage_reset_rejects_gate_id_subject_token(nano_run, monkeypatch, tmp_pa
     run, _, _ = nano_run
     monkeypatch.setenv("FACTORY_APPROVAL_KEY", KEY.decode())
     monkeypatch.setenv("FACTORY_CHECKPOINT_DIR", str(tmp_path / "ckpt"))
+    _write(run, "artifacts/interview-brief.md", BRIEF)
+    _write(run, "artifacts/GLOSSARY.md", GLOSSARY)
+    submit_work(
+        "run-01", stage_id="s00_intake", role="01-smart-interviewer",
+        artifacts=["artifacts/interview-brief.md", "artifacts/GLOSSARY.md"],
+        root=run.parent,
+    )
     reject_tok = make_approval_token(
         key=KEY, run_id="run-01", subject="gate_s00", approver="human:alice", action="reject"
     )
@@ -310,6 +331,14 @@ def test_artifact_rerecord_refuses_invalid_markdown_and_json(tmp_path: Path, mon
     target = tmp_path / "nano-todo"
     shutil.copytree(EXAMPLE, target)
     monkeypatch.setenv("FACTORY_ROOT", str(target))
+    monkeypatch.setenv("FACTORY_APPROVAL_KEY", KEY.decode())
+    monkeypatch.setenv("FACTORY_CHECKPOINT_DIR", str(tmp_path / "ckpt"))
+
+    def _token() -> str:
+        return make_approval_token(
+            key=KEY, run_id="nano-todo", subject="gate_s1",
+            approver="human:reviewer", action="approve",
+        )
 
     (target / "artifacts/spec.md").write_text("# Broken\nNo required sections\n", encoding="utf-8")
     with pytest.raises(VerificationError, match="cannot re-record invalid artifact"):
@@ -320,6 +349,8 @@ def test_artifact_rerecord_refuses_invalid_markdown_and_json(tmp_path: Path, mon
             reason="broke spec",
             evidence=["e"],
             root=tmp_path,
+            approver="human:reviewer",
+            approval_token=_token(),
         )
 
     (target / "artifacts/traceability.json").write_text("{not valid json", encoding="utf-8")
@@ -331,6 +362,8 @@ def test_artifact_rerecord_refuses_invalid_markdown_and_json(tmp_path: Path, mon
             reason="broke json",
             evidence=["e"],
             root=tmp_path,
+            approver="human:reviewer",
+            approval_token=_token(),
         )
 
 

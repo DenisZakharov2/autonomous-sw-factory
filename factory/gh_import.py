@@ -175,6 +175,17 @@ def import_issues(
                     }
                 )
                 continue
+            if not task["allowed_files"]:
+                # A task with no writable path can only write its deliverable:
+                # the plan graph rejects it, so skip the issue with a reason
+                # instead of aborting the whole batch (ENG-09).
+                skipped.append(
+                    {
+                        "number": number,
+                        "reason": "no allowed_files: add a path:<dir> label or --allowed-file",
+                    }
+                )
+                continue
             parsed.append(task)
             metas[task["task_id"]] = normalized["meta"]
 

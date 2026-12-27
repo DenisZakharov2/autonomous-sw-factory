@@ -166,7 +166,7 @@ def _eval_command(run_dir: Path, policy: dict[str, Any]) -> list[str]:
         return [f"{pid}: cwd_relative is not a directory: {cwd_relative}"]
     timeout = float(policy.get("timeout_s", 60))
     expected = int(policy.get("expected_exit", 0))
-    exit_code, output, problem = run_command(argv, run_root, timeout, cwd=cwd_path)
+    exit_code, output, problem = run_command(argv, run_root, timeout, cwd_path)
     if problem is not None:
         return [f"{pid}: command {argv!r} could not run: {problem}"]
     if exit_code != expected:

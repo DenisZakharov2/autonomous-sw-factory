@@ -182,7 +182,7 @@ def test_sta06_command_policy_passes_run_root_and_cwd(tmp_path, monkeypatch):
     monkeypatch.setattr("factory.host_verify.sandbox_status", lambda: (True, ""))
     calls = []
 
-    def fake_run(argv, run_dir, timeout=None, *, cwd=None):
+    def fake_run(argv, run_dir, timeout=None, cwd=None):
         calls.append((argv, run_dir, timeout, cwd))
         return 0, "ok", None
 

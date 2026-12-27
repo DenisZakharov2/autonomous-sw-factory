@@ -387,7 +387,10 @@ def _extract_payload(payload: Path, staging: Path, manifest: dict[str, Any]) -> 
             except OSError as exc:
                 raise RunError(f"cannot create restored file {name!r}: {exc}") from exc
             try:
-                os.fchmod(descriptor, mode)
+                if hasattr(os, "fchmod"):
+                    os.fchmod(descriptor, mode)
+                else:  # Windows has no fchmod; chmod the path we just created
+                    os.chmod(path, mode)
                 with os.fdopen(descriptor, "wb") as out, source:
                     descriptor = -1
                     member_bytes = 0

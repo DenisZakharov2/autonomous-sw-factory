@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import os
 import shutil
 import tarfile
 from pathlib import Path
@@ -60,7 +61,8 @@ def test_sta05_backup_keeps_idea_constraints_modes_and_skips_lock(runs, tmp_path
     restored = restored_root / "nano-todo"
     assert (restored / "idea.md").read_text(encoding="utf-8") == "# Идея\n"
     assert (restored / "constraints.md").read_text(encoding="utf-8") == "# Ограничения\n"
-    assert restored.joinpath("artifacts", "run.sh").stat().st_mode & 0o777 == 0o755
+    if os.name != "nt":
+        assert restored.joinpath("artifacts", "run.sh").stat().st_mode & 0o777 == 0o755
     assert not (restored / "blackbox.lock").exists()
 
 
@@ -797,6 +799,8 @@ def test_sta15_retrieval_keeps_custom_index_and_fixes_end_line(tmp_path, monkeyp
     target.write_text("x", encoding="utf-8")
     link_dir = tmp_path / "linkidx"
     link_dir.mkdir()
+    if not hasattr(os, "O_NOFOLLOW"):
+        pytest.skip("O_NOFOLLOW unavailable on this platform")
     try:
         (link_dir / "index.json").symlink_to(target)
     except OSError:
@@ -839,6 +843,8 @@ def test_sta15_knowledge_rebuilds_on_root_change_and_skips_symlinks(tmp_path):
     target = tmp_path / "outside-index.jsonl"
     target.write_text("keep\n", encoding="utf-8")
     link = tmp_path / "link-index.jsonl"
+    if not hasattr(os, "O_NOFOLLOW"):
+        pytest.skip("O_NOFOLLOW unavailable on this platform")
     link.symlink_to(target)
     with pytest.raises(JournalError):
         build_knowledge_index(root_b, link)

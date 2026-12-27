@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Any
 
 from .errors import FactoryError
-from .journal import utc_now
+from .journal import _locked, utc_now
 from .paths import write_bytes_nofollow
 
 SPANS_ENV = "FACTORY_SPANS_PATH"
@@ -158,10 +158,9 @@ class SpanRecorder:
             if self.path.is_symlink():
                 raise FactoryError(f"refusing to append spans through a symlink: {self.path}")
             self.path.parent.mkdir(parents=True, exist_ok=True)
-            if not self.path.exists():
-                self.path.touch()
             line = json.dumps(span.as_dict(), ensure_ascii=False, sort_keys=True) + "\n"
-            write_bytes_nofollow(self.path, line.encode("utf-8"), append=True)
+            with _locked(self.path.with_name(self.path.name + ".lock")):
+                write_bytes_nofollow(self.path, line.encode("utf-8"), append=True)
 
 
 def start_span(

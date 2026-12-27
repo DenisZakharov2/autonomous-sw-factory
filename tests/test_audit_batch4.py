@@ -843,3 +843,24 @@ def test_sta15_knowledge_rebuilds_on_root_change_and_skips_symlinks(tmp_path):
     link.symlink_to(target)
     with pytest.raises(JournalError):
         build_knowledge_index(root_b, link)
+
+
+def test_sta16_observability_appends_under_lock_without_touch(tmp_path, monkeypatch):
+    from factory import observability
+    from factory.observability import SpanRecorder, record_span
+
+    used = []
+
+    @contextlib.contextmanager
+    def fake_lock(path):
+        used.append(path)
+        yield
+
+    monkeypatch.setattr(observability, "_locked", fake_lock)
+    path = tmp_path / "spans.jsonl"
+    recorder = SpanRecorder(path)
+    with record_span(recorder, "factory.test"):
+        pass
+    assert path.is_file()
+    assert json.loads(path.read_text(encoding="utf-8").splitlines()[0])["name"] == "factory.test"
+    assert used == [path.with_name(path.name + ".lock")]

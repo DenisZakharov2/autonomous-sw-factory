@@ -895,3 +895,26 @@ def test_sta17_human_approver_and_mode_roles_with_plugins(tmp_path, monkeypatch)
     roles = mode_roles(pipeline, "enterprise")
     assert "00-orchestrator" in roles
     assert "90-helper" in roles
+
+
+def test_sta18_rust_multiline_attributes_are_supported():
+    from factory.trace import _rust_test_attribute
+
+    multiline = (
+        "#[test]\n"
+        "#[should_panic(\n"
+        '    expected = "boom"\n'
+        ")]\n"
+        "fn boom() {}\n"
+    )
+    offset = multiline.index("fn boom")
+    assert _rust_test_attribute(multiline, offset) is True
+
+    plain = "#[test]\nfn plain() {}\n"
+    assert _rust_test_attribute(plain, plain.index("fn plain")) is True
+
+    not_test = "#[test]\nfn first() {}\nfn second() {}\n"
+    assert _rust_test_attribute(not_test, not_test.index("fn second")) is False
+
+    only_panic = "#[should_panic(\n    expected = \"x\"\n)]\nfn x() {}\n"
+    assert _rust_test_attribute(only_panic, only_panic.index("fn x")) is False

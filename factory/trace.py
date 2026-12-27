@@ -131,18 +131,44 @@ def _rust_test_attribute(text: str, offset: int) -> bool:
 
     Blank lines and comments are allowed between the attribute and the `fn`;
     any other line ends the search, so a `fn` inside `#[cfg(test)] mod tests`
-    without its own `#[test]` does not count.
+    without its own `#[test]` does not count.  Multi-line attributes such as
+    ``#[should_panic(\\n    expected = "...",\\n)]`` may sit in between.
     """
-    for line in reversed(text[:offset].splitlines()):
-        stripped = line.strip()
+    lines = text[:offset].splitlines()
+    index = len(lines) - 1
+    while index >= 0:
+        stripped = lines[index].strip()
         if not stripped or RS_COMMENT_RE.match(stripped):
+            index -= 1
             continue
-        if not stripped.startswith("#["):
-            return False
-        if RS_TEST_ATTR_RE.match(stripped):
-            return True
-        if not RS_ATTR_RE.match(stripped):
-            return False
+        if stripped.startswith("#["):
+            if RS_TEST_ATTR_RE.match(stripped):
+                return True
+            if not RS_ATTR_RE.match(stripped):
+                return False
+            index -= 1
+            continue
+        if stripped.endswith("]"):
+            probe = index - 1
+            while probe >= 0:
+                candidate = lines[probe].strip()
+                if candidate.startswith("#["):
+                    if RS_TEST_ATTR_RE.match(candidate):
+                        return True
+                    index = probe - 1
+                    break
+                if (
+                    candidate.endswith(";")
+                    or candidate.endswith("{")
+                    or candidate.endswith("}")
+                    or candidate.startswith(("fn ", "pub fn ", "let ", "const ", "static "))
+                ):
+                    return False
+                probe -= 1
+            else:
+                return False
+            continue
+        return False
     return False
 
 

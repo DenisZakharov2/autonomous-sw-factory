@@ -130,7 +130,7 @@ def _deliverable_skeleton(task: dict[str, Any], meta: dict[str, Any]) -> str:
     )
 
 
-def import_issues(
+def import_issues(  # noqa: C901
     run_id: str,
     issues: Any,
     *,

@@ -655,3 +655,96 @@ def test_sta13_stage_gate_fallback_keeps_gate_options():
     gate = stage_gate(state, stage)
     assert gate["external_webhook"] == "https://example.invalid/hook"
     assert gate["approval_ttl_seconds"] == 900
+
+
+def test_sta14_stage_durations_include_risk_acceptance_in_journal_order():
+    from factory.metrics import _stage_durations
+
+    events = [
+        {"event_type": "INIT", "timestamp_utc": "2026-01-01T00:00:00Z", "verdict": {"status": "INIT_OK"}},
+        {
+            "event_type": "GATE_DECISION",
+            "stage": "s1_spec",
+            "timestamp_utc": "2026-01-01T00:10:00Z",
+            "verdict": {"status": "PASS"},
+        },
+        {
+            "event_type": "RISK_ACCEPTANCE",
+            "stage": "s3_plan",
+            "timestamp_utc": "2026-01-01T00:20:00Z",
+            "verdict": {"status": "ACCEPTED_RISK"},
+        },
+    ]
+    assert _stage_durations(events) == [10.0, 10.0]
+
+
+def test_sta14_first_pass_rate_counts_journal_rework(tmp_path):
+    from factory.engine import init_run
+    from factory.journal import append_event
+    from factory.metrics import compute_metrics
+    from factory.state import load_state, save_state
+
+    run_dir, _state, _event = init_run("run-01", "nano", root=tmp_path)
+    append_event(
+        run_dir,
+        stage="s4_build",
+        task_id="TASK-001",
+        role="02-independent-verifier",
+        event_type="REWORK",
+        why="failed verification",
+        for_what="TASK-001",
+        action="reject",
+        verdict_status="FAIL",
+        verified_by="02-independent-verifier",
+        evidence=["tests failed"],
+        reason_code="TASK_REJECTED",
+    )
+    append_event(
+        run_dir,
+        stage="s4_build",
+        task_id="TASK-001",
+        role="00-orchestrator",
+        event_type="TASK_RESET",
+        why="human reset attempts",
+        for_what="TASK-001",
+        action="reset",
+        verdict_status="DRAFT",
+        verified_by="00-orchestrator",
+    )
+    state = load_state(run_dir)
+    state["tasks"]["TASK-001"] = {
+        "task_id": "TASK-001",
+        "stage": "s4_build",
+        "owner": "12-fullstack-developer",
+        "reqs": ["REQ-001"],
+        "allowed_files": [],
+        "deps": [],
+        "status": "accepted",
+        "attempts": 0,
+        "artifacts": [],
+        "lease": None,
+    }
+    save_state(run_dir, state)
+    metrics = compute_metrics(run_dir)
+    assert metrics["first_pass_rate"] == 0.0
+
+
+def test_sta14_compare_empty_usage_and_excluded_trees(tmp_path, monkeypatch):
+    from factory.compare import artifact_hashes, compare_runs
+    from factory.engine import init_run
+
+    monkeypatch.setenv("FACTORY_ROOT", str(tmp_path))
+    runs = tmp_path / "runs"
+    init_run("left", "nano", root=runs)
+    init_run("right", "nano", root=runs)
+    (runs / "left" / ".git").mkdir()
+    (runs / "left" / ".git" / "config").write_text("x", encoding="utf-8")
+    (runs / "left" / "backups").mkdir(exist_ok=True)
+    (runs / "left" / "backups" / "old.tar.gz").write_text("x", encoding="utf-8")
+    hashes = artifact_hashes(runs / "left")
+    assert ".git/config" not in hashes
+    assert "backups/old.tar.gz" not in hashes
+    report = compare_runs("left", "right", root=runs)
+    for key in ("seconds", "tokens", "tokens_billable", "usd", "api_calls"):
+        assert report["totals"][key]["left"] is None
+    assert report["totals"]["steps"]["left"] == 0

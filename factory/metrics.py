@@ -44,15 +44,17 @@ def _stage_durations(events: list[dict[str, Any]]) -> list[float]:
     stamps: list[tuple[datetime, str]] = []
     for event in events:
         verdict = (event.get("verdict") or {}).get("status")
-        if event.get("event_type") == "INIT":
+        event_type = event.get("event_type")
+        if event_type == "INIT":
             stamp = _parse_stamp(event.get("timestamp_utc"))
             if stamp:
                 stamps.append((stamp, "init"))
-        elif event.get("event_type") == "GATE_DECISION" and verdict in {"PASS", "ACCEPTED_RISK"}:
+        elif (
+            event_type == "GATE_DECISION" and verdict in {"PASS", "ACCEPTED_RISK"}
+        ) or (event_type == "RISK_ACCEPTANCE" and verdict == "ACCEPTED_RISK"):
             stamp = _parse_stamp(event.get("timestamp_utc"))
             if stamp:
                 stamps.append((stamp, str(event.get("stage"))))
-    stamps.sort()
     durations: list[float] = []
     for (previous, _), (current, stage) in zip(stamps, stamps[1:], strict=False):
         if stage == "init":
@@ -67,7 +69,17 @@ def compute_metrics(run_dir: Path) -> dict[str, Any]:
     events = read_events(run_dir / "blackbox.jsonl")
     tasks = list(state["tasks"].values())
     accepted = [task for task in tasks if task["status"] == "accepted"]
-    first_pass = [task for task in accepted if task.get("attempts", 0) == 0]
+    reworked_task_ids = {
+        event.get("task_id")
+        for event in events
+        if event.get("event_type") == "REWORK" and event.get("task_id")
+    }
+    first_pass = [
+        task
+        for task in accepted
+        if task.get("attempts", 0) == 0
+        and task.get("task_id") not in reworked_task_ids
+    ]
     first_pass_rate = (len(first_pass) / len(accepted)) if accepted else None
 
     rework_events = [

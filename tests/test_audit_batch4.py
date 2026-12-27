@@ -451,3 +451,113 @@ def test_sta10_directory_artifact_ignores_pycache(tmp_path):
         {"path": "product/src/", "directory": True, "id": "product_src"},
     )
     assert any("directory is empty" in error for error in errors)
+
+
+def _run_at_stage(tmp_path, stage_id):
+    from factory.config import load_pipeline
+    from factory.engine import init_run
+    from factory.state import load_state, save_state
+
+    runs = tmp_path / "runs"
+    runs.mkdir(parents=True, exist_ok=True)
+    run_dir, _state, _event = init_run("run-01", "nano", root=runs)
+    state = load_state(run_dir)
+    for stage in load_pipeline()["stages"]:
+        if stage["id"] == stage_id:
+            state["stage_status"][stage_id] = "in_progress"
+            state["current_stage"] = stage_id
+            break
+        state["stage_status"][stage["id"]] = "accepted"
+        state["gate_status"][stage["gate"]["id"]]["status"] = "approved"
+    save_state(run_dir, state)
+    return run_dir
+
+
+def test_sta11_budget_block_not_poisoned_by_a_null_row(tmp_path, monkeypatch):
+    from factory.reliability import budget_block
+    from factory.runtime.usage import UsageLedger
+
+    run_dir = _run_at_stage(tmp_path, "s4_build")
+    monkeypatch.setenv("FACTORY_RUNS_ROOT", str(run_dir.parent))
+    ledger = UsageLedger(run_dir / "runtime" / "usage.jsonl")
+    ledger.append(
+        {"tokens_total": 7_000_000, "usd": 5.9, "seconds": 60.0, "stage": "s4_build"}
+    )
+    ledger.append({"tokens_total": None, "usd": None, "seconds": None, "stage": "s4_build"})
+    block = budget_block("run-01", root=run_dir.parent)
+    assert block["tokens_spent"] == 7_000_000
+    assert block["alert"] == "budget_low"
+
+
+def test_sta11_per_task_requires_every_task_deliverable(tmp_path, monkeypatch):
+    from factory.reliability import reliability_check
+    from factory.state import load_state, save_state
+
+    run_dir = _run_at_stage(tmp_path, "s4_build")
+    state = load_state(run_dir)
+    for task_id in ("TASK-001", "TASK-002"):
+        state["tasks"][task_id] = {
+            "task_id": task_id,
+            "stage": "s4_build",
+            "owner": "12-fullstack-developer",
+            "reqs": ["REQ-001"],
+            "allowed_files": [],
+            "deps": [],
+            "status": "pending",
+            "attempts": 0,
+            "artifacts": [],
+            "lease": None,
+        }
+    save_state(run_dir, state)
+    deliverable = run_dir / "tasks" / "TASK-001" / "deliverable.md"
+    deliverable.parent.mkdir(parents=True, exist_ok=True)
+    deliverable.write_text(
+        "# TASK-001\n## 1. Что сделано\n\n- x\n## 2. REQ\n\nREQ-001\n"
+        "## 3. Проверка\n\n- команда: true\n- exit_code: 0\n## 4. Diff\n\n- x\n",
+        encoding="utf-8",
+    )
+    result = reliability_check("run-01", root=run_dir.parent)
+    present = next(c for c in result["checks"] if c["name"] == "artifacts_present")
+    assert "deliverable" in present["details"]
+
+
+def test_sta11_reliability_runs_acceptance_and_verification_validators(tmp_path):
+    from factory.reliability import reliability_check
+
+    run_dir = _run_at_stage(tmp_path, "s5_acceptance")
+    (run_dir / "artifacts").mkdir(exist_ok=True)
+    (run_dir / "artifacts" / "spec.md").write_text("REQ-001\n", encoding="utf-8")
+    (run_dir / "artifacts" / "acceptance.md").write_text(
+        "# Acceptance\n## 1. Матрица приёмки\n"
+        "| REQ | Критерий | Доказательство | Статус |\n"
+        "| :--- | :--- | :--- | :--- |\n"
+        "| `REQ-001` | x | y | `NOT PASS` |\n"
+        "## 2. Дефекты\n\n| ID | Severity | Описание | Статус |\n"
+        "| :--- | :--- | :--- | :--- |\n",
+        encoding="utf-8",
+    )
+    result = reliability_check("run-01", root=run_dir.parent)
+    schema = next(c for c in result["checks"] if c["name"] == "schema_valid")
+    assert schema["status"] == "FAIL"
+    assert "explicit PASS" in schema["details"]
+
+    report = run_dir / "artifacts" / "verification" / "s5_acceptance" / "verification.md"
+    report.parent.mkdir(parents=True, exist_ok=True)
+    checks = ""
+    for number in (1, 2, 3):
+        checks += (
+            f"### Проверка {number}\n"
+            "- Команда: `pytest -q`\n"
+            "- Код возврата: 0\n"
+            "- Вывод: `ok`\n\n"
+        )
+    report.write_text(
+        "# Verification\n## 1. Проверено\n\n- x\n\n## 2. Проверки\n\n"
+        + checks
+        + "## 3. Вердикт\n\nВердикт: PASS\n",
+        encoding="utf-8",
+    )
+    result = reliability_check("run-01", root=run_dir.parent)
+    schema = next(c for c in result["checks"] if c["name"] == "schema_valid")
+    assert schema["status"] == "FAIL"
+    assert "factory verify" in schema["details"]

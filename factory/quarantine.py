@@ -10,6 +10,7 @@ The gate is deliberately fail-closed:
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import subprocess
@@ -38,6 +39,20 @@ REJECT_AND_PURGE = "REJECT_AND_PURGE"
 # any other historical format no longer validate — rewrite the approver to
 # one of the two forms above.
 APPROVED_BY_RE = re.compile(r"\A(human:[a-zA-Z0-9_-]+|auto:skillspector)\Z")
+PASSING_ANALYZER_STATUSES = frozenset({"ok", "passed", "completed", "success"})
+
+
+def _reject_json_constant(token: str) -> Any:
+    raise QuarantineError(f"scanner report contains non-finite number: {token}")
+
+
+def _mapping(data: dict[str, Any], key: str) -> dict[str, Any]:
+    value = data.get(key)
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        raise QuarantineError(f"scanner report field {key!r} must be an object")
+    return value
 
 
 def validate_approved_by(approved_by: str) -> str:
@@ -61,21 +76,36 @@ class ScanResult:
 
 
 def parse_report(data: dict[str, Any]) -> ScanResult:
-    risk = data.get("risk_assessment") or {}
-    completeness = data.get("analysis_completeness") or {}
-    statuses = completeness.get("analyzer_statuses") or []
-    failed = [
-        str(item.get("analyzer_id", "unknown"))
-        for item in statuses
-        if isinstance(item, dict) and item.get("status") in {"failed", "partial"}
-    ]
-    metadata = data.get("metadata") or {}
-    skill = data.get("skill") or {}
+    if not isinstance(data, dict):
+        raise QuarantineError("scanner report must be a JSON object")
+    risk = _mapping(data, "risk_assessment")
+    completeness = _mapping(data, "analysis_completeness")
+    statuses = completeness.get("analyzer_statuses")
+    if statuses is None:
+        statuses = []
+    if not isinstance(statuses, list):
+        raise QuarantineError("analysis_completeness.analyzer_statuses must be a list")
+    failed: list[str] = []
+    for item in statuses:
+        if not isinstance(item, dict):
+            raise QuarantineError("analyzer status entry must be an object")
+        status = str(item.get("status", "")).lower()
+        if status not in PASSING_ANALYZER_STATUSES:
+            failed.append(str(item.get("analyzer_id", "unknown")))
+    metadata = _mapping(data, "metadata")
+    skill = _mapping(data, "skill")
+    raw_coverage = completeness.get("coverage_percent", 0.0)
+    try:
+        coverage = float(raw_coverage if raw_coverage is not None else 0.0)
+    except (TypeError, ValueError) as exc:
+        raise QuarantineError(f"coverage_percent is not a number: {raw_coverage!r}") from exc
+    if not math.isfinite(coverage):
+        raise QuarantineError(f"coverage_percent must be finite: {raw_coverage!r}")
     return ScanResult(
         recommendation=str(risk.get("recommendation", "DO_NOT_INSTALL")).upper(),
         severity=str(risk.get("severity", "CRITICAL")).upper(),
-        is_complete=bool(completeness.get("is_complete", False)),
-        coverage_percent=float(completeness.get("coverage_percent", 0.0) or 0.0),
+        is_complete=completeness.get("is_complete") is True,
+        coverage_percent=coverage,
         failed_analyzers=failed,
         scanner_version=str(metadata.get("skillspector_version", "unknown")),
         skill_name=str(skill.get("name", "")),
@@ -138,7 +168,10 @@ def scan_skill(
         if not report_path.exists():
             raise QuarantineError(f"scanner produced no JSON report; output:\n{output[-2000:]}")
         try:
-            data = json.loads(report_path.read_text(encoding="utf-8"))
+            data = json.loads(
+                report_path.read_text(encoding="utf-8"),
+                parse_constant=_reject_json_constant,
+            )
         except json.JSONDecodeError as exc:
             raise QuarantineError(f"scanner report is not valid JSON: {exc}") from exc
         return int(completed.returncode), parse_report(data), output
@@ -212,6 +245,8 @@ def make_lock_entry(
 
 
 def load_lock(path: Path) -> dict[str, Any]:
+    if path.is_symlink():
+        raise ConfigError(f"skills lock must not be a symlink: {path}")
     if not path.exists():
         return {"schema_version": "1.0.0", "skills": []}
     data = load_json(path)
@@ -361,9 +396,18 @@ def quarantine_skill(
     runner: Callable[..., subprocess.CompletedProcess[str]] | None = None,
 ) -> tuple[str, ScanResult, dict[str, Any] | None]:
     skill_dir = Path(skill_dir)
+    lock_path = Path(lock_path)
+    if ".." in skill_dir.parts or ".." in lock_path.parts:
+        raise QuarantineError("skill and lock paths must not contain '..'")
     lock_base = Path(os.path.abspath(lock_path.parent))
-    rel_skill = Path(os.path.relpath(Path(os.path.abspath(skill_dir)), lock_base))
-    if skill_dir.is_symlink() or _has_symlink_component(lock_base, rel_skill):
+    lexical_skill = Path(os.path.abspath(skill_dir))
+    try:
+        lexical_relative = lexical_skill.relative_to(lock_base)
+    except ValueError as exc:
+        raise QuarantineError(
+            f"skill directory must be a subdirectory of the lock root {lock_base}: {skill_dir}"
+        ) from exc
+    if skill_dir.is_symlink() or _has_symlink_component(lock_base, lexical_relative):
         raise QuarantineError(f"symlink forbidden in skill directory: {skill_dir}")
     lock_root = lock_path.parent.resolve()
     resolved_skill = skill_dir.resolve()
@@ -371,6 +415,8 @@ def quarantine_skill(
         raise QuarantineError(
             f"skill directory must be a subdirectory of the lock root {lock_root}: {skill_dir}"
         )
+    if _has_symlink_component(lock_root, resolved_skill.relative_to(lock_root)):
+        raise QuarantineError(f"symlink forbidden in skill directory: {skill_dir}")
     validate_approved_by(approved_by)
     exit_code, result, _ = scan_skill(
         skill_dir, scanner=scanner, min_coverage=min_coverage, no_llm=no_llm, runner=runner
@@ -383,8 +429,9 @@ def quarantine_skill(
         and approved_by.startswith("human:")
         and result.severity in {"LOW", "MEDIUM"}
     )
+    human_auto_allow = action == AUTO_ALLOW and approved_by.startswith("human:")
     pending_jti: str | None = None
-    if human_approved_caution:
+    if human_approved_caution or human_auto_allow:
         from .engine.gates import _verify_approval_token
 
         pending_jti = _verify_approval_token(
@@ -395,12 +442,9 @@ def quarantine_skill(
             "quarantine-approve",
         )
     if action == AUTO_ALLOW or human_approved_caution:
-        try:
-            relative = Path(os.path.relpath(skill_dir, lock_path.parent))
-        except ValueError:
-            relative = Path(skill_dir)
+        relative = resolved_skill.relative_to(lock_root).as_posix()
         entry = make_lock_entry(
-            name=effective_name, pack=pack, commit=commit, path=str(relative), skill_dir=skill_dir,
+            name=effective_name, pack=pack, commit=commit, path=relative, skill_dir=skill_dir,
             license=license, model_invocable=True, result=result, approved_by=approved_by,
             scanner_name=scanner,
         )

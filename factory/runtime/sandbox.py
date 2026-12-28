@@ -315,9 +315,48 @@ def sandbox_env(base: dict[str, str] | None = None) -> dict[str, str]:
     }
 
 
-def _xdg_extra_masks(home: Path) -> list[Path]:
-    """Custom XDG roots and factory control-plane overrides under `$HOME`."""
+def _mask_scope_roots(home: Path) -> tuple[Path, ...]:
+    """Roots whose overridden paths the sandbox has to mask."""
+    roots: list[Path] = [Path(os.path.realpath(home))]
+    for item in SYSTEM_ROOTS:
+        try:
+            roots.append(Path(os.path.realpath(item)))
+        except OSError:
+            continue
+    return tuple(roots)
+
+
+def _in_mask_scope(path: Path, home: Path) -> bool:
+    absolute = Path(os.path.abspath(path))
+    resolved = Path(os.path.realpath(absolute))
+    for root in _mask_scope_roots(home):
+        if absolute.is_relative_to(root) or resolved.is_relative_to(root):
+            return True
+    return False
+
+
+def _xdg_extra_masks(home: Path) -> list[Path]:  # noqa: C901
+    """Custom XDG roots and factory control-plane overrides under masked roots.
+
+    The config variables can point outside `$HOME` (for example into a
+    mounted `/etc` or `/opt`), so a candidate is accepted when it lies under
+    `$HOME` or any mounted system root.  `HERMES_CONFIG_PATH` also masks the
+    sibling `.env` file: both carry provider credentials.
+    """
     extras: list[Path] = []
+
+    def add(candidate: Path) -> None:
+        absolute = Path(os.path.abspath(candidate))
+        if not _in_mask_scope(absolute, home):
+            return
+        if absolute not in extras:
+            extras.append(absolute)
+
+    def add_unscoped(candidate: Path) -> None:
+        absolute = Path(os.path.abspath(candidate))
+        if absolute not in extras:
+            extras.append(absolute)
+
     for variable, default_rel in (
         ("XDG_CONFIG_HOME", ".config"),
         ("XDG_DATA_HOME", ".local/share"),
@@ -331,19 +370,23 @@ def _xdg_extra_masks(home: Path) -> list[Path]:
                 continue
         except OSError:
             pass
-        if candidate not in extras:
-            extras.append(candidate)
-    home_real = Path(os.path.realpath(home))
-    for variable in ("FACTORY_CHECKPOINT_DIR", "FACTORY_OPERATOR_CONFIG"):
+        add_unscoped(candidate)
+    for variable in (
+        "FACTORY_CHECKPOINT_DIR",
+        "FACTORY_OPERATOR_CONFIG",
+        "FACTORY_POLICIES_FILE",
+        "FACTORY_PLUGINS_DIR",
+        "HERMES_HOME",
+        "HERMES_CONFIG_PATH",
+        "OPENCODE_CONFIG",
+    ):
         raw = os.environ.get(variable, "").strip()
         if not raw:
             continue
         candidate = Path(raw).expanduser()
-        absolute = Path(os.path.abspath(candidate))
-        if not absolute.is_relative_to(home_real):
-            continue
-        if candidate not in extras:
-            extras.append(candidate)
+        add(candidate)
+        if variable == "HERMES_CONFIG_PATH":
+            add(candidate.parent / ".env")
     return extras
 
 
@@ -364,17 +407,31 @@ def home_mask_args(  # noqa: C901
     """
     home = Path.home() if home is None else home
     args: list[str] = []
+    seen: set[str] = set()
+
+    def append_mask(path: Path) -> None:
+        raw = str(path)
+        if raw in seen:
+            return
+        if path.is_symlink():
+            # bwrap cannot mount over a symlink destination; masking the
+            # resolved target removes the bytes the link points at.  A target
+            # outside the mounted roots is invisible inside the namespace.
+            target = Path(os.path.realpath(path))
+            if target != path and _in_mask_scope(target, home):
+                append_mask(target)
+            return
+        if path.is_dir():
+            seen.add(raw)
+            args.extend(["--tmpfs", raw])
+        elif path.is_file():
+            seen.add(raw)
+            args.extend(["--ro-bind", "/dev/null", raw])
+
     for relative in SECRET_HOME_DIRS:
-        candidate = home / relative
-        if candidate.is_dir():
-            args.extend(["--tmpfs", str(candidate)])
-        elif candidate.is_file():
-            args.extend(["--ro-bind", "/dev/null", str(candidate)])
+        append_mask(home / relative)
     for xdg_extra in _xdg_extra_masks(home):
-        if xdg_extra.is_dir():
-            args.extend(["--tmpfs", str(xdg_extra)])
-        elif xdg_extra.is_file() or xdg_extra.is_symlink():
-            args.extend(["--ro-bind", "/dev/null", str(xdg_extra)])
+        append_mask(xdg_extra)
 
     if include_hermes:
         hermes = home / HERMES_HOME_DIR
@@ -809,6 +866,26 @@ def sandbox_command(  # noqa: C901
         args.extend(["--bind", str(path), str(path)])
         if path.is_dir():
             bound_dirs.append(path)
+    # The staging copies live under `runtime/agent/out`; `runtime/agent`
+    # itself is writable for the CLI's usage and transcript.  Leaving `out`
+    # writable would let an executor edit a staged copy directly and bypass
+    # the read-only verification mounts over the staged destinations.  The
+    # binds above still resolve to the staging tree; the executor just
+    # cannot reach that tree by its own path anymore.
+    staging = run / "runtime" / "agent" / "out"
+    if staging.exists() and (
+        staging in bound or any(parent in bound_dirs for parent in staging.parents)
+    ):
+        if staging.is_symlink() or not staging.is_dir():
+            raise RuntimeFailure(f"refusing a non-directory staging backend: {staging}")
+        args.extend(["--tmpfs", str(staging)])
+        # Project-root artifacts have no bind destination: the executor is
+        # told to write them under `_root/` in staging.  Keep that one
+        # directory writable while the rest of the staging tree is read-only.
+        root_staging = staging / "_root"
+        if root_staging.is_dir() and not root_staging.is_symlink():
+            args.extend(["--bind", str(root_staging), str(root_staging)])
+        args.extend(["--remount-ro", str(staging)])
     # The verifier's reports are mounted read-only on top of the writable run
     # root: later mounts win.  An executor that was given a path inside one
     # of them is the verifier itself and keeps its write access.  A report
@@ -823,7 +900,7 @@ def sandbox_command(  # noqa: C901
     # host-side scan above cannot see its `verification/` child.  Any staged
     # or writable path under `tasks/<task>/` names that task: protect its
     # witness directory too.
-    for path in (*staged_map, *staged_map.values(), *bound):
+    for path in (*staged_map, *bound):
         try:
             relative = path.relative_to(run)
         except ValueError:

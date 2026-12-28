@@ -73,7 +73,7 @@ def test_quarantine_writes_lock_on_safe(tmp_path):
     lock = tmp_path / "skills-lock.json"
     action, _result, entry = quarantine_skill(
         skill, name="demo", pack="local", commit="local", license="MIT",
-        lock_path=lock, approved_by="human:test", runner=fake_runner(report()),
+        lock_path=lock, runner=fake_runner(report()),
     )
     assert action == AUTO_ALLOW
     assert entry and entry["sha256"] == hash_skill_dir(skill)

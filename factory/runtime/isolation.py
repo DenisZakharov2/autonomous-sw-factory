@@ -151,7 +151,13 @@ def _helper_sha256(path: Path) -> str:
 
 
 def helper_installed() -> bool:
-    return HELPER_PATH.is_file()
+    try:
+        info = HELPER_PATH.lstat()
+    except OSError:
+        return False
+    if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode):
+        return False
+    return info.st_uid == 0 and not (info.st_mode & 0o022)
 
 
 def polkit_allows_helper() -> bool:
@@ -196,14 +202,14 @@ def env_file_path(run_id: str) -> Path:
 
 
 def _setfacl(args: list[str]) -> None:
-    completed = _run(["setfacl", *args])
+    completed = _run(["setfacl", "-P", *args])
     if completed.returncode != 0:
         raise ExecutorUserError(f"setfacl {' '.join(args)}: {(completed.stderr or '').strip()}")
 
 
 def _setfacl_quiet(args: list[str]) -> None:
     """`setfacl` без паники: «нет такой записи» — это нормальное состояние."""
-    completed = _run(["setfacl", *args])
+    completed = _run(["setfacl", "-P", *args])
     if completed.returncode == 0:
         return
     detail = (completed.stderr or "").strip()
@@ -223,8 +229,9 @@ def _grant_traverse(user: str, path: Path) -> None:
 
 def ensure_traverse(user: str, path: Path) -> None:
     """Открыть исполнителю проход по цепочке предков пути (не выше $HOME)."""
-    home = Path.home()
-    current = path if path.is_dir() else path.parent
+    home = Path.home().resolve()
+    resolved = path.resolve()
+    current = resolved if resolved.is_dir() else resolved.parent
     chain: list[Path] = []
     for ancestor in (current, *current.parents):
         chain.append(ancestor)
@@ -232,6 +239,45 @@ def ensure_traverse(user: str, path: Path) -> None:
             break
     for directory in reversed(chain):
         _grant_traverse(user, directory)
+
+
+def _setfacl_rwx(user: str, target: Path, *, recursive: bool) -> None:
+    args = ["-R"] if recursive else []
+    completed = _run(
+        ["setfacl", "-P", *args, "-m", f"u:{user}:rwX", "-m", "m::rwX", str(target)]
+    )
+    if completed.returncode != 0:
+        lines = [
+            line
+            for line in (completed.stderr or "").splitlines()
+            if "Operation not permitted" not in line
+        ]
+        if lines:
+            raise ExecutorUserError(
+                f"не удалось выдать грант на {target}: {'; '.join(lines[:3])}"
+            )
+
+
+def _grant_writable_tree(user: str, target: Path, relative: str) -> None:
+    """Give the executor rwX without touching verifier witness directories."""
+    if target.is_symlink():
+        raise ExecutorUserError(f"refusing a symlinked executor target: {target}")
+    if relative not in _STICKY_ROOTS:
+        _setfacl_rwx(user, target, recursive=True)
+        _setfacl(["-d", "-m", f"u:{user}:rwX", "-d", "-m", "m::rwX", str(target)])
+        return
+    _setfacl_rwx(user, target, recursive=False)
+    for child in sorted(target.iterdir()):
+        if child.name == "verification" or child.is_symlink():
+            continue
+        if relative == "tasks" and child.is_dir():
+            _setfacl_rwx(user, child, recursive=False)
+            for grandchild in sorted(child.iterdir()):
+                if grandchild.name == "verification" or grandchild.is_symlink():
+                    continue
+                _setfacl_rwx(user, grandchild, recursive=grandchild.is_dir())
+        else:
+            _setfacl_rwx(user, child, recursive=child.is_dir())
 
 
 def grant_run_tree(user: str, run_dir: Path) -> None:
@@ -254,21 +300,11 @@ def grant_run_tree(user: str, run_dir: Path) -> None:
     ensure_traverse(user, run_dir)
     for relative in _executor_write_dirs(run_dir):
         target = run_dir / relative
+        if target.is_symlink():
+            raise ExecutorUserError(f"refusing a symlinked executor target: {target}")
         if not target.is_dir():
             continue
-        completed = _run(
-            ["setfacl", "-R", "-m", f"u:{user}:rwX", "-m", "m::rwX", str(target)]
-        )
-        if completed.returncode != 0:
-            lines = [
-                line
-                for line in (completed.stderr or "").splitlines()
-                if "Operation not permitted" not in line
-            ]
-            if lines:
-                raise ExecutorUserError(
-                    f"не удалось выдать грант на {target}: {'; '.join(lines[:3])}"
-                )
+        _grant_writable_tree(user, target, relative)
         # The witness directories live inside `artifacts/` and `tasks/`.  A
         # default ACL on those roots would hand every new `verification/`
         # directory rwX to the executor the moment the host creates it, so
@@ -278,9 +314,6 @@ def grant_run_tree(user: str, run_dir: Path) -> None:
         # though the executor has rwX on its parent.
         for directory in _sticky_container_dirs(target, relative):
             _make_sticky(directory)
-        if relative in _STICKY_ROOTS:
-            continue
-        _setfacl(["-d", "-m", f"u:{user}:rwX", "-d", "-m", "m::rwX", str(target)])
     _revoke_control_plane(user, run_dir)
 
 
@@ -361,6 +394,14 @@ def _revoke_control_plane(user: str, run_dir: Path) -> None:
         target = run_dir / relative
         if target.is_dir():
             _setfacl_quiet(["-k", str(target)])
+
+
+def revoke_run_tree(user: str, run_dir: Path) -> None:
+    """Убрать все ACL исполнителя с дерева прогона после завершения шага."""
+    if run_dir.is_symlink():
+        raise ExecutorUserError(f"refusing a symlinked run directory: {run_dir}")
+    _setfacl_quiet(["-R", "-x", f"u:{user}", str(run_dir)])
+    _setfacl_quiet(["-R", "-k", str(run_dir)])
 
 
 def _env_escape(value: str) -> str:
@@ -491,6 +532,7 @@ def executor_user_scope(
         yield
     finally:
         remove_env_file(run_id)
+        revoke_run_tree(user, run_dir)
 
 
 def _home_dir_grants(user: str) -> list[str]:
@@ -508,6 +550,8 @@ def _home_dir_grants(user: str) -> list[str]:
             actions.append(f"traverse: {directory}")
     for name in _HOME_GRANTS:
         target = hermes / name
+        if target.is_symlink():
+            raise ExecutorUserError(f"refusing a symlinked home grant: {target}")
         if not target.is_dir():
             continue
         _setfacl(["-R", "-m", f"u:{user}:rwX", "-m", "m::rwX", str(target)])

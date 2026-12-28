@@ -641,9 +641,14 @@ def run_loop(  # noqa: C901
                 # tampering of immutable control files (idea.md, checkpoint.json,
                 # usage.jsonl) and external sibling entries in runs_root.
                 after_parallel = Fingerprint.capture(run_dir)
+                parallel_allowed = {
+                    f"tasks/{item.task_id}" for item in batch.outcomes
+                }
                 parallel_drift = [
                     msg
-                    for msg in before_parallel.drift(after_parallel)
+                    for msg in before_parallel.drift(
+                        after_parallel, allowed_paths=parallel_allowed
+                    )
                     if not any(
                         name in msg
                         for name in ("state.json", "blackbox.jsonl", "blackbox.lock", "AUDIT_TRAIL.md")
@@ -1044,9 +1049,14 @@ def run_loop(  # noqa: C901
                 if item.kind != "file" or item.root:
                     continue
                 try:
-                    allowed_drift.add(item.target.relative_to(resolved_run).as_posix())
+                    relative = item.target.relative_to(resolved_run)
                 except ValueError:
                     continue
+                allowed_drift.add(relative.as_posix())
+                if relative.parent != Path("."):
+                    allowed_drift.add(relative.parent.as_posix())
+        if stage_id == "s_in":
+            allowed_drift.add("backups")
         drift = before.drift(after, allowed_paths=allowed_drift)
         if drift:
             # Не доверяем исполнителю: после его шага run_dir уже не тот, и

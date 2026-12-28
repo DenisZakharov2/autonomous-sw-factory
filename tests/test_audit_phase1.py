@@ -433,10 +433,11 @@ def test_sandbox_refuses_read_write_below_staged_destination(tmp_path: Path) -> 
 # --- SEC-05 / SEC-06 / SEC-07 --------------------------------------------
 
 
-def test_setup_executor_detects_stale_helper(tmp_path: Path, monkeypatch) -> None:
+def test_setup_executor_detects_stale_helper(tmp_path, monkeypatch) -> None:
     helper = tmp_path / "factory-root-helper"
     helper.write_text("old helper", encoding="utf-8")
     monkeypatch.setattr(isolation, "HELPER_PATH", helper)
+    monkeypatch.setattr(isolation, "helper_installed", lambda: True)
     monkeypatch.setattr(isolation, "render_helper_script", lambda: "new helper")
     with pytest.raises(isolation.ExecutorUserError, match="устарел"):
         isolation.setup_executor_user("factory-executor", "alice")

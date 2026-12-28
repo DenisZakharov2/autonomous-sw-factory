@@ -83,6 +83,7 @@ SAFE_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 # www-data) маркера не имеют, поэтому passwordless polkit не даёт боковой
 # эскалации на них.
 EXECUTOR_GECOS = "autonomous-sw-factory executor"
+DEFAULT_EXECUTOR_USER = "factory-executor"
 NOLOGIN_SHELLS = {"/usr/sbin/nologin", "/sbin/nologin", "/bin/false", "/usr/bin/false"}
 
 # run-as запускает только системные бинарники: /usr и /opt принадлежат root
@@ -386,6 +387,11 @@ def _child_env(parsed: dict[str, str], user: str) -> dict[str, str]:
 def _ensure_user(user: str) -> None:
     import pwd
 
+    if os.environ.get("PKEXEC_UID", "").strip() and user != DEFAULT_EXECUTOR_USER:
+        raise HelperError(
+            f"refusing to create non-default executor account {user!r} via passwordless "
+            f"pkexec; run `sudo {HELPER_PATH} ensure-user {user}`"
+        )
     try:
         pwd.getpwnam(user)
     except KeyError:
@@ -598,7 +604,7 @@ def _pid_from_pidfd(pidfd: int) -> int:
 
 
 def _uid_of_pid(pid: int) -> int:
-    """Реальный uid процесса из /proc/<pid>/status (первое значение Uid)."""
+    """Реальный uid процесса из /proc/<pid>/status (все четыре Uid)."""
     try:
         text = Path(f"/proc/{pid}/status").read_text(encoding="utf-8")
     except OSError as exc:
@@ -606,8 +612,14 @@ def _uid_of_pid(pid: int) -> int:
     for line in text.splitlines():
         if line.startswith("Uid:"):
             parts = line.split()
-            if len(parts) >= 2:
-                return int(parts[1])
+            if len(parts) >= 5:
+                try:
+                    values = [int(part) for part in parts[1:5]]
+                except ValueError as exc:
+                    raise HelperError(f"invalid Uid line in /proc/{pid}/status") from exc
+                if len(set(values)) != 1:
+                    raise HelperError(f"pid {pid} has inconsistent Uid fields: {values}")
+                return values[0]
     raise HelperError(f"Uid not found in /proc/{pid}/status")
 
 
@@ -681,7 +693,31 @@ def _read_pid_file(path: Path) -> int:
     return pid
 
 
-def _terminate(pidfd: int, pid: int, uid: int, user: str) -> bool:
+@contextlib.contextmanager
+def _effective_ids(uid: int, gid: int):
+    """Опустить effective uid/gid на время killpg, затем вернуть root.
+
+    Пока euid равен uid исполнителя, ядро откажет в сигнале чужой группе,
+    даже если PGID успел переиспользоваться другим пользователем.
+    """
+    old_euid = os.geteuid()
+    old_egid = os.getegid()
+    change_egid = old_egid != gid
+    change_euid = old_euid != uid
+    if change_egid:
+        os.setegid(gid)
+    if change_euid:
+        os.seteuid(uid)
+    try:
+        yield
+    finally:
+        if change_euid:
+            os.seteuid(old_euid)
+        if change_egid:
+            os.setegid(old_egid)
+
+
+def _terminate(pidfd: int, pid: int, uid: int, gid: int, user: str) -> bool:  # noqa: C901
     """SIGTERM, грейс, SIGKILL. True — процесс завершён (или уже был)."""
     if _pidfd_dead(pidfd, pid):
         return True
@@ -696,14 +732,19 @@ def _terminate(pidfd: int, pid: int, uid: int, user: str) -> bool:
     if target_uid != uid:
         raise HelperError(f"pid {target_pid} is not owned by {user}")
     pgid = _own_process_group(pidfd, target_pid)
+    if pgid is not None and _pid_from_pidfd(pidfd) != target_pid:
+        pgid = None
     if pgid is not None:
-        if not _signal_group(pgid, signal.SIGTERM):
-            return True
+        with _effective_ids(uid, gid):
+            if not _signal_group(pgid, signal.SIGTERM):
+                return True
         if _wait_pidfd_dead(pidfd, target_pid):
-            _signal_group(pgid, signal.SIGKILL)  # добить оставшихся в группе
+            with _effective_ids(uid, gid):
+                _signal_group(pgid, signal.SIGKILL)  # добить оставшихся в группе
             return True
-        if not _signal_group(pgid, signal.SIGKILL):
-            return True
+        with _effective_ids(uid, gid):
+            if not _signal_group(pgid, signal.SIGKILL):
+                return True
         return _wait_pidfd_dead(pidfd, target_pid)
     if not _signal_pidfd(pidfd, signal.SIGTERM):
         return True
@@ -715,7 +756,7 @@ def _terminate(pidfd: int, pid: int, uid: int, user: str) -> bool:
 
 
 def _stop(user: str, pid_file: str) -> None:
-    uid, _gid = _user_ids(user)
+    uid, gid = _user_ids(user)
     path = _env_path(pid_file, PID_NAME_RE)
     if not path.is_file() or path.is_symlink():
         return
@@ -733,7 +774,7 @@ def _stop(user: str, pid_file: str) -> None:
             raise HelperError("pidfd_open not available: kernel too old (< 5.1)") from exc
         raise HelperError(f"pidfd_open({pid}) failed: {exc}") from exc
     try:
-        if _terminate(pidfd, pid, uid, user):
+        if _terminate(pidfd, pid, uid, gid, user):
             path.unlink(missing_ok=True)
             return
         raise HelperError(f"pid {pid} did not die after SIGKILL")
@@ -829,6 +870,23 @@ def _clear_capabilities() -> None:
         raise HelperError(f"capset failed: {os.strerror(err)}")
 
 
+def _close_inherited_fds() -> None:
+    """Close every descriptor except stdin/stdout/stderr before exec."""
+    try:
+        names = os.listdir("/proc/self/fd")
+    except OSError:
+        try:
+            limit = int(os.sysconf("SC_OPEN_MAX"))
+        except (OSError, ValueError):
+            limit = 1024
+        fds: list[int] | range = range(3, min(limit, 65536))
+    else:
+        fds = [int(name) for name in names if name.isdigit() and int(name) >= 3]
+    for fd in fds:
+        with contextlib.suppress(OSError):
+            os.close(fd)
+
+
 def _run_as(user: str, env_file: str, pid_file: str, command: list[str]) -> None:
     uid, gid = _user_ids(user)
     env_path = _env_path(env_file, ENV_NAME_RE)
@@ -836,29 +894,44 @@ def _run_as(user: str, env_file: str, pid_file: str, command: list[str]) -> None
     parsed = _parse_env_file(env_path)
     resolved_cmd = _validate_command(command)
 
-    fd = _open_nofollow(pid_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
     try:
-        os.fchown(fd, 0, gid)
-        os.fchmod(fd, 0o644)
-        _write_all(fd, str(os.getpid()).encode("ascii"))
-    finally:
-        os.close(fd)
+        fd = _open_nofollow(pid_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
+        try:
+            os.fchown(fd, 0, gid)
+            os.fchmod(fd, 0o644)
+            _write_all(fd, str(os.getpid()).encode("ascii"))
+        finally:
+            os.close(fd)
 
-    # EPERM — уже лидер группы процессов: сессия и так отдельная.
-    with contextlib.suppress(OSError):
-        os.setsid()
-    _drop_privileges()
-    os.setgroups([])
-    os.setgid(gid)
-    os.setuid(uid)
-    if os.geteuid() == 0:
-        raise HelperError("privilege drop failed")
-    _clear_capabilities()
-    try:
-        os.execvpe(str(resolved_cmd), [str(resolved_cmd), *command[1:]], _child_env(parsed, user))  # noqa: S606
-    except OSError as exc:
-        print(f"factory-root-helper: cannot exec {command[0]}: {exc}", file=sys.stderr)
-        os._exit(127)
+        # EPERM — уже лидер группы процессов: сессия и так отдельная.
+        with contextlib.suppress(OSError):
+            os.setsid()
+        _drop_privileges()
+        os.setgroups([])
+        os.setgid(gid)
+        os.setuid(uid)
+        if (
+            os.getuid() != uid
+            or os.geteuid() != uid
+            or os.getgid() != gid
+            or os.getegid() != gid
+        ):
+            raise HelperError("privilege drop failed")
+        _clear_capabilities()
+        _close_inherited_fds()
+        try:
+            os.execvpe(  # noqa: S606
+                str(resolved_cmd), [str(resolved_cmd), *command[1:]], _child_env(parsed, user)
+            )
+        except OSError as exc:
+            with contextlib.suppress(OSError):
+                pid_path.unlink(missing_ok=True)
+            print(f"factory-root-helper: cannot exec {command[0]}: {exc}", file=sys.stderr)
+            os._exit(127)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            pid_path.unlink(missing_ok=True)
+        raise
 
 
 def execute(command: str, args: list[str]) -> None:

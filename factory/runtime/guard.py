@@ -21,27 +21,49 @@ PROTECTED_FILES = (
     "idea.md",
     "AUDIT_TRAIL.md",
     "checkpoint.json",
+    "constraints.md",
     "runtime/usage.jsonl",
 )
 
-# The verifier's witness dirs and the eval checks tree: a step that rewrites
-# a file inside them is tampering just like a rewrite of a root control file.
-# `tasks/*/verification` is added per existing task directory.
-PROTECTED_DIRS = ("checks", "artifacts/verification", "runtime/evidence")
+# The verifier's witness dirs, the eval checks tree and the backup bundles:
+# a step that rewrites a file inside them is tampering just like a rewrite of
+# a root control file.  `tasks/*/verification` is added per existing task
+# directory.  `backups/` is writable only for `s_in`; the loop allows that
+# drift explicitly.
+PROTECTED_DIRS = ("checks", "artifacts/verification", "runtime/evidence", "backups")
 
 
-def _protected_paths(run_dir: Path) -> list[str]:
-    names = list(PROTECTED_FILES)
-    dirs = [run_dir / relative for relative in PROTECTED_DIRS]
-    tasks = run_dir / "tasks"
-    if tasks.is_dir():
-        dirs.extend(task / "verification" for task in sorted(tasks.iterdir()) if task.is_dir())
-    for root in dirs:
+def _protected_paths(run_dir: Path) -> list[str]:  # noqa: C901
+    names: list[str] = list(PROTECTED_FILES)
+    seen: set[str] = set(names)
+
+    def add(path: Path) -> None:
+        relative = path.relative_to(run_dir).as_posix()
+        if relative not in seen:
+            seen.add(relative)
+            names.append(relative)
+
+    def add_tree(root: Path) -> None:
+        add(root)
         if root.is_symlink() or not root.is_dir():
-            continue
+            return
         for path in sorted(root.rglob("*")):
-            if path.is_file() and not path.is_symlink():
-                names.append(path.relative_to(run_dir).as_posix())
+            if path.is_symlink() or path.is_file():
+                add(path)
+
+    for relative in PROTECTED_DIRS:
+        add_tree(run_dir / relative)
+    tasks = run_dir / "tasks"
+    if tasks.exists() or tasks.is_symlink():
+        add(tasks)
+        if tasks.is_dir() and not tasks.is_symlink():
+            for task in sorted(tasks.iterdir()):
+                add(task)
+                if not task.is_dir() or task.is_symlink():
+                    continue
+                verification = task / "verification"
+                if verification.exists() or verification.is_symlink():
+                    add_tree(verification)
     return names
 
 
@@ -67,6 +89,8 @@ class Fingerprint:
                     files[name] = "<symlink>"
             elif path.is_file():
                 files[name] = sha256_file(path)
+            elif path.is_dir():
+                files[name] = "<dir>"
             else:
                 files[name] = None
         entries: set[str] = set()
@@ -86,8 +110,15 @@ class Fingerprint:
         allowed_paths: frozenset[str] | set[str] = frozenset(),
     ) -> list[str]:
         problems: list[str] = []
+
+        def allowed(name: str) -> bool:
+            return any(
+                name == item or name.startswith(f"{item.rstrip('/')}/")
+                for item in allowed_paths
+            )
+
         for name, before in self.files.items():
-            if name in allowed_paths:
+            if allowed(name):
                 continue
             after = later.files.get(name)
             if before == after:
@@ -99,7 +130,7 @@ class Fingerprint:
             else:
                 problems.append(f"executor modified protected file {name}")
         for name in sorted(set(later.files) - set(self.files)):
-            if name in allowed_paths:
+            if allowed(name):
                 continue
             problems.append(f"executor created protected file {name}")
         for name in sorted(later.entries - self.entries):

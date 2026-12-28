@@ -135,7 +135,7 @@ def _dotenv_value(name: str) -> str:
     path = (config.parent / ".env") if config is not None else (Path.home() / ".hermes" / ".env")
     try:
         lines = path.read_text(encoding="utf-8").splitlines()
-    except OSError:
+    except (OSError, UnicodeDecodeError):
         return ""
     for line in lines:
         item = line.strip()
@@ -215,7 +215,7 @@ def _opencode_document() -> dict[str, Any]:
         return {}
     try:
         text = path.read_text(encoding="utf-8")
-    except OSError as exc:
+    except (OSError, UnicodeDecodeError) as exc:
         raise RuntimeFailure(
             f"credential proxy: cannot read OpenCode config {path}: {exc}"
         ) from exc
@@ -274,7 +274,7 @@ def _opencode_auth_key(provider: str) -> str:
             continue
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
             continue
         entry = data.get(provider) if isinstance(data, dict) else None
         if isinstance(entry, dict):
@@ -299,7 +299,7 @@ def _operator_document() -> dict[str, Any]:
         return {}
     try:
         data = yaml.safe_load(path.read_text(encoding="utf-8"))
-    except (OSError, yaml.YAMLError) as exc:
+    except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
         raise RuntimeFailure(f"credential proxy: cannot read operator config {path}: {exc}") from exc
     return data if isinstance(data, dict) else {}
 
@@ -447,7 +447,7 @@ def load_settings(model: str | None = None, kind: str = "hermes") -> ProxySettin
     else:
         api_mode = source.api_mode or "chat_completions"
 
-    if host not in allowlist and not (allow_http_loopback and host in _LOOPBACK_HOSTS):
+    if host not in allowlist:
         raise RuntimeFailure(
             f"credential proxy: {host} is not in credential_proxy.allowlist "
             "(factory/budget.yaml or ~/.config/factory/operator.yaml); add it or switch the operator model"
@@ -505,7 +505,7 @@ def render_hermes_config(settings: ProxySettings) -> str:
     if path is not None:
         try:
             document = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-        except (OSError, yaml.YAMLError):
+        except (OSError, UnicodeDecodeError, yaml.YAMLError):
             document = {}
         if isinstance(document, dict):
             config_version = str(document.get("_config_version") or "")
@@ -554,7 +554,7 @@ def render_opencode_config(settings: ProxySettings) -> str:
                 "options": {
                     "baseURL": (
                         f"http://127.0.0.1:{settings.port}"
-                        f"{settings.path_prefix or '/v1'}"
+                        f"{settings.path_prefix}"
                     ),
                     "apiKey": settings.token,
                 },
@@ -716,9 +716,7 @@ class _Handler(BaseHTTPRequestHandler):
                 400, "an absolute-form http:// URL or an origin-form path is required"
             )
             return
-        if host not in settings.allowlist and not (
-            settings.allow_http_loopback and host in _LOOPBACK_HOSTS
-        ):
+        if host not in settings.allowlist:
             self._fail(403, f"host {host!r} is not in the credential proxy allowlist")
             return
         if host != settings.upstream_host:
@@ -736,6 +734,10 @@ class _Handler(BaseHTTPRequestHandler):
             return
         if parts.fragment:
             self._fail(400, "fragment is not allowed in a request target")
+            return
+
+        if self.headers.get_all("Expect"):
+            self._fail(417, "Expect header is not supported")
             return
 
         lengths = self.headers.get_all("Content-Length") or []
@@ -828,10 +830,10 @@ class _Handler(BaseHTTPRequestHandler):
         try:
             connection.putrequest(method, target, skip_host=True, skip_accept_encoding=True)
             host_header = settings.upstream_host
+            if ":" in host_header and not host_header.startswith("["):
+                host_header = f"[{host_header}]"
             default_port = 80 if settings.upstream_scheme == "http" else 443
             if settings.upstream_port != default_port:
-                if ":" in host_header and not host_header.startswith("["):
-                    host_header = f"[{host_header}]"
                 host_header = f"{host_header}:{settings.upstream_port}"
             connection.putheader("Host", host_header)
             for name, value in forwarded:
@@ -895,6 +897,8 @@ class CredentialProxy:
         self.stop()
 
     def start(self, kind: str | None = None) -> None:
+        if self._server is not None or self.directory is not None:
+            raise RuntimeFailure("credential proxy is already started")
         if kind is not None:
             if kind not in {"hermes", "opencode"}:
                 raise RuntimeFailure(f"credential proxy: unknown config kind {kind!r}")

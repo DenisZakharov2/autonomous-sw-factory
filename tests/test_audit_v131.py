@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -346,8 +347,9 @@ def test_parallel_delete_and_transcript_survive(tmp_path, monkeypatch):
     )
     set_current_stage(state, pipeline)
     save_state(run_dir, state)
-    _write(run_dir / "product/src/a.py", "old\n")
-    _write(run_dir / "product/src/b.py", "old\n")
+    (run_dir / "product/src").mkdir(parents=True, exist_ok=True)
+    (run_dir / "product/src/a.py").write_bytes(b"old\n")
+    (run_dir / "product/src/b.py").write_bytes(b"old\n")
     stage = find_stage(pipeline, "s4_build")
 
     class DeletingExecutor:
@@ -633,6 +635,10 @@ def test_tamper_drift_cleans_staging_and_records_usage(tmp_path, monkeypatch):
     assert "먼저" not in loop_text
 
 
+@pytest.mark.skipif(
+    not hasattr(os, "O_NOFOLLOW"),
+    reason="O_NOFOLLOW is POSIX-only; the Windows writer is a best-effort fallback",
+)
 def test_paths_write_wraps_anchor_oserror(tmp_path):
     from factory.paths import write_bytes_nofollow
 

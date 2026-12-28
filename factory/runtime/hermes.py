@@ -172,7 +172,7 @@ class HermesExecutor:
             cmd,
             run_dir,
             read_write=self.read_write + tuple(extra_read_write),
-            read_only=(str(prompt_file),),
+            read_only=(str(prompt_file.resolve()),),
             staged=staged,
             enabled=self.sandbox,
             executor_user=self.executor_user,

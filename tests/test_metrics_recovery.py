@@ -51,9 +51,9 @@ def _file(run: Path, relative: str) -> None:
 
 
 def _plan_and_advance(run: Path) -> None:
+    _advance_to_build(run)
     (run / "artifacts" / "plan.md").write_text(PLAN, encoding="utf-8")
     import_plan(run.name, root=run.parent)
-    _advance_to_build(run)
     for relative in FILES.values():
         _file(run, relative)
 

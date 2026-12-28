@@ -204,10 +204,23 @@ def test_forbidden_execution_flag_catches_separator_and_bundles():
 
     assert _forbidden_execution_flag(["cargo", "test", "--", "--list"])
     assert _forbidden_execution_flag(["go", "test", "-list", "."])
+    assert _forbidden_execution_flag(["go", "test", "-help"])
     assert _forbidden_execution_flag(["pytest", "-qc", "/dev/null"])
     assert _forbidden_execution_flag(["pytest", "-qh"])
     assert _forbidden_execution_flag(["pytest", "-q", "tests/"]) is None
     assert _forbidden_execution_flag(["cargo", "test", "--", "--nocapture"]) is None
+    # Go's single-dash options are whole words, not short-flag bundles:
+    # `-cover` must not be read as `-c`, `-race` as `-c`, `-short` as `-h`.
+    assert (
+        _forbidden_execution_flag(
+            [
+                "go", "test", "-race", "-count=1", "-cover", "-short",
+                "-timeout=30s", "-json", "./...",
+            ]
+        )
+        is None
+    )
+    assert _forbidden_execution_flag(["pytest", "-q", "-o", "addopts="]) == "-o"
 
 
 def test_quarantine_refuses_intermediate_symlink_directory(tmp_path):

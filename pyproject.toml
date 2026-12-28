@@ -66,6 +66,13 @@ files = [
   "factory/state.py",
   "factory/config.py",
   "factory/journal.py",
+  "factory/mcp_server.py",
+  "factory/host_verify.py",
+  "factory/quarantine.py",
+  "factory/checkpoint.py",
+  "factory/backup.py",
+  "factory/policies.py",
+  "factory/engine/",
 ]
 ignore_missing_imports = true
 follow_imports = "silent"

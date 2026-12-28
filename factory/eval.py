@@ -167,10 +167,8 @@ def _seed_errors(seed: dict[str, Any]) -> list[str]:
                 f"seed archive member {member.name!r} would overwrite the run control plane"
             )
         if member.issym() or member.islnk():
-            target = PurePosixPath(member.linkname)
-            if target.is_absolute() or ".." in target.parts:
-                errors.append(f"seed archive link escapes the run: {member.name} -> {member.linkname}")
-        if not (member.isfile() or member.isdir() or member.issym() or member.islnk()):
+            errors.append(f"seed archive contains a link: {member.name}")
+        if not (member.isfile() or member.isdir()):
             errors.append(f"seed archive contains a special file: {member.name}")
     return errors
 
@@ -223,6 +221,9 @@ def _extract_members(archive: Path, run_dir: Path, members: list[tarfile.TarInfo
     forces 0644/0755.
     """
     root = run_dir.resolve()
+    for member in members:
+        if member.issym() or member.islnk():
+            raise ConfigError(f"seed archive contains a link: {member.name}")
     with tarfile.open(archive, "r:gz") as tar:
         try:
             tar.extractall(root, members=members, filter="data")
@@ -416,22 +417,51 @@ def _drive_run(
         if not last.order or not last.order.get("gate"):
             raise FactoryError("human gate stop came without a gate in the work order")
         gate_id = str(last.order["gate"]["id"])
+        from .config import is_human_approver
+        from .engine.common import open_gate_slots
+
+        gate_def = last.order["gate"]
+        approvers = [
+            str(a) for a in gate_def.get("approvers", [gate_def.get("approver", "human")])
+        ]
+        gate_state = (load_state(safe_run_dir(run_id, root)).get("gate_status") or {}).get(
+            gate_id, {}
+        )
+        approvals = gate_state.get("approvals") or []
+        required = int(gate_def.get("required_approvals") or 1)
+        remaining = max(0, required - len(approvals))
+        human_slots = [
+            slot
+            for slot in open_gate_slots(approvers, approvals)
+            if slot == "human" or is_human_approver(slot)
+        ][:remaining]
+        if not human_slots:
+            raise FactoryError(
+                f"gate {gate_id} stopped for a human, but no open human slot remains"
+            )
         key = approval_key_bytes()
         if key is None:
             raise FactoryError(
                 "FACTORY_APPROVAL_KEY is not set; eval harness cannot auto-approve human gates"
             )
-        token = make_approval_token(
-            key=key, run_id=run_id, subject=gate_id, approver=EVAL_APPROVER, action="approve"
-        )
-        gate_approve(
-            run_id,
-            gate_id=gate_id,
-            approver=EVAL_APPROVER,
-            evidence=[f"eval harness auto-approval for case {run_id}"],
-            root=root,
-            approval_token=token,
-        )
+        wildcard = 1
+        for slot in human_slots:
+            if slot == "human":
+                approver = EVAL_APPROVER if wildcard == 1 else f"human:eval-{wildcard}"
+                wildcard += 1
+            else:
+                approver = slot
+            token = make_approval_token(
+                key=key, run_id=run_id, subject=gate_id, approver=approver, action="approve"
+            )
+            gate_approve(
+                run_id,
+                gate_id=gate_id,
+                approver=approver,
+                evidence=[f"eval harness auto-approval for case {run_id}"],
+                root=root,
+                approval_token=token,
+            )
     if last is None:
         raise FactoryError("eval case produced no loop step (max_steps is not positive)")
     return {"status": last.status, "code": last.code, "message": last.message, "loop_steps": loop_steps}

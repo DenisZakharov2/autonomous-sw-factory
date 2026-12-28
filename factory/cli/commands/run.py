@@ -21,6 +21,13 @@ def cmd_run(args: argparse.Namespace) -> int:  # noqa: C901
         raise FactoryError("--timeout must be greater than 0")
     if args.parallel_tasks < 0:
         raise FactoryError("--parallel-tasks must be 0 or greater")
+    for flag, value in (
+        ("--budget-tokens", args.budget_tokens),
+        ("--budget-minutes", args.budget_minutes),
+        ("--budget-usd", args.budget_usd),
+    ):
+        if value is not None and value <= 0:
+            raise FactoryError(f"{flag} must be greater than 0")
 
     span_recorder = (
         SpanRecorder(args.spans_path) if getattr(args, "spans_path", None) else None

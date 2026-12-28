@@ -439,7 +439,7 @@ def test_blocked_stage_does_not_report_produce(nano_run):
 def test_next_action_validates_its_work_order(monkeypatch, nano_run):
     run, _, _ = nano_run
     monkeypatch.setattr(
-        "factory.engine._next_action",
+        "factory.engine.next._next_action",
         lambda run_id, root=None: {"action": "produce"},  # noqa: ARG005
     )
     with pytest.raises(ConfigError, match="work order"):

@@ -44,8 +44,37 @@ PID_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,80}\.pid$")
 ENV_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _UNESCAPE_MAP = {"n": "\n", "r": "\r", '"': '"', "\\": "\\"}
 _UNESCAPE_RE = re.compile(r'\\([nr"\\])')
-DROPPED_ENV = {"LD_PRELOAD", "LD_LIBRARY_PATH", "PYTHONPATH", "BASH_ENV", "ENV", "SHELLOPTS"}
 IDENTITY_ENV = {"PATH", "USER", "LOGNAME", "SHELL"}
+# Allowlist mirroring sandbox.ENV_ALLOWED (duplicated because this module is
+# rendered standalone and imports only the standard library), plus the
+# credential-proxy variables the host sets explicitly.
+CHILD_ENV_ALLOWED = frozenset(
+    {
+        "PATH",
+        "HOME",
+        "USER",
+        "LOGNAME",
+        "SHELL",
+        "LANG",
+        "LANGUAGE",
+        "TERM",
+        "COLORTERM",
+        "TZ",
+        "TMPDIR",
+        "XDG_CACHE_HOME",
+        "XDG_CONFIG_HOME",
+        "XDG_DATA_HOME",
+        "SSL_CERT_FILE",
+        "SSL_CERT_DIR",
+        "NODE_EXTRA_CA_CERTS",
+        "HTTP_PROXY",
+        "http_proxy",
+        "NO_PROXY",
+        "no_proxy",
+        "OPENCODE_CONFIG",
+    }
+)
+CHILD_ENV_PREFIXES = ("LC_",)
 SAFE_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
 # Маркер выделенного аккаунта исполнителя. Helper работает только с
@@ -294,10 +323,23 @@ def _user_ids(user: str) -> tuple[int, int]:
     return _validate_executor_user(user)
 
 
+def _read_limited(fd: int, limit: int) -> bytes:
+    """Read at most limit+1 bytes (one call may return a short read)."""
+    chunks: list[bytes] = []
+    total = 0
+    while total <= limit:
+        chunk = os.read(fd, min(65536, limit + 1 - total))
+        if not chunk:
+            break
+        chunks.append(chunk)
+        total += len(chunk)
+    return b"".join(chunks)
+
+
 def _parse_env_file(path: Path) -> dict[str, str]:
     fd = _open_nofollow(path, os.O_RDONLY)
     try:
-        raw = os.read(fd, MAX_ENV_BYTES + 1)
+        raw = _read_limited(fd, MAX_ENV_BYTES)
     finally:
         os.close(fd)
     if len(raw) > MAX_ENV_BYTES:
@@ -330,9 +372,9 @@ def _child_env(parsed: dict[str, str], user: str) -> dict[str, str]:
     """
     env = {"PATH": SAFE_PATH, "LANG": parsed.get("LANG", "C.UTF-8")}
     for key, value in parsed.items():
-        if key in DROPPED_ENV or key in IDENTITY_ENV:
+        if key in IDENTITY_ENV:
             continue
-        if key.startswith(("FACTORY_", "LD_")):
+        if key not in CHILD_ENV_ALLOWED and not key.startswith(CHILD_ENV_PREFIXES):
             continue
         env[key] = value
     env["USER"] = user
@@ -455,7 +497,7 @@ def _install_policy(operator: str) -> None:
             )
         fd = _open_nofollow(POLKIT_RULE_PATH, os.O_RDONLY)
         try:
-            existing = os.read(fd, len(payload) + 1)
+            existing = _read_limited(fd, len(payload))
         finally:
             os.close(fd)
         if existing == payload:
@@ -488,7 +530,7 @@ def _retire_legacy() -> None:
         return
     fd = _open_nofollow(path, os.O_RDONLY)
     try:
-        text = os.read(fd, 65536).decode("utf-8", errors="replace")
+        text = _read_limited(fd, 65536).decode("utf-8", errors="replace")
     finally:
         os.close(fd)
     if "org.freedesktop.systemd1.manage-units" not in text and 'indexOf("run-")' not in text:

@@ -4,6 +4,56 @@ All notable changes are recorded here. From `1.0.0` the project follows Semantic
 
 ---
 
+## [1.3.2] — 2026-12-28
+
+Закрытие повторного независимого code review `autonomous-sw-factory` v1.3.0 (39 находок, волны 1–4 — 31 пункт `RUN2/SEC2/ENG2/STA2/OPS2`); регрессионные тесты — `tests/test_audit_v131.py` (34 теста).
+
+### Волна 1 — критические исправления данных и целостности верификации
+- `RUN2-01`: `staging.promote()` не трогает `node_modules/.venv/target` и симлинк-каталоги; удаление файлов перенесено в rollback-блок.
+- `RUN2-02`: `RecordingExecutor` передаёт `stage_id` и кэш в after-snapshot — `backups/` на `s_in` и неизменённые файлы не искажают кассету.
+- `ENG2-08`/`ENG2-01..03`: `rework_scope()` в `factory/pipeline.py`; `verification_policy_errors()`, `verification_is_stale()` и `artifact_integrity_errors()` очищают вердикты, judgements и submissions всей цепочки `rework_to`, включая задачи переоткрытых стадий, при reject и VETO.
+
+### Волна 2 — безопасность и границы доверия
+- `SEC2-01`: в `SECRET_HOME_DIRS` добавлены `~/.config/factory` и `~/.local/state/factory`; маскируются кастомные `FACTORY_CHECKPOINT_DIR` и `FACTORY_OPERATOR_CONFIG` внутри `$HOME`.
+- `SEC2-02`: `host_verify._forbidden_execution_flag()` сканирует флаги после `--`, запрещает `-list`, `--listTests` и связанные короткие флаги (`-qc`, `-qh`, `-qV`).
+- `SEC2-03`: `quarantine` отклоняет симлинк-каталог/промежуточные симлинки и тратит JTI только после валидации lock-документа перед записью.
+- `ENG2-04`: `artifact_rerecord` требует human-аппрувера из слота гейта и проверяет approver до токена; `matches` предпочитает владельца `role`.
+- `ENG2-05`/`ENG2-07`: предполётные проверки гейта (включая свободный слот) вынесены в `_precheck_gate_approval()` до записи VERIFY.
+
+### Волна 3 — рантайм, персистентность и hosted UI
+- `RUN2-03`/`RUN2-04`: worktree-транскрипты и usage пишутся в `runtime/` контрольного прогона; `submit_work()` получает только существующие после merge пути. `staging.promote()` запоминает снимок скопированных файлов и применяет только реальные изменения staging: удаления и правки в staging переносятся (в rollback), прямые записи исполнителя не затираются.
+- `STA2-01`: `backup` отклоняет симлинк `--output`, `restore_bundle()` работает под `.init-lock` с UUID-архивом, tar-имена нормализуются `posixpath.normpath`.
+- `STA2-02`: `journal._normalise_artifacts()` отклоняет симлинки в строковых путях, pre-hashed записи проверяются лексически.
+- `STA2-03`: `checkpoint` перехватывает битый UTF-8 `checkpoint.json`, сверяет подписанный checkpoint по `head_hash` и `event_count`.
+- `OPS2-01`: Dockerfile создаёт `/data/checkpoints`.
+- `OPS2-02`: UI SSE отдаёт приоритет `Last-Event-ID`, отклоняет симлинк журнала, ждёт `stopping.wait()`.
+- `OPS2-03`: `app.js` — делегированные клики стадий/задач/журнала, проверка `seq`, ошибка в drawer вместо вечного «загружаю…».
+
+### Волна 4 — укрепление среднего/низкого уровня, гигиена
+- `SEC2-04`/`SEC2-05`: MCP — симлинк-якорь с учётом OS-симлинков, байтовый лимит stdin-буфера.
+- `SEC2-06`: `root_helper` — allowlist окружения и `_read_limited()`.
+- `SEC2-07`: `credential_proxy` проверяет percent-encoded и двойной unquote токена.
+- `SEC2-08`/`RUN2-07`: `sandbox_capability()` повторяет реальные флаги `sandbox_command()`; `home_mask_args()` не создаёт каталоги в `~/.hermes` на хосте.
+- `ENG2-06`: `gate_reject` тратит JTI после всех предполётных проверок.
+- `RUN2-05`/`RUN2-06`: очистка staging и учёт usage при tamper-drift; убраны посторонние символы и опечатки.
+- `STA2-04`: `paths` проверяет temp-dir раньше generic `runs`, ошибки `os.open` → `JournalError`.
+- `STA2-05`: `acceptance_status()` использует `_status_is_pass()`.
+- `STA2-06`: `policies` валидирует статические/шаблонные пути артефактов и запрещённые флаги в обоих путях.
+- `STA2-07`: `plugins` проверяет промежуточные симлинки карточек.
+- `STA2-08`: `reliability`/`trace` — один `load_pipeline()`, исключение `__pycache__`/симлинков, защита чтения `deliverable.md`, глубина скобок Rust-атрибутов.
+- `OPS2-04`: UI ETag включает `limit` и штампы `spec.md`/`acceptance.md`/`traceability.json`.
+- `OPS2-05`: eval отклоняет любые ссылки в seed, поддерживает multi-approver и named-human гейты в `_drive_run()`.
+- `OPS2-06`: CLI валидирует `--timeout > 0`, положительные `--budget-*`, `0 <= --min-coverage <= 100`, автосборку индекса и симлинк/UTF-8 в `log audit`.
+- `OPS2-07`: `check_text_hygiene.py` покрывает `.py/.js/.html/.yaml/.yml` в `factory/` и `scripts/`.
+- `OPS2-08`: `[tool.mypy] files` расширены на `mcp_server`, `host_verify`, `quarantine`, `checkpoint`, `backup`, `policies`, `factory/engine/`; исправлены 13 ошибок типизации.
+
+### Проверено
+
+- `ruff check factory/ tests/ scripts/`, `mypy`, `node --check factory/ui/static/app.js`, `compileall`, `scripts/check_text_hygiene.py`, `scripts/sync_nano_fixture.py --check`, `factory doctor` — чисто.
+- `tests/test_audit_v131.py` — 34 passed; полный локальный `pytest` — 1187 passed, 4 skipped (1191 collected), exit 0; CI на PR — зелёный.
+
+---
+
 ## [1.3.1] — 2026-12-28
 
 Остаточные пункты независимого code review батчей 1–5, выявленные повторной сверкой 78 находок по коду: `ENG-03`, `ENG-08`, `RUN-01`, `RUN-05`, `RUN-06`, `RUN-09`, `RUN-12`.

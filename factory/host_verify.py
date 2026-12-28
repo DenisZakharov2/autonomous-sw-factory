@@ -174,24 +174,31 @@ def _matches(argv: list[str], prefix: list[str]) -> bool:
 _NOOP_FLAGS = frozenset(
     {
         "--help", "-h", "--version", "-V", "--collect-only", "--co",
-        "--fixtures", "--markers", "--list",
+        "--fixtures", "--markers", "--list", "-list", "--listTests",
     }
 )
 _CONFIG_OVERRIDE_FLAGS = frozenset({"-c", "-o", "--override-ini", "--noconftest"})
+_BUNDLED_SHORT_FLAGS = frozenset({"h", "V", "c", "o"})
 
 
 def _forbidden_execution_flag(argv: list[str]) -> str | None:
     for part in argv:
+        # `--` separates runner flags from the test-binary flags (cargo test --,
+        # npm test --): those still decide whether any test runs, so keep
+        # scanning instead of stopping at the separator.
         if part == "--":
-            break
+            continue
         flag = part.split("=", 1)[0]
         if flag in _NOOP_FLAGS:
             return flag
         if flag in _CONFIG_OVERRIDE_FLAGS:
             return flag
-        for short in ("-c", "-o"):
-            if part.startswith(short) and len(part) > 2 and not part.startswith("--"):
-                return short
+        if flag.startswith("-") and not flag.startswith("--") and len(flag) > 2:
+            # Bundled short flags (`pytest -qc`, `-qh`, `-qV`) hide a no-op or
+            # config override inside one token.
+            for short in flag[1:]:
+                if short in _BUNDLED_SHORT_FLAGS:
+                    return f"-{short}"
     return None
 
 

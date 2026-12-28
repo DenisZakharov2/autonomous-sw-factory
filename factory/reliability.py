@@ -57,7 +57,12 @@ def budget_block(run_id: str, *, root: str | Path | None = None) -> dict[str, An
     """
     run_dir = safe_run_dir(run_id, root)
     state = load_state(run_dir)
-    caps = (load_pipeline()["modes"][state["mode"]].get("budget") or {}) if state["mode"] in load_pipeline()["modes"] else {}
+    pipeline = load_pipeline()
+    caps = (
+        pipeline["modes"][state["mode"]].get("budget") or {}
+        if state["mode"] in pipeline["modes"]
+        else {}
+    )
     block: dict[str, Any] = {
         "tokens_spent": None,
         "tokens_cap": caps.get("tokens"),
@@ -153,7 +158,14 @@ def _presence_and_schema(
             continue
         if spec.get("directory"):
             path = artifact_path(run_dir, spec, stage_id=stage["id"])
-            if not (path.is_dir() and any(item.is_file() for item in path.rglob("*"))):
+            present = path.is_dir() and any(
+                item.is_file()
+                and not item.is_symlink()
+                and "__pycache__" not in item.parts
+                and item.suffix not in {".pyc", ".pyo"}
+                for item in path.rglob("*")
+            )
+            if not present:
                 missing.append(artifact_id)
             continue
         paths = _spec_paths(run_dir, spec, stage["id"], tasks)
@@ -186,11 +198,17 @@ def _deliverable_check(run_dir: Path, state: dict[str, Any]) -> dict[str, str]:
     problems: list[str] = []
     for task in review:
         deliverable = run_dir / "tasks" / str(task["task_id"]) / "deliverable.md"
-        if not deliverable.is_file():
+        if deliverable.is_symlink() or not deliverable.is_file():
             problems.append(f"{task['task_id']}: deliverable.md missing")
-        elif not re.search(
+            continue
+        try:
+            text = deliverable.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            problems.append(f"{task['task_id']}: deliverable.md is unreadable")
+            continue
+        if not re.search(
             r"(?:exit_code|код\s+возврата)\s*[:=]?\s*`?-?\d+`?",
-            deliverable.read_text(encoding="utf-8"),
+            text,
             re.IGNORECASE,
         ):
             problems.append(f"{task['task_id']}: deliverable.md has no exit_code")

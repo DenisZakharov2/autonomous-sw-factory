@@ -844,14 +844,20 @@ def run_path(run_id: str, root: str | Path | None = None) -> Path:
     return _run_path(run_id, root)
 
 
-def revision(run_id: str, root: str | Path | None = None, filters: dict[str, str] | None = None) -> str | None:
-    """Cheap `revision` for `If-None-Match`: a raw `state.json` read and three stats.
+def revision(
+    run_id: str,
+    root: str | Path | None = None,
+    filters: dict[str, str] | None = None,
+    limit: int | None = None,
+) -> str | None:
+    """Cheap `revision` for `If-None-Match`: state read plus file stamps.
 
     Returns `None` for an unreadable state, so the expensive path runs and turns
     it into the 500 the operator needs to see.
 
-    When ``filters`` are present, a short hash of the normalized filters is
-    appended so changing a filter invalidates the client's ETag.
+    ``filters`` and ``limit`` are hashed in so changing either invalidates the
+    client's ETag; produced artifacts are stamped too, because they are shown
+    in the run payload without passing through the journal.
     """
     run_path = _run_path(run_id, root)
     try:
@@ -860,19 +866,28 @@ def revision(run_id: str, root: str | Path | None = None, filters: dict[str, str
         return None
     if not isinstance(state, dict):
         return None
-    base = _revision(run_path, state)
+    base = _revision(run_path, state, limit=limit)
     if filters:
         return base + "-" + _filters_hash(filters)
     return base
 
 
-def _revision(run_path: Path, state: dict[str, Any]) -> str:
+def _revision(run_path: Path, state: dict[str, Any], limit: int | None = None) -> str:
     parts = [
         str(state.get("event_count")),
         str(state.get("last_event_hash")),
         str(state.get("updated_at")),
     ]
-    for name in ("state.json", "blackbox.jsonl", "runtime/usage.jsonl"):
+    if limit is not None:
+        parts.append(f"limit={limit}")
+    for name in (
+        "state.json",
+        "blackbox.jsonl",
+        "runtime/usage.jsonl",
+        "artifacts/spec.md",
+        "artifacts/acceptance.md",
+        "artifacts/traceability.json",
+    ):
         parts.append(f"{name}={_stamp(run_path / name)}")
     return hashlib.sha1("|".join(parts).encode("utf-8")).hexdigest()[:20]  # noqa: S324
 
@@ -1160,7 +1175,7 @@ def run_payload(run_id: str, root: str | Path | None = None,
         counts[task["status"]] = counts.get(task["status"], 0) + 1
 
     budget = (pipeline["modes"].get(mode) or {}).get("budget") or {}
-    revision = _revision(run_path, state)
+    revision = _revision(run_path, state, limit=limit)
     if filters:
         revision = revision + "-" + _filters_hash(filters)
 

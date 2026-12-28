@@ -163,7 +163,7 @@ def test_seed_rejects_path_traversal_and_escaping_links(tmp_path):
 
     link = tmp_path / "link.tar.gz"
     _write_tar(link, {"Cargo.toml": b"x\n"}, links={"escape": "/etc/passwd"})
-    with pytest.raises(ConfigError, match="link escapes"):
+    with pytest.raises(ConfigError, match="contains a link"):
         _seed_into(tmp_path / "run2", {"manifest": bundle["seed"]["manifest"], "archive": link})
 
 
@@ -223,5 +223,5 @@ def test_seed_clears_setuid_and_legacy_extract_refuses_links(tmp_path, monkeypat
         return real_extract(self, *args, **kwargs)
 
     monkeypatch.setattr(tarfile.TarFile, "extractall", no_data_filter)
-    with pytest.raises(ConfigError, match="link refused"):
+    with pytest.raises(ConfigError, match="contains a link"):
         _seed_into(tmp_path / "run-legacy", {"manifest": bundle["seed"]["manifest"], "archive": link})

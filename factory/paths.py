@@ -115,17 +115,17 @@ def _split_anchor(
         if root in abs_path.parents:
             return root, abs_path.relative_to(root).parts
 
+    temp_dir = Path(os.path.abspath(tempfile.gettempdir()))
+    if temp_dir in abs_path.parents:
+        relative = abs_path.relative_to(temp_dir)
+        return Path(os.path.realpath(temp_dir)), relative.parts
+
     parts = abs_path.parts
     for index, part in enumerate(parts):
         if part != "runs" or len(parts) - index < 3:
             continue
         base = Path(*parts[:index]) if index else Path(abs_path.anchor or os.sep)
         return base, tuple(parts[index:])
-
-    temp_dir = Path(os.path.abspath(tempfile.gettempdir()))
-    if temp_dir in abs_path.parents:
-        relative = abs_path.relative_to(temp_dir)
-        return Path(os.path.realpath(temp_dir)), relative.parts
 
     root = Path(abs_path.anchor or os.sep)
     return root, abs_path.relative_to(root).parts
@@ -171,7 +171,10 @@ def write_bytes_nofollow(  # noqa: C901
 
     abs_path = Path(os.path.abspath(path))
     anchor_path, components = _split_anchor(abs_path, anchor)
-    run_root_fd = os.open(anchor_path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        run_root_fd = os.open(anchor_path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except OSError as exc:
+        raise JournalError(f"cannot open write anchor {anchor_path}: {exc}") from exc
     current_fd = run_root_fd
     try:
         for i, component in enumerate(components):

@@ -177,6 +177,20 @@ def _write_all(fd: int, payload: bytes) -> None:
         view = view[written:]
 
 
+def _reject_symlink_components(run_dir: Path, candidate: Path) -> None:
+    root = Path(os.path.abspath(run_dir))
+    target = Path(os.path.abspath(candidate))
+    try:
+        parts = target.relative_to(root).parts
+    except ValueError:
+        return
+    probe = root
+    for part in parts:
+        probe = probe / part
+        if probe.is_symlink():
+            raise JournalError(f"artifact path must not contain a symlink: {probe}")
+
+
 def _normalise_artifacts(run_dir: Path, artifacts: Iterable[str | dict[str, Any]]) -> list[dict[str, Any]]:  # noqa: C901
     result: list[dict[str, Any]] = []
     for item in artifacts:
@@ -186,14 +200,14 @@ def _normalise_artifacts(run_dir: Path, artifacts: Iterable[str | dict[str, Any]
                 raise JournalError("artifact object must contain path")
             if "sha256" in item and "bytes" in item:
                 candidate = Path(path)
-                if not candidate.is_absolute():
-                    candidate = run_dir / candidate
-                if ".." in Path(path).parts:
+                # Pre-hashed entries are produced by the trusted collectors
+                # (which already resolved root artifacts): validate the path
+                # lexically instead of resolving it against run_dir, or a stray
+                # symlink there would break a root artifact record.
+                if candidate.is_absolute():
+                    raise JournalError(f"artifact path must not be absolute: {path!r}")
+                if ".." in candidate.parts:
                     raise JournalError(f"artifact path must not contain '..': {path!r}")
-                try:
-                    ensure_within(candidate, run_dir)
-                except Exception as exc:
-                    raise JournalError(str(exc)) from exc
                 entry = {"path": path, "sha256": str(item["sha256"]), "bytes": int(item["bytes"])}
                 if item.get("old_sha256"):
                     entry["old_sha256"] = str(item["old_sha256"])
@@ -207,6 +221,7 @@ def _normalise_artifacts(run_dir: Path, artifacts: Iterable[str | dict[str, Any]
             if not candidate.is_absolute():
                 candidate = run_dir / candidate
             path = str(item)
+        _reject_symlink_components(run_dir, candidate)
         if not candidate.exists() or not candidate.is_file():
             raise JournalError(f"artifact does not exist: {candidate}")
         try:

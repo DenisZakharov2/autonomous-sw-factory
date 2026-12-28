@@ -150,7 +150,7 @@ def test_rerecord_rejects_plan_traceability_api_contract_and_lock(
             approver="human:reviewer",
             approval_token=make_approval_token(
                 key=KEY, run_id="nano-todo", subject="gate_s1",
-                approver="human:reviewer", action="approve",
+                approver="human:reviewer", action="artifact-rerecord",
             ),
         )
 

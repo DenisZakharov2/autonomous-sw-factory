@@ -326,7 +326,7 @@ class WorktreeWorkspace:
 
         Возвращает (цель, базовый хеш, текущее содержимое) на каждую
         переменную.  Любой конфликт или выход за Allowed Files выбрасывает
-        RuntimeFailure до того, как в run_dir попаст хотя бы один байт.
+        RuntimeFailure до того, как в run_dir попадёт хотя бы один байт.
         """
         allowed = [normalise_allowed(item) for item in task.get("allowed_files") or []]
         deliverable = f"tasks/{task['task_id']}/deliverable.md"
@@ -630,7 +630,11 @@ def run_parallel_tasks(  # noqa: C901
                 current = load_state(run_dir)["tasks"][outcome.task_id]
                 if current["status"] == "pending":
                     task_claim(run_id, outcome.task_id, str(task["owner"]), root=root)
-                paths = list(dict.fromkeys(outcome.changed))
+                paths = [
+                    item
+                    for item in dict.fromkeys(outcome.changed)
+                    if (run_dir / normalise_allowed(item)).is_file()
+                ]
                 submit_work(
                     run_id,
                     stage_id=str(stage["id"]),

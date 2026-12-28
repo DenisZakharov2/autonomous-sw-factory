@@ -774,7 +774,7 @@ def run_loop(  # noqa: C901
             else:
                 # Ролевые аппруверы кончились, а человеческого гейта нет:
                 # required_approvals больше числа ролей или все уже подписали.
-                # Повторный gate_approve/gate_reject здесь — ложный rejet;
+                # Повторный gate_approve/gate_reject здесь — ложный reject;
                 # останавливаем цикл с gate_failed.
                 path = evidence_store.write_step(
                     step,
@@ -1010,45 +1010,6 @@ def run_loop(  # noqa: C901
             return stop
         elapsed = time.monotonic() - started
         after = Fingerprint.capture(run_dir)
-
-        allowed_drift: set[str] = set()
-        if _is_verification_order(order):
-            resolved_run = run_dir.resolve()
-            for item in writable_entries:
-                if item.kind != "file" or item.root:
-                    continue
-                try:
-                    allowed_drift.add(item.target.relative_to(resolved_run).as_posix())
-                except ValueError:
-                    continue
-        drift = before.drift(after, allowed_paths=allowed_drift)
-        if drift:
-            # Не доверяем исполнителю: после его шага_run_dir уже не тот, и
-            # переносить staging ещё рано — 먼저 стоп со статусом tampered.
-            path = evidence_store.write_step(
-                step,
-                order,
-                {
-                    "status": "tampered",
-                    "drift": drift,
-                    "stdout": (result.stdout or "")[-4000:],
-                    "stderr": (result.stderr or "")[-4000:],
-                },
-            )
-            stop = finish("tampered", STOP, "; ".join(drift), stage_id)
-            stop.evidence_path = str(path)
-            return stop
-
-        promote_note = ""
-        if result.ok:
-            try:
-                promote_staging(plan, run_dir=run_dir, project=project_root())
-            except FactoryError as exc:
-                promote_note = f"{type(exc).__name__}: {exc}"
-        try:
-            cleanup_staging(prepared, run_dir=run_dir)
-        except FactoryError as exc:
-            promote_note = promote_note or f"staging cleanup failed: {exc}"
         usage: dict[str, Any] = dict(result.usage or {})
         ledger_step = ledger.next_step()
         ledger.append(
@@ -1075,6 +1036,47 @@ def run_loop(  # noqa: C901
                 "transcript": result.transcript_path,
             }
         )
+
+        allowed_drift: set[str] = set()
+        if _is_verification_order(order):
+            resolved_run = run_dir.resolve()
+            for item in writable_entries:
+                if item.kind != "file" or item.root:
+                    continue
+                try:
+                    allowed_drift.add(item.target.relative_to(resolved_run).as_posix())
+                except ValueError:
+                    continue
+        drift = before.drift(after, allowed_paths=allowed_drift)
+        if drift:
+            # Не доверяем исполнителю: после его шага run_dir уже не тот, и
+            # переносить staging ещё рано — сначала стоп со статусом tampered.
+            with contextlib.suppress(FactoryError):
+                cleanup_staging(prepared, run_dir=run_dir)
+            path = evidence_store.write_step(
+                step,
+                order,
+                {
+                    "status": "tampered",
+                    "drift": drift,
+                    "stdout": (result.stdout or "")[-4000:],
+                    "stderr": (result.stderr or "")[-4000:],
+                },
+            )
+            stop = finish("tampered", STOP, "; ".join(drift), stage_id)
+            stop.evidence_path = str(path)
+            return stop
+
+        promote_note = ""
+        if result.ok:
+            try:
+                promote_staging(plan, run_dir=run_dir, project=project_root())
+            except FactoryError as exc:
+                promote_note = f"{type(exc).__name__}: {exc}"
+        try:
+            cleanup_staging(prepared, run_dir=run_dir)
+        except FactoryError as exc:
+            promote_note = promote_note or f"staging cleanup failed: {exc}"
         if promote_note:
             path = evidence_store.write_step(
                 step, order, {"status": "staging_rejected", "error": promote_note}

@@ -88,11 +88,19 @@ def discover_plugins(root: Path | None = None) -> list[dict[str, Any]]:  # noqa:
         seen_names.add(data["name"])
         roles: list[dict[str, Any]] = []
         for role in data["roles"]:
-            card_raw = entry / str(role["card"])
-            if card_raw.is_symlink():
+            raw_card = str(role["card"])
+            card_rel = Path(raw_card)
+            if card_rel.is_absolute() or ".." in card_rel.parts:
                 raise ConfigError(
-                    f"plugin {data['name']}: card {role['card']!r} must not be a symlink"
+                    f"plugin {data['name']}: card {raw_card!r} escapes the plugin directory"
                 )
+            card_raw = entry
+            for part in card_rel.parts:
+                card_raw = card_raw / part
+                if card_raw.is_symlink():
+                    raise ConfigError(
+                        f"plugin {data['name']}: card {raw_card!r} must not be a symlink"
+                    )
             card = card_raw.resolve()
             if entry.resolve() not in card.parents:
                 raise ConfigError(

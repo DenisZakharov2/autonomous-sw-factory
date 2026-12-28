@@ -79,15 +79,36 @@ def _allowed_runs_root(default: str | None) -> Path:
 
 
 def _reject_symlinks_between(allowed_root: Path, candidate: Path) -> None:
-    """Refuse any symlink component between the anchor and the candidate."""
+    """Refuse any symlink component below the server's anchor.
+
+    The anchor itself may live under an OS symlink (macOS `/tmp` ->
+    `/private/tmp`): compare both the lexical and the resolved form, and
+    inspect components only after the point where the path reaches the
+    configured anchor.
+    """
     absolute = Path(os.path.abspath(candidate))
-    if absolute != allowed_root and allowed_root not in absolute.parents:
+    parts = absolute.parts
+    anchor_index = 0
+    found = False
+    for index in range(len(parts), 0, -1):
+        prefix = Path(*parts[:index])
+        try:
+            if prefix.resolve() == allowed_root:
+                anchor_index = index
+                found = True
+                break
+        except OSError:
+            continue
+    if not found:
         raise ValueError("runs_root must stay within the server's configured --runs-root")
-    current = allowed_root
-    for part in absolute.relative_to(allowed_root).parts:
+    current = Path(*parts[:anchor_index]) if anchor_index else Path(absolute.anchor)
+    for part in parts[anchor_index:]:
         current = current / part
         if current.is_symlink():
             raise ValueError(f"runs_root must not contain a symlink: {current}")
+    resolved = absolute.resolve()
+    if resolved != allowed_root and allowed_root not in resolved.parents:
+        raise ValueError("runs_root must stay within the server's configured --runs-root")
 
 
 def _runs_root(arguments: dict[str, Any], default: str | None) -> str:
@@ -330,21 +351,59 @@ def handle_message(message: Any, runs_root: str | None = None) -> dict[str, Any]
     return {"jsonrpc": "2.0", "id": msg_id, "result": result}
 
 
+def _read_limited_line(stream_in: TextIO) -> tuple[str | None, bool]:  # noqa: C901
+    """Read one newline-delimited frame bounded by bytes, not characters.
+
+    A `TextIOWrapper.readline(n)` limits characters, so four-byte UTF-8
+    input can buffer 4x the limit.  Prefer the underlying binary buffer;
+    pure `StringIO` test streams fall back to a byte-counted chunk loop.
+    """
+    buffer = getattr(stream_in, "buffer", None)
+    if buffer is not None and hasattr(buffer, "readline"):
+        raw_bytes = buffer.readline(MAX_MESSAGE_BYTES + 1)
+        if not raw_bytes:
+            return None, False
+        oversized = len(raw_bytes) > MAX_MESSAGE_BYTES
+        if oversized and not raw_bytes.endswith(b"\n"):
+            while True:
+                chunk = buffer.readline(MAX_MESSAGE_BYTES + 1)
+                if not chunk or chunk.endswith(b"\n"):
+                    break
+        if oversized:
+            return "", True
+        return raw_bytes.decode("utf-8", errors="replace"), False
+    chunks: list[str] = []
+    total = 0
+    while True:
+        chunk = stream_in.readline(65536)
+        if not chunk:
+            break
+        chunks.append(chunk)
+        total += len(chunk.encode("utf-8"))
+        if chunk.endswith("\n"):
+            break
+        if total > MAX_MESSAGE_BYTES:
+            while True:
+                rest = stream_in.readline(65536)
+                if not rest or rest.endswith("\n"):
+                    break
+            return "", True
+    if not chunks:
+        return None, False
+    text = "".join(chunks)
+    if len(text.encode("utf-8")) > MAX_MESSAGE_BYTES:
+        return "", True
+    return text, False
+
+
 def serve(stream_in: TextIO, stream_out: TextIO, *, runs_root: str | None = None) -> None:
     """Read newline-delimited JSON-RPC messages until EOF; never die on bad input."""
     while True:
-        raw = stream_in.readline(MAX_MESSAGE_BYTES + 1)
-        if not raw:
+        raw, oversized = _read_limited_line(stream_in)
+        if raw is None:
             break
-        # readline() counts characters for a TextIO stream; UTF-8 can take 4
-        # bytes per character, so the limit has to be enforced in bytes.
-        oversized = len(raw.encode("utf-8")) > MAX_MESSAGE_BYTES
-        if oversized and not raw.endswith("\n"):
-            # Drain remainder of the oversized frame so the next line parses cleanly.
-            while True:
-                chunk = stream_in.readline(MAX_MESSAGE_BYTES + 1)
-                if not chunk or chunk.endswith("\n"):
-                    break
+        if not oversized and len(raw.encode("utf-8")) > MAX_MESSAGE_BYTES:
+            oversized = True
         if oversized:
             response: dict[str, Any] | None = _error_response(
                 None, -32700, f"Parse error: message exceeds {MAX_MESSAGE_BYTES} bytes"

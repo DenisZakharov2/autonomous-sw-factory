@@ -88,7 +88,7 @@ def policies_config_errors(path: str | Path | None = None) -> list[str]:  # noqa
     policies = data.get("policies") or {}
     if not policies:
         return []
-    from .host_verify import is_allowlisted
+    from .host_verify import _forbidden_execution_flag, is_allowlisted
 
     errors: list[str] = []
     gate_ids = {stage["gate"]["id"] for stage in load_pipeline()["stages"]}
@@ -104,6 +104,9 @@ def policies_config_errors(path: str | Path | None = None) -> list[str]:  # noqa
                     errors.append(
                         f"{pid}: argv {argv!r} is not allowed by budget.yaml verify_commands"
                     )
+                forbidden = _forbidden_execution_flag(argv)
+                if forbidden:
+                    errors.append(f"{pid}: argv uses a forbidden no-op flag {forbidden!r}")
                 if "cwd_relative" in policy and _safe_relative(str(policy["cwd_relative"])) is None:
                     errors.append(f"{pid}: cwd_relative must stay inside the run")
             else:
@@ -116,6 +119,13 @@ def policies_config_errors(path: str | Path | None = None) -> list[str]:  # noqa
                     or artifact_id not in artifacts
                 ):
                     errors.append(f"{pid}: artifact {artifact_id!r} is not in the artifact registry")
+                else:
+                    spec = artifacts.get(artifact_id) or {}
+                    if "{" in str(spec.get("path", "")):
+                        errors.append(
+                            f"{pid}: artifact {artifact_id!r} uses a templated path; "
+                            "policies require a static artifact path"
+                        )
     return errors
 
 
@@ -133,7 +143,7 @@ def _eval_command(run_dir: Path, policy: dict[str, Any]) -> list[str]:
     # Imported lazily: host_verify pulls in factory.runtime, which imports the
     # engine back.  At call time the engine is fully loaded; at module import
     # time it is not (gates imports policies).
-    from .host_verify import is_allowlisted, run_command, sandbox_status
+    from .host_verify import _forbidden_execution_flag, is_allowlisted, run_command, sandbox_status
 
     pid = str(policy["id"])
     argv = [str(token) for token in policy["argv"]]
@@ -141,6 +151,9 @@ def _eval_command(run_dir: Path, policy: dict[str, Any]) -> list[str]:
         return [
             f"{pid}: argv {argv!r} is not allowed by budget.yaml verify_commands"
         ]
+    forbidden = _forbidden_execution_flag(argv)
+    if forbidden:
+        return [f"{pid}: argv uses a forbidden no-op flag {forbidden!r}"]
     usable, detail = sandbox_status()
     if not usable:
         # A required command policy must not turn into "no policy ran" on a

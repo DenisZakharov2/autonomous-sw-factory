@@ -15,7 +15,13 @@ def cmd_index(args: argparse.Namespace) -> int:
         )
         return 0
     if args.query:
-        results = retrieve(args.query, k=args.k)
+        try:
+            results = retrieve(args.query, k=args.k)
+        except (OSError, ValueError):
+            # The index was not built yet (or is stale/corrupted): build it
+            # once and answer the query instead of surfacing a raw OSError.
+            build_index()
+            results = retrieve(args.query, k=args.k)
         if not results:
             print("результаты не найдены")
             return 0

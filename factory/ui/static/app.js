@@ -509,7 +509,7 @@ function renderStages(data) {
     const cls = [stage.applicable ? st.cls : "idle na", active ? "active" : ""].join(" ").trim();
     const gate = `${stage.gate}${stage.gate_status ? " · " + stage.gate_status : ""}`;
     const title = `${stage.id} — ${stage.title}\nстатус: ${stage.applicable ? st.label : "не применима"}\nгейт: ${stage.gate}${stage.gate_status ? " (" + stage.gate_status + ")" : ""}\nпопытки: ${stage.attempts}/${stage.max_attempts ?? "—"}\nтокены: ${stage.tokens == null ? "—" : num(stage.tokens)} · ${stage.seconds == null ? "—" : Number(stage.seconds).toFixed(1) + " с"}`;
-    return `<div class="chip ${cls}" title="${esc(title)}">
+    return `<div class="chip ${cls}" data-stage="${esc(stage.id)}" title="${esc(title)}">
       <div class="top"><span class="ico" aria-hidden="true">${stage.applicable ? st.ico : "–"}</span>
         <span class="name">${esc(stage.id)}</span>
         <span class="dur">${stage.seconds == null ? "" : secondsLabel(stage.seconds)}</span></div>
@@ -559,7 +559,7 @@ function renderTasks(data) {
       const shown = files.slice(0, 2).map((f) => `<span class="tag" title="${esc(f)}">${esc(f)}</span>`).join("");
       const more = files.length > 2 ? `<span class="tag">+${files.length - 2}</span>` : "";
       const reasons = (task.reject_reasons || []).map((r) => `<div class="tag err">${esc(r)}</div>`).join("");
-      return `<tr><td class="mono">${esc(task.task_id)}</td>
+      return `<tr data-task="${esc(task.task_id)}"><td class="mono">${esc(task.task_id)}</td>
         <td class="mono wrap w-owner">${esc(task.owner)}</td>
         <td class="reqs">${(task.reqs || []).map((r) => `<span class="tag">${esc(r)}</span>`).join("")}</td>
         <td><span class="badge ${st.cls}"><span class="ico">${st.ico}</span><span>${esc(st.label)}</span></span></td>
@@ -1463,6 +1463,15 @@ function editionWiring() {
 
 function panelWiring() {
   const grid = $("#grid");
+  grid.addEventListener("click", (ev) => {
+    if (ev.target.closest("button, a, input, select, label")) return;
+    const stage = ev.target.closest("[data-stage]");
+    if (stage) { showDrawerStage(stage.dataset.stage); return; }
+    const task = ev.target.closest("[data-task]");
+    if (task) { showDrawerTask(task.dataset.task); return; }
+    const row = ev.target.closest(".journal-row[data-seq]");
+    if (row) { showDrawerEvent(Number(row.dataset.seq)); }
+  });
   // Run-view panels only: the compare view ships static .panel markup without
   // hide/settings controls, and it has no layout of its own.
   for (const panel of grid.querySelectorAll(".panel")) {
@@ -2123,6 +2132,11 @@ async function showDrawerTask(taskId) {
 }
 
 async function showDrawerEvent(seq) {
+  if (!Number.isInteger(seq) || seq < 1) {
+    openDrawer("Событие", '<div class="errbox">некорректный номер события</div>');
+    toast("некорректный номер события", true);
+    return;
+  }
   openDrawer(`Событие #${seq}`, '<div class="muted drawer-loading">загружаю…</div>');
   try {
     const res = await fetch(`/api/runs/${encodeURIComponent(payload.run_id)}/events/${seq}`);
@@ -2162,6 +2176,7 @@ async function showDrawerEvent(seq) {
       ${artifactsHtml}
     `);
   } catch (err) {
+    openDrawer(`Событие #${seq}`, `<div class="errbox">событие не загрузилось: ${escHtml(err.message)}</div>`);
     toast("событие не загрузилось: " + err.message, true);
   }
 }

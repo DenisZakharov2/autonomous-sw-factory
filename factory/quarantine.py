@@ -111,7 +111,7 @@ def scan_skill(
     min_coverage: float = 95.0,
     no_llm: bool = False,
     timeout: int = 600,
-    runner: Callable[..., subprocess.CompletedProcess] | None = None,
+    runner: Callable[..., subprocess.CompletedProcess[str]] | None = None,
 ) -> tuple[int, ScanResult, str]:
     path = path.resolve()
     if not path.exists():
@@ -152,6 +152,8 @@ def hash_skill_dir(path: Path) -> str:
     """
     import hashlib
 
+    if path.is_symlink():
+        raise QuarantineError(f"symlink forbidden in skill directory: {path}")
     digest = hashlib.sha256()
     files = []
     for item in path.rglob("*"):
@@ -215,14 +217,20 @@ def load_lock(path: Path) -> dict[str, Any]:
     data = load_json(path)
     schema = load_json(Path(__file__).resolve().parent / "schemas" / "skills-lock.schema.json")
     validate_instance(data, schema, str(path))
+    if not isinstance(data, dict):
+        raise ConfigError(f"skills lock must be a JSON object: {path}")
     return data
 
 
-def write_lock(path: Path, data: dict[str, Any]) -> None:
+def _lock_content(path: Path, data: dict[str, Any]) -> bytes:
     schema = load_json(Path(__file__).resolve().parent / "schemas" / "skills-lock.schema.json")
     validate_instance(data, schema, str(path))
+    return (json.dumps(data, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+
+
+def write_lock(path: Path, data: dict[str, Any]) -> None:
+    content = _lock_content(path, data)
     path.parent.mkdir(parents=True, exist_ok=True)
-    content = (json.dumps(data, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
     write_bytes_nofollow(path, content, append=False)
 
 
@@ -237,12 +245,21 @@ def _has_symlink_component(root: Path, rel: Path) -> bool:
     return False
 
 
-def add_lock_entry(path: Path, entry: dict[str, Any]) -> dict[str, Any]:
+def add_lock_entry(
+    path: Path,
+    entry: dict[str, Any],
+    *,
+    before_write: Callable[[], None] | None = None,
+) -> dict[str, Any]:
     with _locked(path.with_name(path.name + ".lock")):
         data = load_lock(path)
         data["skills"] = [item for item in data["skills"] if item.get("name") != entry["name"]]
         data["skills"].append(entry)
-        write_lock(path, data)
+        content = _lock_content(path, data)
+        if before_write is not None:
+            before_write()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        write_bytes_nofollow(path, content, append=False)
         return data
 
 
@@ -341,10 +358,12 @@ def quarantine_skill(
     scanner: str = "skillspector",
     min_coverage: float = 95.0,
     no_llm: bool = False,
-    runner: Callable[..., subprocess.CompletedProcess] | None = None,
+    runner: Callable[..., subprocess.CompletedProcess[str]] | None = None,
 ) -> tuple[str, ScanResult, dict[str, Any] | None]:
     skill_dir = Path(skill_dir)
-    if skill_dir.is_symlink() or _has_symlink_component(skill_dir.parent, Path(skill_dir.name)):
+    lock_base = Path(os.path.abspath(lock_path.parent))
+    rel_skill = Path(os.path.relpath(Path(os.path.abspath(skill_dir)), lock_base))
+    if skill_dir.is_symlink() or _has_symlink_component(lock_base, rel_skill):
         raise QuarantineError(f"symlink forbidden in skill directory: {skill_dir}")
     lock_root = lock_path.parent.resolve()
     resolved_skill = skill_dir.resolve()
@@ -364,17 +383,17 @@ def quarantine_skill(
         and approved_by.startswith("human:")
         and result.severity in {"LOW", "MEDIUM"}
     )
+    pending_jti: str | None = None
     if human_approved_caution:
-        from .engine.gates import _spend_jti, _verify_approval_token
+        from .engine.gates import _verify_approval_token
 
-        jti = _verify_approval_token(
+        pending_jti = _verify_approval_token(
             run_id or "quarantine",
             effective_name,
             approved_by,
             approval_token,
             "quarantine-approve",
         )
-        _spend_jti(jti)
     if action == AUTO_ALLOW or human_approved_caution:
         try:
             relative = Path(os.path.relpath(skill_dir, lock_path.parent))
@@ -385,7 +404,14 @@ def quarantine_skill(
             license=license, model_invocable=True, result=result, approved_by=approved_by,
             scanner_name=scanner,
         )
-        add_lock_entry(lock_path, entry)
+        # The human token is spent only after the entry hashes and the merged
+        # lock document validates: a failed install must not burn the JTI.
+        spend = None
+        if pending_jti is not None:
+            from .engine.gates import _spend_jti
+
+            spend = lambda: _spend_jti(pending_jti)  # noqa: E731
+        add_lock_entry(lock_path, entry, before_write=spend)
     elif action == REJECT_AND_PURGE:
         remove_lock_entry(lock_path, effective_name)
         purge_quarantined_skill(skill_dir)

@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Text and version hygiene check for the repository's Markdown docs.
+"""Text and version hygiene check for the repository's Markdown and source files.
 
 Checks:
-- stray CJK / Devanagari / Arabic characters in Markdown;
-- mixed Cyrillic-Latin tokens (homoglyphs such as `Сnapshot`);
+- stray CJK / Devanagari / Arabic characters in Markdown and source code;
+- mixed Cyrillic-Latin tokens (homoglyphs such as `Сnapshot`) in Markdown;
 - broken relative Markdown links outside fenced code blocks;
 - the version in VERSION matches README.md, README.en.md, PROJECT_STATUS.md and HANDOFF.md.
 
@@ -68,6 +68,41 @@ def markdown_files(root: Path) -> list[Path]:
             continue
         files.append(path)
     return sorted(files)
+
+
+SOURCE_SUFFIXES = {".py", ".js", ".html", ".yaml", ".yml"}
+
+
+def source_files(root: Path) -> list[Path]:
+    files = []
+    for base in (root / "factory", root / "scripts"):
+        if not base.is_dir():
+            continue
+        for path in base.rglob("*"):
+            if path.suffix not in SOURCE_SUFFIXES or not path.is_file():
+                continue
+            rel = path.relative_to(root)
+            if SKIP_DIRS & set(rel.parts):
+                continue
+            files.append(path)
+    return sorted(files)
+
+
+def check_source(path: Path, root: Path) -> list[str]:
+    rel = path.relative_to(root).as_posix()
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        return [f"{rel}:1: cannot read as UTF-8: {exc}"]
+    errors: list[str] = []
+    for lineno, line in enumerate(text.splitlines(), 1):
+        for match in STRAY_RE.finditer(line):
+            char = match.group()
+            errors.append(
+                f"{rel}:{lineno}: stray {_stray_name(char)} character "
+                f"{char!r} (U+{ord(char):04X})"
+            )
+    return errors
 
 
 def _stray_name(char: str) -> str:
@@ -188,9 +223,12 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     root = Path(args.root).resolve()
     files = markdown_files(root)
+    sources = source_files(root)
     errors: list[str] = []
     for path in files:
         errors.extend(check_markdown(path, root))
+    for path in sources:
+        errors.extend(check_source(path, root))
     errors.extend(check_versions(root))
     if errors:
         for error in errors:
@@ -198,7 +236,10 @@ def main(argv: list[str] | None = None) -> int:
         print(f"text hygiene: {len(errors)} issue(s) found", file=sys.stderr)
         return 1
     version = (root / "VERSION").read_text(encoding="utf-8").strip()
-    print(f"text hygiene OK: {len(files)} markdown file(s), version {version} consistent")
+    print(
+        f"text hygiene OK: {len(files)} markdown and {len(sources)} source file(s), "
+        f"version {version} consistent"
+    )
     return 0
 
 

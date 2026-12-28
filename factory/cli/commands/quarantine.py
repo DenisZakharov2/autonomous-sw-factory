@@ -22,6 +22,8 @@ from ..common import _json_envelope, _print_json, _runs_root
 
 def cmd_quarantine(args: argparse.Namespace) -> int:  # noqa: C901
     want_json = bool(getattr(args, "json", False))
+    if not 0.0 <= args.min_coverage <= 100.0:
+        raise FactoryError("--min-coverage must be between 0 and 100")
     if args.quarantine_command == "verify-lock":
         errors = verify_lock(
             Path(args.lock),

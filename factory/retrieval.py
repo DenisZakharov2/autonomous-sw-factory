@@ -77,7 +77,7 @@ def _tracked_files(root: Path) -> list[Path]:
         if not line.strip():
             continue
         p = root / line
-        if not p.is_file():
+        if p.is_symlink() or not p.is_file():
             continue
         if p.suffix.lower() not in INDEXED_EXTENSIONS:
             continue
@@ -88,30 +88,44 @@ def _tracked_files(root: Path) -> list[Path]:
     return files
 
 
-def _chunk_text(text: str, size: int = CHUNK_CHARS, overlap: int = CHUNK_OVERLAP) -> list[str]:
-    """Режет текст на чанки по размеру с наложением, не разрывая строк."""
+def _chunk_windows(
+    text: str, size: int = CHUNK_CHARS, overlap: int = CHUNK_OVERLAP
+) -> list[tuple[int, int, str]]:
+    """Chunk text by size with overlap; each window carries exact 1-based lines."""
     lines = text.splitlines(keepends=True)
-    chunks: list[str] = []
-    current: list[str] = []
+    windows: list[tuple[int, int, str]] = []
+    current: list[tuple[int, str]] = []
     current_len = 0
-    for line in lines:
+    for number, line in enumerate(lines, start=1):
         line_len = len(line)
         if current_len + line_len > size and current:
-            chunks.append("".join(current))
-            keep: list[str] = []
+            windows.append(_window(current))
+            keep: list[tuple[int, str]] = []
             keep_len = 0
-            for prev in reversed(current):
+            for prev_number, prev in reversed(current):
                 if keep_len + len(prev) > overlap:
                     break
-                keep.insert(0, prev)
+                keep.insert(0, (prev_number, prev))
                 keep_len += len(prev)
             current = keep
             current_len = keep_len
-        current.append(line)
+        current.append((number, line))
         current_len += line_len
     if current:
-        chunks.append("".join(current))
-    return chunks
+        windows.append(_window(current))
+    return windows
+
+
+def _window(items: list[tuple[int, str]]) -> tuple[int, int, str]:
+    text = "".join(line for _, line in items)
+    start = items[0][0]
+    body = text[:-1] if text.endswith("\n") else text
+    return start, start + body.count("\n"), text
+
+
+def _chunk_text(text: str, size: int = CHUNK_CHARS, overlap: int = CHUNK_OVERLAP) -> list[str]:
+    """Режет текст на чанки по размеру с наложением, не разрывая строк."""
+    return [piece for _, _, piece in _chunk_windows(text, size=size, overlap=overlap)]
 
 
 def build_index(root: Path | None = None, index_dir: Path | None = None) -> dict[str, Any]:
@@ -128,27 +142,17 @@ def build_index(root: Path | None = None, index_dir: Path | None = None) -> dict
         except (OSError, UnicodeDecodeError):
             continue
         rel = str(path.relative_to(root))
-        pieces = _chunk_text(text)
-        char_cursor = 0
-        for piece in pieces:
-            idx = text.find(piece, char_cursor)
-            if idx < 0:
-                idx = char_cursor
-            line_no = text.count("\n", 0, idx) + 1
-            body = piece[:-1] if piece.endswith("\n") else piece
-            end_line = line_no + body.count("\n")
-            chunk_text = piece
-            tokens = _tokenize(chunk_text)
+        for start_line, end_line, piece in _chunk_windows(text):
+            tokens = _tokenize(piece)
             chunks.append(
                 Chunk(
                     path=rel,
-                    start_line=line_no,
+                    start_line=start_line,
                     end_line=end_line,
-                    text=chunk_text,
+                    text=piece,
                     tokens=tokens,
                 )
             )
-            char_cursor = max(0, idx + len(piece) - CHUNK_OVERLAP)
 
     N = len(chunks)
     df: dict[str, int] = defaultdict(int)

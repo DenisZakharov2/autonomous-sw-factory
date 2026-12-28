@@ -298,8 +298,12 @@ def test_sta09_deliverable_skeleton_matches_artifact_sections(tmp_path):
     from factory.artifacts import validate_markdown
     from factory.engine import init_run
     from factory.gh_import import import_issues
+    from factory.state import load_state, save_state
 
     run_dir, _state, _event = init_run("run-01", "brownfield", root=tmp_path)
+    state = load_state(run_dir)
+    state["restore_drill_passed"] = True
+    save_state(run_dir, state)
     import_issues("run-01", [_issue(1, "Задача")], root=tmp_path)
     deliverable = run_dir / "tasks" / "TASK-GH-1" / "deliverable.md"
     errors = validate_markdown(
@@ -315,6 +319,9 @@ def test_sta09_reimport_reports_only_changed_pending_tasks(tmp_path):
     from factory.state import load_state, save_state
 
     run_dir, _state, _event = init_run("run-01", "brownfield", root=tmp_path)
+    state = load_state(run_dir)
+    state["restore_drill_passed"] = True
+    save_state(run_dir, state)
     first = import_issues("run-01", [_issue(1, "Задача")], root=tmp_path)
     assert first["updated"] == []
     meta_path = run_dir / "tasks" / "TASK-GH-1" / "meta.json"

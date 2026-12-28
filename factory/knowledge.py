@@ -13,6 +13,7 @@ first use when it is missing; `build_knowledge_index` rebuilds it explicitly.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 from collections import defaultdict
 from pathlib import Path
@@ -36,14 +37,20 @@ def parse_lessons(text: str, run_id: str, rel_path: str) -> list[dict[str, Any]]
     entries: list[dict[str, Any]] = []
     section = ""
     heading = ""
+    in_fence = False
     for raw in text.splitlines():
         line = raw.strip()
+        if line.startswith("```") or line.startswith("~~~"):
+            in_fence = not in_fence
+            continue
+        if in_fence:
+            continue
         if line.startswith("## "):
             heading = line
             section = next((name for prefix, name in _SECTIONS if line.startswith(prefix)), "")
             continue
         if section and line[:1] in {"-", "*"}:
-            bullet = line.lstrip("-* ").strip().strip("`").strip()
+            bullet = line.lstrip("-* \t").strip().strip("`").strip()
             if bullet:
                 entries.append(
                     {
@@ -90,6 +97,8 @@ def _meta_path(target: Path) -> Path:
 
 def _read_meta(target: Path) -> dict[str, Any] | None:
     path = _meta_path(target)
+    if path.is_symlink():
+        return None
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError):
@@ -97,8 +106,37 @@ def _read_meta(target: Path) -> dict[str, Any] | None:
     return data if isinstance(data, dict) else None
 
 
+def _lessons_stamp(base: Path) -> str:
+    """Fingerprint of every lessons-learned.md under the runs root."""
+    stamps: list[str] = []
+    if base.is_dir():
+        try:
+            entries = sorted(base.iterdir(), key=lambda item: item.name)
+        except OSError:
+            entries = []
+        for run_dir in entries:
+            if run_dir.is_symlink() or not run_dir.is_dir():
+                continue
+            artifacts_dir = run_dir / "artifacts"
+            if artifacts_dir.is_symlink():
+                continue
+            lessons = artifacts_dir / LESSONS_NAME
+            if lessons.is_symlink() or not lessons.is_file():
+                continue
+            try:
+                stamp = lessons.stat()
+            except OSError:
+                continue
+            stamps.append(
+                f"{run_dir.name}:{stamp.st_mtime_ns}:{stamp.st_size}:{stamp.st_ino}"
+            )
+    return hashlib.sha256("|".join(stamps).encode("utf-8")).hexdigest()
+
+
 def _write_index(target: Path, payload: str, root: Path) -> None:
-    meta_text = json.dumps({"root": str(root.resolve())}, sort_keys=True) + "\n"
+    meta_text = json.dumps(
+        {"root": str(root.resolve()), "lessons": _lessons_stamp(root)}, sort_keys=True
+    ) + "\n"
     lock_path = target.with_name(target.name + ".lock")
     with _locked(lock_path):
         write_bytes_nofollow(target, payload.encode("utf-8"), append=False)
@@ -121,8 +159,14 @@ def build_knowledge_index(
 
 
 def _load_entries(index_path: Path) -> list[dict[str, Any]]:
+    if index_path.is_symlink():
+        return []
+    try:
+        text = index_path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return []
     entries: list[dict[str, Any]] = []
-    for line in index_path.read_text(encoding="utf-8").splitlines():
+    for line in text.splitlines():
         line = line.strip()
         if not line:
             continue
@@ -148,8 +192,10 @@ def search_lessons(
     meta = _read_meta(target)
     if (
         not target.is_file()
+        or target.is_symlink()
         or meta is None
         or meta.get("root") != str(base.resolve())
+        or meta.get("lessons") != _lessons_stamp(base)
     ):
         build_knowledge_index(base, target)
     entries = _load_entries(target)

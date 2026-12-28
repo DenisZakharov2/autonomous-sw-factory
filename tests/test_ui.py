@@ -160,8 +160,8 @@ def test_run_payload_includes_reliability_and_budget_summary(served):
     reliability = payload["reliability"]
     assert reliability["overall_status"] in {"PASS", "FAIL", "NEEDS_RECOVERY"}
     assert {check["name"] for check in reliability["checks"]} == {
-        "hash_chain", "state_anchor", "artifacts_present",
-        "schema_valid", "deliverable_complete", "budget_ok",
+        "hash_chain", "state_anchor", "artifact_integrity", "checkpoint",
+        "artifacts_present", "schema_valid", "deliverable_complete", "budget_ok",
     }
     budget = payload["budget_summary"]
     assert budget["tokens_cap"] == 7_800_000

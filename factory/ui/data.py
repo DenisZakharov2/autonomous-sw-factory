@@ -11,6 +11,7 @@ invalidate the run it is describing.
 """
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import os
@@ -47,6 +48,8 @@ def _number(value: Any) -> int | float | None:
 TAIL_LIMIT = 50
 TITLE_LIMIT = 120
 LINE_RE = re.compile(r"^line (\d+):")
+ARTIFACT_DIFF_MAX_BYTES = 512 * 1024
+ARTIFACT_DIFF_MAX_LINES = 2000
 
 JOURNAL_FILTER_FIELDS = ("verdict", "stage", "event_type")
 JOURNAL_LIMIT_MIN = 10
@@ -150,11 +153,17 @@ def _tail_lines(path: Path, limit: int) -> list[str]:
                 remaining -= step
                 handle.seek(remaining)
                 data = handle.read(step) + data
+            # A block boundary can cut the first line in half; it is not a whole
+            # event.  When the previous byte is a newline the cut is on a line
+            # boundary and the first line is complete, not partial.
+            previous = b"\n"
+            if remaining > 0:
+                handle.seek(remaining - 1)
+                previous = handle.read(1)
     except OSError:
         return []
     lines = [line for line in data.decode("utf-8", "replace").splitlines() if line.strip()]
-    # A block boundary can cut the first line in half; it is not a whole event.
-    if remaining > 0 and lines:
+    if remaining > 0 and previous != b"\n" and lines:
         lines = lines[1:]
     return lines[-limit:]
 
@@ -276,16 +285,22 @@ def _timeseries(run_path: Path, metrics: list[str], bucket: str) -> dict[str, An
             return {"points": [], "metrics": metrics, "bucket": bucket}
 
         # Load usage records
-        usage_records = []
-        if usage_path.exists():
-            for line in usage_path.read_text(encoding="utf-8").splitlines():
+        usage_records: list[dict[str, Any]] = []
+        if usage_path.exists() and not usage_path.is_symlink():
+            try:
+                usage_text = usage_path.read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError):
+                usage_text = ""
+            for line in usage_text.splitlines():
                 line = line.strip()
                 if not line:
                     continue
                 try:
-                    usage_records.append(json.loads(line))
+                    record = json.loads(line)
                 except json.JSONDecodeError:
                     continue
+                if isinstance(record, dict):
+                    usage_records.append(record)
 
         points: list[dict[str, Any]] = []
 
@@ -483,12 +498,21 @@ def read_events_from(path: Path, offset: int) -> tuple[list[dict[str, Any]], int
     ``FactoryError`` -- the journal is corrupt, not unfinished.
     """
     events: list[dict[str, Any]] = []
-    if not path.exists():
+    if path.is_symlink():
+        raise FactoryError(f"{path}: journal must not be a symlink")
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(path, flags)
+    except FileNotFoundError:
         return events, 0
-    size = path.stat().st_size
-    if offset > size:
-        offset = 0
-    with path.open("rb") as handle:
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            raise FactoryError(f"{path}: journal must not be a symlink") from exc
+        raise
+    with os.fdopen(fd, "rb") as handle:
+        size = os.fstat(handle.fileno()).st_size
+        if offset > size:
+            offset = 0
         handle.seek(offset)
         while True:
             position = handle.tell()
@@ -573,30 +597,44 @@ def _status(run_id: str, run_path: Path) -> dict[str, Any]:
     return _cached(f"status:{run_path}", _stamp(run_path / "state.json"), produce)
 
 
-def _tests_stamp(run_path: Path) -> tuple[int, int] | None:
+def _tests_stamp(run_path: Path) -> tuple[int, int] | None:  # noqa: C901
     from ..config import load_run_artifacts
+    from ..runtime.staging import IGNORED_DIR_NAMES, IGNORED_FILE_SUFFIXES
 
-    artifacts = load_run_artifacts(run_path).get("artifacts") or {}
+    try:
+        artifacts = load_run_artifacts(run_path).get("artifacts") or {}
+    except (OSError, FactoryError):
+        return None
     roots: list[Path] = []
     for key in ("product_tests", "product_src"):
         raw = str((artifacts.get(key) or {}).get("path") or "").rstrip("/")
         if raw and "{" not in raw:
             candidate = run_path / raw
-            if candidate.is_dir() and candidate not in roots:
+            if candidate.is_symlink() or not candidate.is_dir():
+                continue
+            if candidate not in roots:
                 roots.append(candidate)
     if not roots:
         fallback = run_path / "product" / "tests"
-        if fallback.is_dir():
+        if not fallback.is_symlink() and fallback.is_dir():
             roots.append(fallback)
     newest = 0
     size = 0
-    for root in roots:
-        for path in root.rglob("*"):
-            if "__pycache__" in path.parts or not path.is_file():
-                continue
-            stamp = path.stat()
-            newest = max(newest, stamp.st_mtime_ns)
-            size += stamp.st_size
+    try:
+        for root in roots:
+            for path in root.rglob("*"):
+                if path.is_symlink():
+                    continue
+                relative = path.relative_to(root)
+                if any(part in IGNORED_DIR_NAMES for part in relative.parts):
+                    continue
+                if path.suffix in IGNORED_FILE_SUFFIXES or not path.is_file():
+                    continue
+                stamp = path.stat()
+                newest = max(newest, stamp.st_mtime_ns)
+                size += stamp.st_size
+    except OSError:
+        return None
     return (newest, size)
 
 
@@ -889,6 +927,7 @@ def _revision(run_path: Path, state: dict[str, Any], limit: int | None = None) -
         "artifacts/traceability.json",
     ):
         parts.append(f"{name}={_stamp(run_path / name)}")
+    parts.append(f"tests={_tests_stamp(run_path)}")
     return hashlib.sha1("|".join(parts).encode("utf-8")).hexdigest()[:20]  # noqa: S324
 
 
@@ -994,10 +1033,23 @@ def _read_artifact(run_path: Path, name: str) -> list[str] | None:
     if not resolved.is_relative_to(root) or not resolved.is_file():
         return None
     try:
-        text = resolved.read_text(encoding="utf-8")
+        with resolved.open("rb") as handle:
+            raw = handle.read(ARTIFACT_DIFF_MAX_BYTES + 1)
     except OSError:
         return None
-    return text.splitlines()
+    truncated = len(raw) > ARTIFACT_DIFF_MAX_BYTES
+    raw = raw[:ARTIFACT_DIFF_MAX_BYTES]
+    try:
+        text = raw.decode("utf-8", errors="ignore" if truncated else "strict")
+    except UnicodeDecodeError:
+        return None
+    lines = text.splitlines()
+    if len(lines) > ARTIFACT_DIFF_MAX_LINES:
+        lines = lines[:ARTIFACT_DIFF_MAX_LINES]
+        truncated = True
+    if truncated:
+        lines.append("… (файл усечён)")
+    return lines
 
 
 def _artifact_stamp(run_path: Path, name: str) -> tuple[int, int] | None:
@@ -1282,7 +1334,9 @@ def _run_row(entry: Path) -> dict[str, Any]:
     state_file = entry / "state.json"
     try:
         state = json.loads(state_file.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        if not isinstance(state, dict):
+            raise TypeError("state.json is not a JSON object")
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, TypeError) as exc:
         return {
             "run_id": entry.name,
             "project": project_title(entry),
@@ -1296,13 +1350,17 @@ def _run_row(entry: Path) -> dict[str, Any]:
         }
     stage = state.get("current_stage")
     totals = _usage_totals(entry)
+    stage_statuses = state.get("stage_status")
+    stage_status = (
+        stage_statuses.get(stage) if isinstance(stage_statuses, dict) and stage else None
+    )
     return {
         "run_id": entry.name,
         "project": project_title(entry),
         "error": None,
         "mode": state.get("mode"),
         "stage": stage,
-        "stage_status": (state.get("stage_status") or {}).get(stage) if stage else None,
+        "stage_status": stage_status,
         "tokens": totals.get("tokens"),
         "updated_at": state.get("updated_at"),
         "event_count": state.get("event_count"),
@@ -1369,13 +1427,24 @@ def portfolio_summary(root: str | Path | None = None) -> dict[str, Any]:
                 state = json.loads((entry / "state.json").read_text(encoding="utf-8"))
             except (OSError, UnicodeDecodeError, json.JSONDecodeError):
                 continue
+            if not isinstance(state, dict):
+                continue
             stage_id = state.get("current_stage")
-            stage_statuses = state.get("stage_status") or {}
-            gates = state.get("gate_status") or {}
-            tasks = list((state.get("tasks") or {}).values())
+            stage_statuses = state.get("stage_status")
+            if not isinstance(stage_statuses, dict):
+                stage_statuses = {}
+            gates = state.get("gate_status")
+            if not isinstance(gates, dict):
+                gates = {}
+            raw_tasks = state.get("tasks")
+            tasks = (
+                [task for task in raw_tasks.values() if isinstance(task, dict)]
+                if isinstance(raw_tasks, dict)
+                else []
+            )
             blocked = (
                 any(status in ("blocked", "escalated") for status in stage_statuses.values())
-                or any((gate.get("status") in ("rejected", "blocked", "escalated")) for gate in gates.values() if isinstance(gate, dict))
+                or any((gate.get("status") in ("blocked", "escalated")) for gate in gates.values() if isinstance(gate, dict))
                 or any(task.get("status") in ("blocked", "escalated") for task in tasks)
             )
             status = "complete" if stage_id is None and not blocked else ("blocked" if blocked else "active")

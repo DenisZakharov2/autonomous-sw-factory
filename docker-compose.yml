@@ -15,9 +15,11 @@ services:
       - "127.0.0.1:${FACTORY_UI_PORT:-8420}:8420"
     environment:
       FACTORY_RUNS_ROOT: /data/runs
+      FACTORY_CHECKPOINT_DIR: /data/checkpoints
     volumes:
       - factory-runs:/data/runs:ro
       - factory-spans:/data/spans:ro
+      - factory-checkpoints:/data/checkpoints:ro
     read_only: true
     tmpfs:
       - /tmp
@@ -25,6 +27,12 @@ services:
       - ALL
     security_opt:
       - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8420/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
 
   # CLI contour: engine commands operate on the same runs volume.
   #   docker compose --profile cli run --rm factory doctor
@@ -43,6 +51,8 @@ services:
       FACTORY_SPANS_PATH: /data/spans/spans.jsonl
       FACTORY_CHECKPOINT_DIR: /data/checkpoints
       FACTORY_APPROVAL_KEY: "${FACTORY_APPROVAL_KEY:-}"
+      FACTORY_JOURNAL_KEY: "${FACTORY_JOURNAL_KEY:-}"
+      FACTORY_BACKUP_KEY: "${FACTORY_BACKUP_KEY:-}"
     volumes:
       - factory-runs:/data/runs
       - factory-spans:/data/spans
@@ -50,6 +60,9 @@ services:
       # Approval JTIs and checkpoints must survive a container restart,
       # otherwise replay protection resets with the container filesystem.
       - factory-checkpoints:/data/checkpoints
+    read_only: true
+    tmpfs:
+      - /tmp
     cap_drop:
       - ALL
     security_opt:

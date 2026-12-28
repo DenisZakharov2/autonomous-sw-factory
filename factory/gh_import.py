@@ -14,6 +14,7 @@ or the `gh` CLI itself, fetched only when explicitly requested.
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 from collections.abc import Callable
 from pathlib import Path
@@ -21,15 +22,17 @@ from typing import Any
 
 from .artifacts import extract_req_ids, unsafe_producer_path
 from .config import load_pipeline
+from .engine.common import VERIFIER
 from .engine.core import _import_plan_state
 from .errors import RunError
 from .journal import run_lock
 from .paths import run_dir as safe_run_dir
-from .paths import safe_write_text
+from .paths import safe_write_text, validate_task_id
 from .pipeline import effective_roles
 from .state import find_stage, load_state, save_state
 
 DEFAULT_OWNER = "12-fullstack-developer"
+REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 
 
 def task_id_for_issue(number: Any) -> str:
@@ -41,7 +44,12 @@ def task_id_for_issue(number: Any) -> str:
         raise ValueError(f"issue number must be a positive integer, got {number!r}") from None
     if value < 1:
         raise ValueError(f"issue number must be a positive integer, got {number!r}")
-    return f"TASK-GH-{value}"
+    task_id = f"TASK-GH-{value}"
+    try:
+        validate_task_id(task_id)
+    except RunError:
+        raise ValueError(f"issue number must be a positive integer, got {number!r}") from None
+    return task_id
 
 
 def _label_names(raw: Any) -> list[str]:
@@ -148,8 +156,28 @@ def import_issues(  # noqa: C901
             raise RunError(
                 f"issue import requires a brownfield run, got mode {state['mode']!r}"
             )
+        if state.get("restore_drill_passed") is not True:
+            raise RunError(
+                "issue import requires the restore drill to have passed "
+                "(restore_drill_passed is false)"
+            )
+        statuses = state.get("stage_status") or {}
+        blocked = sorted(
+            stage for stage, value in statuses.items() if value in {"blocked", "escalated"}
+        )
+        if blocked:
+            raise RunError(
+                "issue import refused while stage(s) are blocked or escalated: "
+                + ", ".join(blocked)
+            )
+        if statuses.get("s4_build") == "accepted":
+            raise RunError("issue import refused: s4_build is already accepted")
         pipeline = load_pipeline()
-        mode_roles = effective_roles(pipeline, "brownfield", find_stage(pipeline, "s4_build"))
+        mode_roles = [
+            role
+            for role in effective_roles(pipeline, "brownfield", find_stage(pipeline, "s4_build"))
+            if role != VERIFIER
+        ]
 
         parsed: list[dict[str, Any]] = []
         metas: dict[str, dict[str, Any]] = {}
@@ -220,7 +248,12 @@ def import_issues(  # noqa: C901
                 continue
             if old.get("status") != "pending":
                 continue
-            meta_changed = not meta_path.is_file() or meta_path.read_text(encoding="utf-8") != meta_text
+            meta_changed = True
+            if not meta_path.is_symlink() and meta_path.is_file():
+                try:
+                    meta_changed = meta_path.read_text(encoding="utf-8") != meta_text
+                except (OSError, UnicodeDecodeError):
+                    meta_changed = True
             if meta_changed or task_id in changed_pending:
                 safe_write_text(meta_path, meta_text)
                 updated_ids.add(task_id)
@@ -264,6 +297,10 @@ def fetch_gh_issues(
     runner: Callable[..., subprocess.CompletedProcess] | None = None,
 ) -> list[Any]:
     """Fetch open issues via the gh CLI (explicit opt-in; network on request)."""
+    if not isinstance(repo, str) or not REPO_RE.fullmatch(repo):
+        raise RunError(f"repo must look like owner/name, got {repo!r}")
+    if any(part in {".", ".."} for part in repo.split("/")):
+        raise RunError(f"repo must look like owner/name, got {repo!r}")
     command = [
         "gh", "issue", "list", "--repo", repo, "--state", "open",
         "--limit", str(limit), "--json", "number,title,body,labels,url,state",
@@ -281,6 +318,8 @@ def fetch_gh_issues(
         )
     except FileNotFoundError:
         raise RunError("gh CLI not found: install gh or import from a JSON file with --from-file") from None
+    except subprocess.TimeoutExpired:
+        raise RunError(f"gh issue list timed out for {repo!r}") from None
     except OSError as exc:
         raise RunError(f"gh issue list failed to start: {exc}") from None
     if completed.returncode != 0:

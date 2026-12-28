@@ -165,7 +165,11 @@ def test_shipped_reliability_skill_is_locked_and_intact():
         json.loads(schema.read_text(encoding="utf-8"))
 
 
-def test_reliability_check_complete_fixture_run():
+def test_reliability_check_complete_fixture_run(monkeypatch):
+    # The reference run is its own project root (root artifacts such as
+    # skills-lock.json live in it); without FACTORY_ROOT they resolve to the
+    # repository copy and artifact_integrity reports a false tamper.
+    monkeypatch.setenv("FACTORY_ROOT", str(ROOT / "examples" / "nano-todo"))
     result = reliability_check("nano-todo", root=ROOT / "examples")
     assert result["stage"] == "complete"
     assert result["overall_status"] == "PASS"

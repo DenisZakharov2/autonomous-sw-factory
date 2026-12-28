@@ -461,6 +461,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
             self.send_header("Content-Type", "text/event-stream; charset=utf-8")
             self.send_header("Cache-Control", "no-cache")
             self.send_header("X-Accel-Buffering", "no")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Referrer-Policy", "no-referrer")
             self.end_headers()
 
             journal = run_path / "blackbox.jsonl"
@@ -769,7 +771,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 )
             raw = (query.get("limit") or [""])[0].strip()
             if raw:
-                if not raw.isdigit() or int(raw) < 1:
+                if not (raw.isascii() and raw.isdigit()) or int(raw) < 1:
                     return self._json(
                         HTTPStatus.BAD_REQUEST,
                         {"error": f"limit must be a positive integer, got {raw!r}", "limit": raw},
@@ -885,5 +887,6 @@ def serve(
     except KeyboardInterrupt:
         print("\nfactory ui: stopped")
     finally:
+        httpd.stopping.set()
         httpd.server_close()
     return 0

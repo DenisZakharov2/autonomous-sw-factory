@@ -391,7 +391,7 @@ function renderRuns(data) {
       ? '<span class="badge err"><span class="ico">✕</span><span>blocked</span></span>'
       : (run.stage_status ? statusBadge(run.stage_status) : '<span class="badge idle"><span class="ico">○</span><span>завершён</span></span>');
     return `<tr data-run="${esc(run.run_id)}">
-      <td><input type="checkbox" class="compare-checkbox" data-run="${esc(run.run_id)}"></td>
+      <td><input type="checkbox" class="compare-checkbox" data-run="${esc(run.run_id)}"${compareSelected.includes(run.run_id) ? " checked" : ""}></td>
       <td class="proj" title="${esc(run.project)}">${esc(run.project)}</td>
       <td class="mono">${esc(run.run_id)}</td>
       <td>${esc(run.mode || "—")}</td>
@@ -429,7 +429,14 @@ function renderRuns(data) {
     });
   }
   for (const cb of document.querySelectorAll("input.compare-checkbox")) {
-    cb.addEventListener("change", updateCompareButton);
+    cb.addEventListener("change", () => {
+      if (cb.checked) {
+        if (!compareSelected.includes(cb.dataset.run)) compareSelected.push(cb.dataset.run);
+      } else {
+        compareSelected = compareSelected.filter((id) => id !== cb.dataset.run);
+      }
+      updateCompareButton();
+    });
   }
   for (const th of document.querySelectorAll("#runs-body thead th")) {
     if (!th.dataset.sort) continue;
@@ -454,7 +461,6 @@ function renderRuns(data) {
 }
 let compareSelected = [];
 function updateCompareButton() {
-  compareSelected = Array.from(document.querySelectorAll("input.compare-checkbox:checked")).map((cb) => cb.dataset.run);
   const btn = $("#btn-compare");
   if (btn) {
     btn.disabled = compareSelected.length !== 2;
@@ -753,7 +759,9 @@ function renderTimeseries(data) {
       const q = new URLSearchParams(location.search);
       q.set("bucket", bucketSelect.value);
       history.replaceState(null, "", "?" + q.toString());
-      // Need to re-fetch data for new bucket
+      // Need to re-fetch data for new bucket: drop the ETag so a 304 from the
+      // unchanged journal cannot skip the timeseries request.
+      etag = null;
       poll();
     });
   }
@@ -1112,6 +1120,8 @@ async function checkChain() {
     chain = data;
   } catch (err) {
     toast("Проверка цепочки не удалась: " + err.message, true);
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = "Проверить цепочку"; }
   }
   renderChainBadge();
   if (payload) renderJournal(payload);
@@ -1367,6 +1377,38 @@ function switchPreset(name) {
   toast("пресет применён");
 }
 
+function runsWiring() {
+  const btn = $("#btn-compare");
+  if (btn) {
+    btn.addEventListener("click", () => {
+      if (compareSelected.length === 2) {
+        location.search = `?compare=${encodeURIComponent(compareSelected[0])},${encodeURIComponent(compareSelected[1])}`;
+      }
+    });
+  }
+}
+
+function compareWiring() {
+  const pause = $("#c-pause");
+  if (pause) {
+    pause.addEventListener("click", () => {
+      comparePaused = !comparePaused;
+      pause.textContent = comparePaused ? "Продолжить" : "Пауза";
+      pause.setAttribute("aria-pressed", String(comparePaused));
+      $("#c-dot").classList.toggle("paused", comparePaused);
+      if (!comparePaused) loadCompare();
+    });
+  }
+  const back = $("#c-back");
+  if (back) {
+    back.addEventListener("click", (ev) => {
+      ev.preventDefault();
+      history.replaceState(null, "", location.pathname);
+      location.search = "";
+    });
+  }
+}
+
 function editionWiring() {
   $("#preset").addEventListener("change", (ev) => switchPreset(ev.target.value));
   $("#btn-catalog").addEventListener("click", () => {
@@ -1382,23 +1424,6 @@ function editionWiring() {
     $("#live-dot").classList.toggle("paused", paused);
     if (paused) { clearTimeout(timer); tick(); }
     else { poll(); }
-  });
-  $("#btn-compare").addEventListener("click", () => {
-    if (compareSelected.length === 2) {
-      location.search = `?compare=${encodeURIComponent(compareSelected[0])},${encodeURIComponent(compareSelected[1])}`;
-    }
-  });
-  $("#c-pause").addEventListener("click", () => {
-    comparePaused = !comparePaused;
-    $("#c-pause").textContent = comparePaused ? "Продолжить" : "Пауза";
-    $("#c-pause").setAttribute("aria-pressed", String(comparePaused));
-    $("#c-dot").classList.toggle("paused", comparePaused);
-    if (!comparePaused) loadCompare();
-  });
-  $("#c-back").addEventListener("click", (ev) => {
-    ev.preventDefault();
-    history.replaceState(null, "", location.pathname);
-    location.search = "";
   });
   $("#btn-layout").addEventListener("click", () => {
     const menu = $("#menu-layout");
@@ -1606,11 +1631,19 @@ let compareEtag = null;
 let comparePaused = false;
 let compareTimer = null;
 
-function deltaBadge(delta, deltaPct) {
+// Higher is better unless the metric measures cost, latency or defects.
+const LOWER_IS_BETTER = new Set([
+  "rework_rate", "escaped_defect_rate", "cycle_time_p50_minutes",
+  "cycle_time_p90_minutes", "cost_per_artifact_usd",
+  "tokens", "seconds", "usd", "api_calls", "steps",
+]);
+
+function deltaBadge(delta, deltaPct, lowerIsBetter) {
   if (delta == null && deltaPct == null) return '<span class="muted">—</span>';
   if (delta == null) return '<span class="muted">—</span>';
   const isPositive = delta > 0;
-  const cls = isPositive ? "ok" : delta < 0 ? "err" : "";
+  const good = lowerIsBetter ? !isPositive : isPositive;
+  const cls = delta === 0 ? "" : good ? "ok" : "err";
   const sign = isPositive ? "+" : "";
   const pct = deltaPct != null ? ` <span class="muted">(${sign}${deltaPct}%)</span>` : "";
   return `<span class="badge ${cls}"><span class="ico">${isPositive ? "▲" : delta < 0 ? "▼" : "●"}</span><span>${sign}${delta}</span></span>${pct}`;
@@ -1689,7 +1722,7 @@ function renderCompareMetrics(metrics) {
     const valueA = fmt[key] ? fmt[key](a) : (a == null ? "не измерено" : a);
     const valueB = fmt[key] ? fmt[key](b) : (b == null ? "не измерено" : b);
     return `<div class="stat"><div class="k">${esc(labels[key] || key)}</div>
-      <div class="v"><span class="mono">${esc(valueA)}</span> → <span class="mono">${esc(valueB)}</span> ${deltaBadge(delta, deltaPct)}</div></div>`;
+      <div class="v"><span class="mono">${esc(valueA)}</span> → <span class="mono">${esc(valueB)}</span> ${deltaBadge(delta, deltaPct, LOWER_IS_BETTER.has(key))}</div></div>`;
   }).join("")}</div>`;
 }
 
@@ -1721,7 +1754,7 @@ function renderCompareTotals(totals) {
     const valueA = fmt[key] ? fmt[key](a) : (a == null ? "не измерено" : a);
     const valueB = fmt[key] ? fmt[key](b) : (b == null ? "не измерено" : b);
     return `<div class="stat"><div class="k">${esc(labels[key] || key)}</div>
-      <div class="v"><span class="mono">${esc(valueA)}</span> → <span class="mono">${esc(valueB)}</span> ${deltaBadge(delta, deltaPct)}</div></div>`;
+      <div class="v"><span class="mono">${esc(valueA)}</span> → <span class="mono">${esc(valueB)}</span> ${deltaBadge(delta, deltaPct, LOWER_IS_BETTER.has(key))}</div></div>`;
   }).join("")}</div>`;
 }
 
@@ -1764,13 +1797,13 @@ function renderCompareStages(stages) {
       <td class="muted">${esc(bGate)}</td>
       <td class="num">${aTokens == null ? '<span class="muted">—</span>' : num(aTokens)}</td>
       <td class="num">${bTokens == null ? '<span class="muted">—</span>' : num(bTokens)}</td>
-      <td class="num">${deltaBadge(dTokens, dTokensPct)}</td>
+      <td class="num">${deltaBadge(dTokens, dTokensPct, true)}</td>
       <td class="num">${aSec == null ? '<span class="muted">—</span>' : Number(aSec).toFixed(1)}</td>
       <td class="num">${bSec == null ? '<span class="muted">—</span>' : Number(bSec).toFixed(1)}</td>
-      <td class="num">${deltaBadge(dSec, dSecPct)}</td>
+      <td class="num">${deltaBadge(dSec, dSecPct, true)}</td>
       <td class="num">${aAtt == null ? '<span class="muted">—</span>' : aAtt}</td>
       <td class="num">${bAtt == null ? '<span class="muted">—</span>' : bAtt}</td>
-      <td class="num">${deltaBadge(dAtt, dAttPct)}</td>
+      <td class="num">${deltaBadge(dAtt, dAttPct, true)}</td>
     </tr>`;
   }).join("")}
   </tbody></table>`;
@@ -1996,6 +2029,7 @@ function boot() {
       compareIdA = a;
       compareIdB = b;
       $("#view-compare").hidden = false;
+      compareWiring();
       loadCompare();
       loadCompareArtifacts();
       loadCompareTimeseries();
@@ -2011,6 +2045,7 @@ function boot() {
   }
   if (!runId) {
     $("#view-runs").hidden = false;
+    runsWiring();
     const rq = $("#runs-q");
     if (rq) rq.addEventListener("input", () => {
       const p = new URLSearchParams(location.search);
@@ -2047,6 +2082,7 @@ function boot() {
 
 // ---------------- drawer wiring ----------------
 let lastFocused = null;
+let drawerReqId = 0;
 function openDrawer(title, html) {
   const drawer = $("#drawer");
   const overlay = $("#drawer-overlay");
@@ -2064,6 +2100,7 @@ function closeDrawer() {
   const drawer = $("#drawer");
   const overlay = $("#drawer-overlay");
   if (!drawer || !overlay) return;
+  drawerReqId++;
   drawer.hidden = true;
   overlay.hidden = true;
   document.body.style.overflow = "";
@@ -2078,6 +2115,7 @@ function closeDrawer() {
 function escHtml(s) { return esc(s == null ? "" : String(s)); }
 
 async function showDrawerStage(stageId) {
+  drawerReqId++;
   const stage = (payload && payload.stages) ? payload.stages.find((s) => s.id === stageId) : null;
   if (!stage) { toast("стадию не удалось найти", true); return; }
   const stageTasks = payload && payload.tasks ? payload.tasks.filter((t) => t.stage === stageId) : [];
@@ -2107,6 +2145,7 @@ async function showDrawerStage(stageId) {
 }
 
 async function showDrawerTask(taskId) {
+  drawerReqId++;
   const task = (payload && payload.tasks) ? payload.tasks.find((t) => t.task_id === taskId) : null;
   if (!task) { toast("задачу не удалось найти", true); return; }
   const artifactsHtml = (task.artifacts || []).length
@@ -2137,14 +2176,17 @@ async function showDrawerEvent(seq) {
     toast("некорректный номер события", true);
     return;
   }
+  const reqId = ++drawerReqId;
   openDrawer(`Событие #${seq}`, '<div class="muted drawer-loading">загружаю…</div>');
   try {
     const res = await fetch(`/api/runs/${encodeURIComponent(payload.run_id)}/events/${seq}`);
+    if (reqId !== drawerReqId) return;
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
       throw new Error(err.error || `HTTP ${res.status}`);
     }
     const ev = await res.json();
+    if (reqId !== drawerReqId) return;
     const verdict = ev.verdict || {};
     const arts = ev.artifacts || [];
     const evidence = Array.isArray(verdict.evidence)
@@ -2176,6 +2218,7 @@ async function showDrawerEvent(seq) {
       ${artifactsHtml}
     `);
   } catch (err) {
+    if (reqId !== drawerReqId) return;
     openDrawer(`Событие #${seq}`, `<div class="errbox">событие не загрузилось: ${escHtml(err.message)}</div>`);
     toast("событие не загрузилось: " + err.message, true);
   }

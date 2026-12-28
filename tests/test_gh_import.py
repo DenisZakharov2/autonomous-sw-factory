@@ -14,7 +14,15 @@ from factory.gh_import import (
     load_issues_file,
     task_id_for_issue,
 )
-from factory.state import load_state
+from factory.state import load_state, save_state
+
+
+def _brownfield_run(tmp_path, run_id="run-01"):
+    run_dir, state, event = init_run(run_id, "brownfield", root=tmp_path)
+    state = load_state(run_dir)
+    state["restore_drill_passed"] = True
+    save_state(run_dir, state)
+    return run_dir, event
 
 ISSUES = [
     {
@@ -37,7 +45,7 @@ ISSUES = [
 
 
 def test_import_creates_tasks_meta_and_deliverable_skeleton(tmp_path):
-    run_dir, _state, _event = init_run("run-01", "brownfield", root=tmp_path)
+    run_dir, _event = _brownfield_run(tmp_path)
     report = import_issues("run-01", ISSUES, root=tmp_path)
 
     assert report["created"] == ["TASK-GH-12", "TASK-GH-7"]
@@ -63,7 +71,7 @@ def test_import_creates_tasks_meta_and_deliverable_skeleton(tmp_path):
 
 
 def test_reimport_is_idempotent_and_preserves_deliverable(tmp_path):
-    run_dir, _state, _event = init_run("run-01", "brownfield", root=tmp_path)
+    run_dir, _event = _brownfield_run(tmp_path)
     import_issues("run-01", ISSUES, root=tmp_path)
     deliverable = run_dir / "tasks" / "TASK-GH-7" / "deliverable.md"
     deliverable.write_text("# начата работа\n", encoding="utf-8")
@@ -79,7 +87,7 @@ def test_reimport_is_idempotent_and_preserves_deliverable(tmp_path):
 
 
 def test_bad_entries_are_skipped_with_reasons(tmp_path):
-    run_dir, _state, _event = init_run("run-01", "brownfield", root=tmp_path)
+    run_dir, _event = _brownfield_run(tmp_path)
     report = import_issues(
         "run-01",
         [
@@ -103,7 +111,7 @@ def test_bad_entries_are_skipped_with_reasons(tmp_path):
 
 def test_issue_without_allowed_files_is_skipped(tmp_path):
     """ENG-09: a plan task with no allowed_files is invalid; skip it with a reason."""
-    run_dir, _state, _event = init_run("run-01", "brownfield", root=tmp_path)
+    run_dir, _event = _brownfield_run(tmp_path)
     report = import_issues(
         "run-01",
         [
@@ -182,7 +190,7 @@ def test_cli_import_issues_from_file(tmp_path, capsys):
     from factory.cli import main
 
     root = tmp_path / "runs"
-    init_run("run-01", "brownfield", root=root)
+    _brownfield_run(root)
     source = tmp_path / "issues.json"
     source.write_text(json.dumps(ISSUES), encoding="utf-8")
 
@@ -203,7 +211,7 @@ def test_cli_import_issues_from_file(tmp_path, capsys):
 
 def test_a_witness_path_label_is_rejected_not_granted(tmp_path):
     """H-4: an issue label must not hand the producer the verifier's report."""
-    run_dir, _state, _event = init_run("run-01", "brownfield", root=tmp_path)
+    run_dir, _event = _brownfield_run(tmp_path)
     report = import_issues(
         "run-01",
         [
@@ -236,7 +244,7 @@ def test_a_witness_path_label_is_rejected_not_granted(tmp_path):
 
 def test_import_refuses_unsafe_operator_extra_allowed_files(tmp_path):
     """Operator --allowed-files extras are validated at import, not at run time."""
-    init_run("run-01", "brownfield", root=tmp_path)
+    _brownfield_run(tmp_path)
     with pytest.raises(RunError, match="not producer-writable"):
         import_issues(
             "run-01",

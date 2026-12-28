@@ -15,7 +15,7 @@
         "additionalProperties": false,
         "required": ["name", "status", "details"],
         "properties": {
-          "name": {"type": "string", "enum": ["hash_chain", "state_anchor", "artifacts_present", "schema_valid", "deliverable_complete", "budget_ok"]},
+          "name": {"type": "string", "enum": ["hash_chain", "state_anchor", "artifact_integrity", "checkpoint", "artifacts_present", "schema_valid", "deliverable_complete", "budget_ok"]},
           "status": {"type": "string", "enum": ["PASS", "FAIL", "WARN"]},
           "details": {"type": "string"}
         }

@@ -118,7 +118,7 @@ def _cell(value: Any) -> Any:
         value = "; ".join(str(item) for item in value)
     if isinstance(value, str):
         text = str(value)
-        if text.lstrip(" \t\r\n").startswith(_FORMULA_PREFIXES):
+        if text[:1] in ("\t", "\r") or text.lstrip(" \t\r\n").startswith(_FORMULA_PREFIXES):
             return "'" + text
     return value
 

@@ -35,7 +35,7 @@ from .metrics import compute_metrics
 from .observability import SpanRecorder
 from .paths import run_dir as safe_run_dir
 from .paths import runs_root as default_runs_root
-from .paths import validate_run_id
+from .paths import safe_write_text, validate_run_id
 from .runtime.base import Executor
 from .runtime.isolation import executor_user_scope
 from .runtime.loop import run_loop
@@ -119,6 +119,8 @@ def _case_seed(case_dir: Path) -> dict[str, Any] | None:
     silently drift from the tree it was measured on.
     """
     seed_dir = case_dir / SEED_DIR
+    if seed_dir.is_symlink():
+        raise ConfigError(f"seed directory must not be a symlink: {seed_dir}")
     if not seed_dir.is_dir():
         return None
     manifest_file = seed_dir / SEED_MANIFEST
@@ -126,9 +128,18 @@ def _case_seed(case_dir: Path) -> dict[str, Any] | None:
         raise ConfigError(f"missing {SEED_MANIFEST} in {seed_dir}")
     manifest = load_json(manifest_file)
     validate_against_schema(manifest, SEED_SCHEMA, str(manifest_file))
-    archive = seed_dir / manifest["archive"]
+    relative = PurePosixPath(str(manifest["archive"]).replace("\\", "/"))
+    if not relative.parts or relative.is_absolute() or ".." in relative.parts:
+        raise ConfigError(
+            f"seed archive path must stay inside {seed_dir}: {manifest['archive']!r}"
+        )
+    archive = seed_dir.joinpath(*relative.parts)
+    if archive.is_symlink():
+        raise ConfigError(f"seed archive must not be a symlink: {archive}")
     if not archive.is_file():
         raise ConfigError(f"seed archive not found: {archive}")
+    if seed_dir.resolve() not in archive.resolve().parents:
+        raise ConfigError(f"seed archive escapes {seed_dir}: {archive}")
     actual = _sha256_file(archive)
     if actual != manifest["sha256"]:
         raise ConfigError(
@@ -138,10 +149,8 @@ def _case_seed(case_dir: Path) -> dict[str, Any] | None:
     return {"dir": seed_dir, "manifest": manifest, "archive": archive}
 
 
-def _seed_errors(seed: dict[str, Any]) -> list[str]:
-    """Structural checks `factory doctor` can run without extracting."""
+def _seed_member_errors(members: list[tarfile.TarInfo], seed: dict[str, Any]) -> list[str]:
     errors: list[str] = []
-    members = _seed_members(seed["archive"])
     if not members:
         return [f"seed archive is empty: {seed['archive']}"]
     if len(members) > SEED_MAX_MEMBERS:
@@ -173,22 +182,40 @@ def _seed_errors(seed: dict[str, Any]) -> list[str]:
     return errors
 
 
+def _seed_errors(seed: dict[str, Any]) -> list[str]:
+    """Structural checks `factory doctor` can run without extracting."""
+    return _seed_member_errors(_seed_members(seed["archive"]), seed)
+
+
+def _make_seed_dirs(root: Path, parts: tuple[str, ...]) -> None:
+    """Create the parent chain inside the run, refusing symlinks and files."""
+    current = root
+    for part in parts:
+        current = current / part
+        if current.is_symlink():
+            raise ConfigError(f"seed archive path escapes the run: {current.name}")
+        if current.exists() and not current.is_dir():
+            raise ConfigError(f"seed archive path conflicts with a file: {current.name}")
+        current.mkdir(exist_ok=True)
+
+
 def _seed_into(run_dir: Path, seed: dict[str, Any]) -> None:
-    """Extract the case seed into a freshly initialised run directory."""
-    errors = _seed_errors(seed)
-    if errors:
-        raise ConfigError("seed cannot be used: " + "; ".join(errors))
-    members: list[tarfile.TarInfo] = []
-    for member in _seed_members(seed["archive"]):
-        path = _normalised_member(member.name)
-        if not path.parts or path.as_posix() == ".":
-            continue
-        if path.parts[0] in SEED_PROTECTED:
-            raise ConfigError(
-                f"seed archive member {member.name!r} would overwrite the run control plane"
-            )
-        members.append(member)
-    _extract_members(seed["archive"], run_dir, members)
+    """Validate and extract the case seed from one tarfile handle.
+
+    Validation and extraction share a single open archive so a file swapped
+    between the checks and the extraction cannot slip through, and the byte
+    counter follows what is actually read, not the size headers.
+    """
+    archive = seed["archive"]
+    try:
+        with tarfile.open(archive, "r:gz") as tar:
+            members = tar.getmembers()
+            errors = _seed_member_errors(members, seed)
+            if errors:
+                raise ConfigError("seed cannot be used: " + "; ".join(errors))
+            _extract_members(tar, run_dir.resolve(), members)
+    except (OSError, tarfile.TarError) as exc:
+        raise ConfigError(f"cannot read seed archive {archive}: {exc}") from exc
     manifest = seed["manifest"]
     if not manifest.get("require_git"):
         return
@@ -210,55 +237,53 @@ def _seed_into(run_dir: Path, seed: dict[str, Any]) -> None:
         )
 
 
-def _extract_members(archive: Path, run_dir: Path, members: list[tarfile.TarInfo]) -> None:
-    """Extract a seed. Python without `filter="data"` must not fall open.
-
-    The data filter strips setuid bits and refuses links that escape the
-    destination. It reached 3.12 upstream and was backported to 3.11.4,
-    3.10.12, 3.9.17 and 3.8.17; on the older patch levels of 3.10 and 3.11 the
-    argument raises TypeError, and extracting anyway would keep the mode bits
-    and plant symlinks. The legacy path refuses links and special files and
-    forces 0644/0755.
-    """
-    root = run_dir.resolve()
-    for member in members:
-        if member.issym() or member.islnk():
-            raise ConfigError(f"seed archive contains a link: {member.name}")
-    with tarfile.open(archive, "r:gz") as tar:
-        try:
-            tar.extractall(root, members=members, filter="data")
-        except TypeError:
-            _extract_members_legacy(tar, root, members)
-
-
-def _extract_members_legacy(
+def _extract_members(  # noqa: C901
     tar: tarfile.TarFile, root: Path, members: list[tarfile.TarInfo]
 ) -> None:
-    version = f"{sys.version_info.major}.{sys.version_info.minor}"
+    """Stream validated members into the run, counting the bytes actually read."""
+    extracted = 0
     for member in members:
         rel = _normalised_member(member.name)
         if not rel.parts or rel.as_posix() == ".":
             continue
+        if rel.is_absolute() or ".." in rel.parts:
+            raise ConfigError(f"seed archive member escapes the run: {member.name}")
         if member.issym() or member.islnk():
-            raise ConfigError(
-                "seed archive link refused without tarfile data filter "
-                f"(Python {version}): {member.name}"
-            )
+            raise ConfigError(f"seed archive contains a link: {member.name}")
         if not (member.isfile() or member.isdir()):
             raise ConfigError(f"seed archive contains a special file: {member.name}")
+        _make_seed_dirs(root, rel.parts[:-1])
         target = root.joinpath(*rel.parts)
-        if root not in target.resolve().parents:
-            raise ConfigError(f"seed archive member escapes the run: {member.name}")
-        member.mode = 0o755 if member.isdir() else 0o644
-        member.uid = 0
-        member.gid = 0
-        tar.extract(member, root)
-        extracted = root.joinpath(*rel.parts)
-        if extracted.is_symlink():
-            extracted.unlink()
-            raise ConfigError(f"seed extract produced a symlink: {member.name}")
-        if extracted.exists():
-            os.chmod(extracted, 0o755 if extracted.is_dir() else 0o644)
+        if member.isdir():
+            if target.is_symlink() or (target.exists() and not target.is_dir()):
+                raise ConfigError(f"seed archive path conflicts with a file: {member.name}")
+            target.mkdir(exist_ok=True)
+            os.chmod(target, 0o755)  # noqa: S103 - seed dirs are world-readable, never setuid
+            continue
+        if target.is_symlink() or target.is_dir():
+            raise ConfigError(f"seed archive path conflicts with a directory: {member.name}")
+        source = tar.extractfile(member)
+        if source is None:
+            raise ConfigError(f"seed archive member is not a regular file: {member.name}")
+        flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+        fd = os.open(target, flags, 0o644)
+        try:
+            out = os.fdopen(fd, "wb")
+        except OSError:
+            os.close(fd)
+            raise
+        with out, source:
+            while True:
+                chunk = source.read(64 * 1024)
+                if not chunk:
+                    break
+                extracted += len(chunk)
+                if extracted > SEED_MAX_BYTES:
+                    raise ConfigError(
+                        f"seed archive extracts more than {SEED_MAX_BYTES} bytes"
+                    )
+                out.write(chunk)
+        os.chmod(target, 0o644)
 
 
 def _case_constraints(case_dir: Path) -> str | None:
@@ -403,6 +428,7 @@ def _drive_run(
     """
     loop_steps = 0
     last = None
+    approved_at_end = False
     for _ in range(max_cycles):
         remaining = max_steps - loop_steps
         if remaining <= 0:
@@ -412,6 +438,7 @@ def _drive_run(
             span_recorder=span_recorder,
         )
         loop_steps += last.steps
+        approved_at_end = False
         if last.code != 2:
             break
         if not last.order or not last.order.get("gate"):
@@ -462,8 +489,30 @@ def _drive_run(
                 root=root,
                 approval_token=token,
             )
+        approved_at_end = True
     if last is None:
         raise FactoryError("eval case produced no loop step (max_steps is not positive)")
+    if approved_at_end and last.code == 2:
+        # The gate was approved on the final loop iteration, so the run is no
+        # longer waiting for a human: report the real post-approval state
+        # instead of the stale human_gate stop.
+        state = load_state(safe_run_dir(run_id, root))
+        if state.get("current_stage") is None:
+            return {
+                "status": "complete",
+                "code": 0,
+                "message": "completed after approving the last human gate",
+                "loop_steps": loop_steps,
+            }
+        exhausted_steps = max_steps - loop_steps <= 0
+        status = "max_steps" if exhausted_steps else "max_cycles"
+        limit = f"{max_steps} steps" if exhausted_steps else f"{max_cycles} gate cycles"
+        return {
+            "status": status,
+            "code": 2,
+            "message": f"stopped after {limit}; the last human gate was approved",
+            "loop_steps": loop_steps,
+        }
     return {"status": last.status, "code": last.code, "message": last.message, "loop_steps": loop_steps}
 
 
@@ -487,7 +536,7 @@ def _parse_test_count(output: str) -> int | None:
     Several test blocks in one output (cargo's per-binary `test result:` lines,
     repeated pytest summaries) are summed, not reduced to the first match.
     """
-    for pattern in (RAN_RE, JS_TESTS_RE, PASSED_RE, CTEST_PASS_RE, PASS_COUNT_RE):
+    for pattern in (JS_TESTS_RE, PASSED_RE, RAN_RE, CTEST_PASS_RE, PASS_COUNT_RE):
         matches = pattern.findall(output)
         if matches:
             return sum(int(match) for match in matches)
@@ -580,17 +629,25 @@ def _product_tests(run_dir: Path, spec: dict[str, Any] | None) -> dict[str, Any]
     }
 
 
-def _run_checks(run_dir: Path, checks_dir: Path | None) -> dict[str, Any]:
+def _run_checks(run_dir: Path, checks_dir: Path | None) -> dict[str, Any]:  # noqa: C901
     if checks_dir is None:
         return {"ran": False, "ok": True, "files": []}
     target = run_dir / "checks"
     target.mkdir(parents=True, exist_ok=True)
+    target_root = target.resolve()
+    checks_root = checks_dir.resolve()
     copied: list[str] = []
     for source in sorted(checks_dir.rglob("*.py")):
         if "__pycache__" in source.parts:
             continue
+        if source.is_symlink():
+            raise ConfigError(f"checks must not contain symlinks: {source}")
+        if checks_root not in source.resolve().parents:
+            raise ConfigError(f"checks file escapes {checks_dir}: {source}")
         destination = target / source.relative_to(checks_dir)
         destination.parent.mkdir(parents=True, exist_ok=True)
+        if destination.is_symlink() or target_root not in destination.resolve().parents:
+            raise ConfigError(f"checks destination escapes {target}: {destination}")
         shutil.copy2(source, destination)
         copied.append(destination.relative_to(run_dir).as_posix())
     if not copied:
@@ -883,7 +940,7 @@ def run_case(
         )
         constraints = bundle.get("constraints")
         if constraints:
-            (run_dir / CONSTRAINTS_NAME).write_text(constraints, encoding="utf-8")
+            safe_write_text(run_dir / CONSTRAINTS_NAME, constraints)
         seed = bundle.get("seed")
         if seed is not None:
             _seed_into(run_dir, seed)
@@ -1029,11 +1086,17 @@ def _load_baseline(path: Path) -> dict[str, Any] | None:
     return data
 
 
-def write_baseline(path: Path, results: list[dict[str, Any]]) -> None:
+def write_baseline(
+    path: Path,
+    results: list[dict[str, Any]],
+    existing: dict[str, Any] | None = None,
+) -> None:
+    cases = dict((existing or {}).get("cases") or {})
+    cases.update({result["case"]: _baseline_record(result) for result in results})
     payload = {
         "schema_version": "1.0.0",
         "generated_at": _now(),
-        "cases": {result["case"]: _baseline_record(result) for result in results},
+        "cases": cases,
     }
     validate_against_schema(payload, "eval-baseline.schema.json", str(path))
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -1116,7 +1179,8 @@ def run_eval_set(
             raise FactoryError(
                 f"refusing to write a baseline from failing case(s): {failed}"
             )
-        write_baseline(update_baseline, results)
+        existing = _load_baseline(update_baseline) if only else None
+        write_baseline(update_baseline, results, existing=existing)
         report["baseline_written"] = str(Path(update_baseline).resolve())
         report["baseline"]["path"] = report["baseline_written"]
         return report

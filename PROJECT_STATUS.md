@@ -2,7 +2,7 @@
 
 **Дата снимка:** 2026-12-28  \
 **Версия:** 1.3.1 (ветка `main`, закрыты остаточные пункты code review батчей 1–5)  \
-**Коммит `main`:** обновляется при выпуске v1.3.1  \
+**Коммит `main`:** `57ef6bb` (fix(audit): close remaining review findings and release v1.3.1, merge PR #49)  \
 **Последний релиз:** [v1.3.1](https://github.com/DenisZakharov2/autonomous-sw-factory/releases/tag/v1.3.1)  \
 **Состояние репозитория:** v1.3.1 — закрыты остаточные пункты ENG-03, ENG-08, RUN-01, RUN-05, RUN-06, RUN-09, RUN-12.
 

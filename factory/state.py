@@ -323,12 +323,20 @@ def _resolve_under(run_dir: Path, raw: str) -> Path:
 
 
 def _allowed_paths(task: dict[str, Any], run_dir: Path) -> list[tuple[Path, bool]]:
-    """Allowed files resolved against the run directory, plus the task deliverable."""
+    """Allowed files resolved against the run directory, plus the task deliverable.
+
+    A directory grant must be declared: a trailing slash always scopes a tree,
+    and a suffix-less entry (``product/src``) may scope the directory that
+    exists at that path (GitHub path labels work this way).  A path with a
+    suffix (``product/src/app.py``) is a file declaration — a directory that
+    appeared under that name must not widen it into an undeclared subtree.
+    """
     allowed: list[tuple[Path, bool]] = []
     for entry in task["allowed_files"]:
         raw = str(entry)
         base = _resolve_under(run_dir, raw)
-        allowed.append((base, raw.endswith("/") or base.is_dir()))
+        is_dir = raw.endswith("/") or (base.is_dir() and not Path(raw).suffix)
+        allowed.append((base, is_dir))
     allowed.append((_resolve_under(run_dir, f"tasks/{task['task_id']}/deliverable.md"), False))
     return allowed
 

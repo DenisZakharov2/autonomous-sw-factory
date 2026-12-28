@@ -227,7 +227,7 @@ def sha256_dir(path: Path) -> str:
     for item in path.rglob("*"):
         if item.is_symlink():
             raise ConfigError(f"symlink artifacts are forbidden: {item}")
-        if item.is_file() and "__pycache__" not in item.parts:
+        if item.is_file() and "__pycache__" not in item.relative_to(path).parts:
             files.append(item)
     files.sort()
     if not files:
@@ -735,7 +735,7 @@ def _trace_link_errors(run_dir: Path, requirements: dict[str, Any]) -> list[str]
         root.is_dir()
         and any(
             item.is_file()
-            and "__pycache__" not in item.parts
+            and "__pycache__" not in item.relative_to(root).parts
             and item.suffix not in {".pyc", ".pyo"}
             for item in root.rglob("*")
         )
@@ -1005,7 +1005,9 @@ def validate_artifact(  # noqa: C901
         if not path.exists() or not path.is_dir():
             errors.append(f"missing directory: {relative}")
         elif not any(
-            item.is_file() and not item.is_symlink() and "__pycache__" not in item.parts
+            item.is_file()
+            and not item.is_symlink()
+            and "__pycache__" not in item.relative_to(path).parts
             for item in path.rglob("*")
         ):
             errors.append(f"directory is empty: {relative}")

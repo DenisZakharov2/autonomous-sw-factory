@@ -140,6 +140,7 @@ def _declared_specs_for_path(  # noqa: C901
     state: dict[str, Any],
     target: Path,
     preferred_stage: str | None = None,
+    role: str | None = None,
 ) -> list[tuple[dict[str, Any], str, str | None, dict[str, Any]]]:
     """Every declaration whose path is `target`: (stage, owner, task_id, spec).
 
@@ -150,7 +151,12 @@ def _declared_specs_for_path(  # noqa: C901
     matches: list[tuple[dict[str, Any], str, str | None, dict[str, Any]]] = []
 
     def task_for_path(stage_id: str) -> dict[str, Any] | None:
-        """The task owning *target* under its artifacts/allowed_files, if any."""
+        """The task owning *target* under its artifacts/allowed_files, if any.
+
+        Dependent tasks may name the same path; prefer the task that is
+        actually working on it — active (in_progress/review) and owned by the
+        submitting role, then any active task, then the role's task.
+        """
 
         def resolved(raw: Any) -> Path:
             candidate = Path(str(raw))
@@ -171,7 +177,18 @@ def _declared_specs_for_path(  # noqa: C901
                 if base == target or (is_dir and base in target.parents):
                     broad.append(task)
                     break
-        return exact[0] if exact else (broad[0] if broad else None)
+
+        def preference(task: dict[str, Any]) -> int:
+            active = task.get("status") in {"in_progress", "review"}
+            mine = role is not None and str(task.get("owner") or "") == role
+            if active and mine:
+                return 0
+            if active:
+                return 1
+            return 2 if mine else 3
+
+        candidates = exact or broad
+        return min(candidates, key=preference) if candidates else None
 
     def scan(stages: list[dict[str, Any]]) -> None:
         for stage in stages:
@@ -344,7 +361,13 @@ def artifact_rerecord(  # noqa: C901
                 "submit it through its stage instead of re-recording it"
             )
         matches = _declared_specs_for_path(
-            run_dir, pipeline, registry, state, target, preferred_stage=previous_stage
+            run_dir,
+            pipeline,
+            registry,
+            state,
+            target,
+            preferred_stage=previous_stage,
+            role=role,
         )
         if not matches:
             raise RunError(f"artifact {entry['path']!r} is not declared by any stage or task")
@@ -460,6 +483,7 @@ def artifact_rerecord(  # noqa: C901
                 state,
                 resolve_recorded_path(run_dir, recorded_dir, root_paths=roots),
                 preferred_stage=previous_stage,
+                role=role,
             )
             if not any(match[1] == role for match in dir_match):
                 continue

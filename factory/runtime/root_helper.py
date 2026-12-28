@@ -428,14 +428,42 @@ def _ensure_user(user: str) -> None:
     _validate_executor_user(user)
 
 
+def _grant_env_root_access(user: str) -> None:
+    """ACL `u:<user>:r-x` на общий каталог: доступ не отбирается у других.
+
+    Прежний chown на группу исполнителя делал каталог личным для последнего
+    пользователя: второй исполнитель менял группу и закрывал доступ первому.
+    """
+    import shutil
+    import subprocess
+
+    binary = shutil.which("setfacl")
+    if binary is None:
+        raise HelperError(
+            f"setfacl не найден: без него нельзя выдать {user} доступ к {ENV_ROOT}"
+        )
+    resolved = Path(binary).resolve()
+    if not _root_owned(resolved) or not _root_owned_chain(resolved.parent):
+        raise HelperError(f"refusing setfacl at {resolved}: not root-owned")
+    completed = subprocess.run(
+        [str(resolved), "-m", f"u:{user}:r-x", str(ENV_ROOT)],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    if completed.returncode != 0:
+        detail = (completed.stderr or completed.stdout or "").strip()
+        raise HelperError(f"setfacl u:{user}:r-x {ENV_ROOT} failed: {detail}")
+
+
 def _ensure_env_root(user: str) -> None:
-    uid, gid = _user_ids(user)
-    del uid
+    _user_ids(user)
     if ENV_ROOT.is_symlink():
         raise HelperError(f"refusing a symlinked {ENV_ROOT}")
     ENV_ROOT.mkdir(parents=True, exist_ok=True)
-    os.chown(ENV_ROOT, 0, gid)
+    os.chown(ENV_ROOT, 0, 0)
     os.chmod(ENV_ROOT, 0o750)  # noqa: S103
+    _grant_env_root_access(user)
 
 
 def _install_env(user: str, dest: str) -> None:

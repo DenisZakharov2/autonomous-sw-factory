@@ -42,9 +42,11 @@ import contextlib
 import hashlib
 import os
 import re
+import shlex
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 from collections.abc import Iterator
 from pathlib import Path
@@ -593,12 +595,19 @@ def setup_executor_user(user: str, operator: str) -> dict[str, Any]:
     if _helper_sha256(HELPER_PATH) != expected_hash:
         # An old helper survives a package upgrade otherwise: setup was only
         # checking `is_file()`, leaving security fixes unapplied at root.
+        # Clean the staging copy up: the recipe below renders a fresh one, so
+        # a failed setup leaves no temporary directory behind.
+        shutil.rmtree(staging, ignore_errors=True)
         raise ExecutorUserError(
             f"установленный root-helper устарел: {HELPER_PATH} не совпадает с версией пакета.\n"
             "Обновите его и повторите настройку:\n"
-            f"  sudo install -D -m 0755 -o root -g root {helper} {HELPER_PATH}\n"
+            f"  {shlex.quote(sys.executable)} -c \"from pathlib import Path; "
+            "from factory.runtime.root_helper import render_helper_script; "
+            "p = Path('/tmp/factory-root-helper'); p.write_text(render_helper_script()); "
+            "p.chmod(0o755)\"\n"
+            "  sudo install -D -m 0755 -o root -g root /tmp/factory-root-helper "
+            f"{HELPER_PATH}\n"
             "  factory setup-executor\n"
-            "Временный файл лежит рядом и удалится сам после установки."
         )
     try:
         privileged(["install-policy", operator])

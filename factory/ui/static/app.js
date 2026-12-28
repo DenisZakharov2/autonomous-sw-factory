@@ -1260,6 +1260,7 @@ function startEventStream() {
   if (eventSource) eventSource.close();
   eventSource = new EventSource(`/api/runs/${encodeURIComponent(runId)}/events/stream?from_seq=0`);
   eventSource.onmessage = (msg) => {
+    if (paused) return;
     // Кадр — полное событие журнала: пополняем хранилище панели «Журнал».
     try { ingestJournal([JSON.parse(msg.data)]); } catch (err) { /* не JSON — пропускаем */ }
     clearTimeout(esDebounce);
@@ -1304,7 +1305,7 @@ function download(url) {
   document.body.appendChild(link);
   link.click();
   link.remove();
-  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  // Plain HTTP URLs are not object URLs; nothing to revoke.
 }
 
 // The CSV export must match the screen: carry the active journal filters and
@@ -1422,8 +1423,14 @@ function editionWiring() {
     $("#btn-pause").textContent = paused ? "Продолжить" : "Пауза";
     $("#btn-pause").setAttribute("aria-pressed", String(paused));
     $("#live-dot").classList.toggle("paused", paused);
-    if (paused) { clearTimeout(timer); tick(); }
-    else { poll(); }
+    if (paused) {
+      clearTimeout(timer);
+      clearTimeout(esDebounce);
+      // A paused dashboard must not keep consuming the live stream.
+      if (eventSource) { eventSource.close(); eventSource = null; }
+      tick();
+    }
+    else { startEventStream(); poll(); }
   });
   $("#btn-layout").addEventListener("click", () => {
     const menu = $("#menu-layout");
@@ -1698,6 +1705,7 @@ function renderCompareMetrics(metrics) {
     first_pass_rate: pct,
     rework_rate: pct,
     escaped_defect_rate: pct,
+    recovery_success_rate: pct,
     cycle_time_p50_minutes: minutes,
     cycle_time_p90_minutes: minutes,
     cost_per_artifact_usd: usd,
@@ -1708,6 +1716,7 @@ function renderCompareMetrics(metrics) {
     first_pass_rate: "первый проход",
     rework_rate: "переделки",
     escaped_defect_rate: "утекшие дефекты",
+    recovery_success_rate: "восстановление задач",
     cycle_time_p50_minutes: "время цикла p50",
     cycle_time_p90_minutes: "время цикла p90",
     cost_per_artifact_usd: "цена артефакта",

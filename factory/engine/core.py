@@ -17,6 +17,7 @@ from ..artifacts import (
 from ..config import load_pipeline
 from ..errors import RunError
 from ..journal import record_event
+from ..paths import validate_task_id
 from ..pipeline import effective_owner, effective_roles, rework_scope, stage_artifacts
 from ..state import (
     add_task,
@@ -323,6 +324,10 @@ def _import_plan_state(
         parsed = _prepare_plan(run_dir, state)
     if not parsed:
         return []
+    # A task id becomes part of paths (`tasks/<id>/...`): validate it before
+    # any path is built, whatever source produced the task list.
+    for task in parsed:
+        validate_task_id(str(task["task_id"]))
     # A pre-parsed plan (GitHub import) skips _prepare_plan, so the witness
     # check runs here too: no import path may grant a producer the
     # verifier's reports, whatever the source of the task list.

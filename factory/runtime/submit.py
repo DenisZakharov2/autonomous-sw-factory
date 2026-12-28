@@ -22,7 +22,7 @@ def _is_populated(path: Path) -> bool:
             item.is_file()
             and not item.is_symlink()
             and item.suffix not in {".pyc", ".pyo"}
-            and "__pycache__" not in item.parts
+            and "__pycache__" not in item.relative_to(path).parts
             for item in path.rglob("*")
         )
     return True

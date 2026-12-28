@@ -134,7 +134,7 @@ def artifact_hashes(run_dir: Path) -> dict[str, str]:
             continue
         if any(part in {".git", "backups"} for part in path.relative_to(run_dir).parts):
             continue
-        if "__pycache__" in path.parts or path.suffix in {".pyc", ".pyo"}:
+        if "__pycache__" in path.relative_to(run_dir).parts or path.suffix in {".pyc", ".pyo"}:
             continue
         hashes[relative] = sha256_file(path)
     return hashes

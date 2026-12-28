@@ -30,7 +30,7 @@ from typing import Any
 
 from ..config import PACKAGE_ROOT, load_json, validate_instance
 from ..errors import ConfigError
-from ..paths import write_bytes_nofollow
+from ..paths import safe_write_text, write_bytes_nofollow
 from .base import ExecutionResult, Executor, RunContext, RuntimeFailure
 from .guard import PROTECTED_FILES
 from .staging import reject_symlink_chain
@@ -64,7 +64,7 @@ def _snapshot(
     for path in sorted(root.rglob("*")):
         if not path.is_file() or path.is_symlink():
             continue
-        if "__pycache__" in path.parts or path.suffix in {".pyc", ".pyo"}:
+        if "__pycache__" in path.relative_to(root).parts or path.suffix in {".pyc", ".pyo"}:
             continue
         relpath = path.relative_to(root).as_posix()
         if workspace and (
@@ -359,11 +359,11 @@ class ReplayExecutor:
             write_bytes_nofollow(dest, payload)
             written.append(relpath)
         transcript = context.path_in_runtime()
-        transcript.write_text(
+        safe_write_text(
+            transcript,
             f"# replay executor, cassette step={index}, recorded_by={self.recorded_by}\n"
             f"role: {context.role}\nstage: {context.stage}\n"
             "written:\n" + "\n".join(f"- {item}" for item in written) + "\n",
-            encoding="utf-8",
         )
         self._cursor += 1
         usage = dict(step["usage"] or {})

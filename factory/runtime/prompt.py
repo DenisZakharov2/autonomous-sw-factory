@@ -51,7 +51,7 @@ def _first_line(path: Path) -> str:
             stripped = line.strip().lstrip("#").strip()
             if stripped:
                 return stripped[:SUMMARY_LIMIT]
-    except OSError:
+    except (OSError, UnicodeDecodeError):
         return ""
     return ""
 
@@ -62,7 +62,10 @@ def _role_card(role: str) -> tuple[str, str]:
     path = resolve_role_card(role)
     if path is None or not path.is_file():
         return role, ""
-    text = path.read_text(encoding="utf-8").replace("\r\n", "\n").replace("\r", "\n")
+    try:
+        text = path.read_text(encoding="utf-8").replace("\r\n", "\n").replace("\r", "\n")
+    except (OSError, UnicodeDecodeError):
+        return role, ""
     lines = text.split("\n")
     if lines and lines[0].strip() == "---":
         for index in range(1, len(lines)):
@@ -171,14 +174,19 @@ def build_prompt(  # noqa: C901
 
     idea_path = run_dir / "idea.md"
     if idea_path.is_file():
-        lines.append("# Идея продукта (вход от человека)")
-        lines.append(_clip(idea_path.read_text(encoding="utf-8"), 2000))
-        lines.append("")
-        lines.append(
-            "Это единственный источник истины о продукте: не подменяй его своей памятью, "
-            "привычками или другими проектами на этой машине."
-        )
-        lines.append("")
+        try:
+            idea_text = _clip(idea_path.read_text(encoding="utf-8"), 2000)
+        except (OSError, UnicodeDecodeError):
+            idea_text = ""
+        if idea_text:
+            lines.append("# Идея продукта (вход от человека)")
+            lines.append(idea_text)
+            lines.append("")
+            lines.append(
+                "Это единственный источник истины о продукте: не подменяй его своей памятью, "
+                "привычками или другими проектами на этой машине."
+            )
+            lines.append("")
 
     # Eval runs carry the case frame in `constraints.md` (copied by the eval
     # harness).  It is absent for a normal run, so no empty heading appears.
@@ -315,10 +323,17 @@ def build_prompt(  # noqa: C901
             if template:
                 template_path = PACKAGE_ROOT / str(template)
                 if template_path.is_file():
-                    lines.append(f"Шаблон `factory/{template}`:")
-                    lines.append("```markdown")
-                    lines.append(_clip(template_path.read_text(encoding="utf-8"), TEMPLATE_LIMIT))
-                    lines.append("```")
+                    try:
+                        template_text = _clip(
+                            template_path.read_text(encoding="utf-8"), TEMPLATE_LIMIT
+                        )
+                    except (OSError, UnicodeDecodeError):
+                        template_text = ""
+                    if template_text:
+                        lines.append(f"Шаблон `factory/{template}`:")
+                        lines.append("```markdown")
+                        lines.append(template_text)
+                        lines.append("```")
             lines.append("")
     else:
         lines.append("# Чего не хватает у тебя")

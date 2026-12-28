@@ -9,10 +9,12 @@ The gate is deliberately fail-closed:
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import math
 import os
 import re
+import stat
 import subprocess
 import tempfile
 from collections.abc import Callable
@@ -192,10 +194,13 @@ def hash_skill_dir(path: Path) -> str:
     for item in path.rglob("*"):
         if item.is_symlink():
             raise QuarantineError(f"symlink forbidden in skill directory: {item}")
-        if "__pycache__" in item.parts:
+        if item.is_dir():
+            continue
+        if not item.is_file():
+            raise QuarantineError(f"special file forbidden in skill directory: {item}")
+        if "__pycache__" in item.relative_to(path).parts:
             raise QuarantineError(f"__pycache__ is forbidden in skill directory: {item}")
-        if item.is_file():
-            files.append(item)
+        files.append(item)
     files.sort(key=lambda item: item.relative_to(path).as_posix())
     if not files:
         raise QuarantineError(f"skill directory is empty: {path}")
@@ -298,15 +303,32 @@ def add_lock_entry(
         return data
 
 
+def _lock_duplicate_errors(entries: list[dict[str, Any]]) -> list[str]:
+    """Duplicate names or paths in one lock are corruption, not two skills."""
+    errors: list[str] = []
+    seen_names: set[str] = set()
+    seen_paths: set[str] = set()
+    for entry in entries:
+        name = str(entry.get("name", ""))
+        entry_path = Path(str(entry.get("path", ""))).as_posix()
+        if name in seen_names:
+            errors.append(f"{name}: duplicate skill name in lock")
+        elif entry_path in seen_paths:
+            errors.append(f"{name}: duplicate skill path in lock: {entry_path}")
+        seen_names.add(name)
+        seen_paths.add(entry_path)
+    return errors
+
+
 def verify_lock(
     path: Path, skills_root: Path | None = None, *, min_coverage: float = 95.0
 ) -> list[str]:
-    errors: list[str] = []
     try:
         data = load_lock(path)
     except ConfigError as exc:
         return [str(exc)]
     root = (skills_root or path.parent).resolve()
+    errors = _lock_duplicate_errors(data.get("skills", []))
     for entry in data.get("skills", []):
         rel = Path(str(entry.get("path", "")))
         if rel.is_absolute() or ".." in rel.parts:
@@ -375,8 +397,29 @@ def purge_quarantined_skill(skill_dir: Path) -> bool:
         return False
     import shutil
 
+    # The scanner may leave files read-only; chmod the tree first so rmtree can
+    # actually delete it, then report whether the directory is gone.
+    def grant(target: Path) -> None:
+        try:
+            mode = target.lstat().st_mode
+        except OSError:
+            return
+        if stat.S_ISLNK(mode):
+            return
+        with contextlib.suppress(OSError):
+            os.chmod(target, stat.S_IRWXU)
+        if not stat.S_ISDIR(mode):
+            return
+        try:
+            children = list(target.iterdir())
+        except OSError:
+            return
+        for child in children:
+            grant(child)
+
+    grant(resolved)
     shutil.rmtree(resolved, ignore_errors=True)
-    return True
+    return not resolved.exists()
 
 
 def quarantine_skill(

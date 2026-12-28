@@ -132,6 +132,11 @@ def policies_config_errors(path: str | Path | None = None) -> list[str]:  # noqa
                             f"{pid}: artifact {artifact_id!r} uses a templated path; "
                             "policies require a static artifact path"
                         )
+                    elif spec.get("directory"):
+                        errors.append(
+                            f"{pid}: artifact {artifact_id!r} is a directory; "
+                            "required_sections apply to file artifacts only"
+                        )
     return errors
 
 

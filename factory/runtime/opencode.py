@@ -169,6 +169,8 @@ class OpenCodeExecutor:
             model = f"factory-proxy/{credential_proxy.settings.model}"
         if self.mode == "prompt":
             cmd = [self.binary, "--prompt", pointer, "--auto", "--standalone"]
+            if model:
+                cmd.extend(["--model", model])
             cmd.extend(self.extra_args)
             cmd.append(str(run_dir))
         else:

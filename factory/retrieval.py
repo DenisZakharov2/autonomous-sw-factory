@@ -232,7 +232,12 @@ def retrieve(
     root: Path | None = None,
 ) -> list[dict[str, Any]]:
     """Возвращает до k релевантных чанков с путями, строками и скором."""
-    data = _load(index_dir)
+    target_dir = Path(index_dir) if index_dir is not None else INDEX_DIR
+    if not (target_dir / "index.json").is_file():
+        # No index yet is a normal state: retrieval is optional context, so
+        # callers get an empty result instead of a FileNotFoundError.
+        return []
+    data = _load(target_dir)
     expected_root = (Path(root) if root is not None else PACKAGE_ROOT.parent).resolve()
     recorded = data.get("root")
     try:

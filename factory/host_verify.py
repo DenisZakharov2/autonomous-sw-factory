@@ -388,6 +388,7 @@ def _sandboxed(argv: list[str], run_dir: Path, cwd: Path | None = None) -> list[
     if not hidden:
         return command
     separator = len(command) - len(argv) - 1
+    assert command[separator] == "--", "sandbox argv separator is not where the command starts"
     for path in sorted(hidden, key=lambda item: len(item.parts)):
         command[separator:separator] = ["--ro-bind", str(path), str(path)]
         # Keep the parent bind before its child: a later mount shadows the

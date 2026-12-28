@@ -218,24 +218,6 @@ def _writable_entries(  # noqa: C901
         candidate = Path(raw) if Path(raw).is_absolute() else (project if is_root else run) / raw
         add(candidate, kind, root=is_root)
 
-    def add_spec(spec: dict[str, Any], *, is_root: bool) -> None:
-        raw = str(spec.get("resolved_path") or spec.get("path") or "")
-        if not raw:
-            return
-        if "{" in raw:
-            if spec.get("per_pattern") and "{num}" in raw:
-                candidate = Path(raw)
-                if not candidate.is_absolute():
-                    candidate = (project if spec.get("root") else run) / raw
-                add(
-                    candidate.parent,
-                    "pattern",
-                    root=bool(spec.get("root")),
-                    pattern=candidate.name.replace("{num}", "*"),
-                )
-            return
-        add_declared(raw, is_root=is_root, kind="tree" if spec.get("directory") else "file")
-
     next_role = str(order.get("next_role") or "")
     if task is not None and not _is_verification_order(order):
         # Задача пишет только свой deliverable и свои Allowed Files: широкие

@@ -16,6 +16,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import ctypes
+import os
 import signal
 import socket
 import subprocess
@@ -30,13 +31,24 @@ MAX_CONNECTIONS = 64
 SOCKET_TIMEOUT_S = 600.0
 
 
-def _death_signal() -> None:
+def _death_signal(parent_pid: int) -> None:
     """Ask the kernel to SIGKILL the child when this process dies."""
     if sys.platform != "linux":
         return
     try:
         libc = ctypes.CDLL(None, use_errno=True)
-        libc.prctl(1, signal.SIGKILL)  # PR_SET_PDEATHSIG
+        # prctl is variadic: pass five c_long arguments, not default c_int.
+        libc.prctl(
+            ctypes.c_long(1),  # PR_SET_PDEATHSIG
+            ctypes.c_long(signal.SIGKILL),
+            ctypes.c_long(0),
+            ctypes.c_long(0),
+            ctypes.c_long(0),
+        )
+        # The parent may already be gone before prctl took effect; the signal
+        # fires only on a later death, so check the parent id once more.
+        if os.getppid() != parent_pid:
+            os._exit(1)
     except (OSError, AttributeError):
         pass
 
@@ -117,7 +129,8 @@ def main() -> int:
     server.bind(("127.0.0.1", args.port))
     server.listen(BACKLOG)
 
-    child = subprocess.Popen(command, preexec_fn=_death_signal)
+    parent_pid = os.getpid()
+    child = subprocess.Popen(command, preexec_fn=lambda: _death_signal(parent_pid))
     threading.Thread(target=_serve, args=(server, args.unix), daemon=True).start()
     try:
         return child.wait()

@@ -60,7 +60,7 @@ def pinned_files(package_root: Path) -> list[Path]:
         if not base.is_dir():
             continue
         for path in sorted(base.rglob("*")):
-            if "__pycache__" in path.parts:
+            if "__pycache__" in path.relative_to(root).parts:
                 continue
             if path.is_symlink():
                 raise ConfigError(f"pinned pipeline file is a symlink: {path}")

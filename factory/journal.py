@@ -54,6 +54,11 @@ def utc_now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def _reject_json_constant(token: str) -> Any:
+    """NaN/Infinity have no JSON spelling; a journal line with one is corrupt."""
+    raise ValueError(f"non-finite JSON number {token!r} is not allowed")
+
+
 def canonical_json(data: dict[str, Any]) -> str:
     return json.dumps(data, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
 
@@ -133,14 +138,20 @@ def run_lock(run_dir: Path) -> Iterator[None]:
 def read_events(log_path: Path) -> list[dict[str, Any]]:
     if not log_path.exists():
         return []
+    try:
+        text = log_path.read_text(encoding="utf-8")
+    except UnicodeDecodeError as exc:
+        raise JournalError(f"{log_path}: journal is not valid UTF-8: {exc}") from exc
     events: list[dict[str, Any]] = []
-    for number, line in enumerate(log_path.read_text(encoding="utf-8").splitlines(), 1):
+    for number, line in enumerate(text.splitlines(), 1):
         if not line.strip():
             continue
         try:
-            event = json.loads(line)
+            event = json.loads(line, parse_constant=_reject_json_constant)
         except json.JSONDecodeError as exc:
             raise JournalError(f"{log_path}:{number}: invalid JSON: {exc}") from exc
+        except ValueError as exc:
+            raise JournalError(f"{log_path}:{number}: {exc}") from exc
         if not isinstance(event, dict):
             raise JournalError(f"{log_path}:{number}: event must be a JSON object")
         events.append(event)
@@ -178,6 +189,10 @@ def _write_all(fd: int, payload: bytes) -> None:
 
 
 def _reject_symlink_components(run_dir: Path, candidate: Path) -> None:
+    if ".." in candidate.parts:
+        # `abspath` would normalise the traversal away before the containment
+        # check, turning `run/../outside` into a path that is not under run.
+        raise JournalError(f"artifact path must not contain '..': {candidate}")
     root = Path(os.path.abspath(run_dir))
     target = Path(os.path.abspath(candidate))
     try:

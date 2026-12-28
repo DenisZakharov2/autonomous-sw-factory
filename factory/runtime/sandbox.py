@@ -40,6 +40,7 @@ from pathlib import Path
 from typing import Any
 
 from .base import RuntimeFailure
+from .staging import reject_symlink_chain
 
 BACKEND = "bwrap"
 
@@ -754,10 +755,11 @@ def sandbox_command(  # noqa: C901
         readonly = Path(item).expanduser()
         if not readonly.is_absolute():
             raise RuntimeFailure(f"read-only sandbox path must be absolute: {item}")
-        if readonly.is_symlink():
-            raise RuntimeFailure(f"refusing to mount a symlinked read-only path: {readonly}")
         if not readonly.exists():
             raise RuntimeFailure(f"read-only sandbox path does not exist: {readonly}")
+        # A symlinked component above the path would bind its target, not the
+        # path named by the caller; check the whole chain, not only the leaf.
+        reject_symlink_chain(Path(readonly.anchor), readonly)
         args.extend(["--ro-bind", str(readonly), str(readonly)])
     if credential_proxy is not None:
         from ..credential_proxy import BRIDGE_MOUNT
@@ -807,6 +809,8 @@ def sandbox_command(  # noqa: C901
         previous = staged_map.get(dest)
         if previous is not None and previous != source_resolved:
             raise RuntimeFailure(f"two staging sources for one destination: {dest}")
+        reject_symlink_chain(run, dest_raw)
+        reject_symlink_chain(run, source_raw)
         staged_map[dest] = source_resolved
 
     staged_dirs: list[Path] = []

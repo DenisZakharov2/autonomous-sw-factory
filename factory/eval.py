@@ -315,7 +315,10 @@ def load_case(case_dir: Path) -> dict[str, Any]:
     idea_file = case_dir / "idea.md"
     if not idea_file.is_file():
         raise ConfigError(f"missing idea.md in {case_dir}")
-    idea = idea_file.read_text(encoding="utf-8").strip()
+    try:
+        idea = idea_file.read_text(encoding="utf-8").strip()
+    except UnicodeDecodeError as exc:
+        raise ConfigError(f"idea.md is not valid UTF-8 in {case_dir}: {exc}") from exc
     if not idea:
         raise ConfigError(f"idea.md is empty in {case_dir}")
     expected_file = case_dir / "expected.json"
@@ -638,7 +641,7 @@ def _run_checks(run_dir: Path, checks_dir: Path | None) -> dict[str, Any]:  # no
     checks_root = checks_dir.resolve()
     copied: list[str] = []
     for source in sorted(checks_dir.rglob("*.py")):
-        if "__pycache__" in source.parts:
+        if "__pycache__" in source.relative_to(checks_dir).parts:
             continue
         if source.is_symlink():
             raise ConfigError(f"checks must not contain symlinks: {source}")
@@ -739,7 +742,8 @@ def _artifact_errors(
         if not path.exists():
             errors.append(f"missing artifact: {artifact_id} ({spec['path']})")
         elif spec.get("directory") and not any(
-            item.is_file() and "__pycache__" not in item.parts for item in path.rglob("*")
+            item.is_file() and "__pycache__" not in item.relative_to(path).parts
+            for item in path.rglob("*")
         ):
             errors.append(f"directory artifact is empty: {artifact_id}")
     return errors

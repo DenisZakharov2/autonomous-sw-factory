@@ -167,7 +167,7 @@ def _presence_and_schema(  # noqa: C901
             present = path.is_dir() and any(
                 item.is_file()
                 and not item.is_symlink()
-                and "__pycache__" not in item.parts
+                and "__pycache__" not in item.relative_to(path).parts
                 and item.suffix not in {".pyc", ".pyo"}
                 for item in path.rglob("*")
             )

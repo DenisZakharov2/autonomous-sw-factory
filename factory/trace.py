@@ -330,7 +330,8 @@ def build_matrix(run_dir: Path) -> dict[str, Any]:
     tests_present = any(
         root.exists()
         and any(
-            item.is_file() and "__pycache__" not in item.parts for item in root.rglob("*")
+            item.is_file() and "__pycache__" not in item.relative_to(root).parts
+            for item in root.rglob("*")
         )
         for root in _code_roots(run_dir)
     )

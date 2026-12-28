@@ -73,7 +73,7 @@ def plugins_fingerprint(root: Path | None = None) -> tuple[tuple[Any, ...], ...]
                 )
             )
             continue
-        if "__pycache__" in path.parts:
+        if "__pycache__" in path.relative_to(base).parts:
             continue
         if stat.S_ISREG(info.st_mode):
             stamps.append(
@@ -319,10 +319,9 @@ def resolve_role_card(role_id: str, *, root: Path | None = None) -> Path | None:
         return None
     if builtin.is_file():
         return builtin
-    try:
-        return plugin_role_cards(root).get(role_id)
-    except ConfigError:
-        return None
+    # A broken plugin is a configuration error, not "role not found": letting
+    # ConfigError through keeps a malformed plugin from silently vanishing.
+    return plugin_role_cards(root).get(role_id)
 
 
 def apply_plugins(pipeline: dict[str, Any], root: Path | None = None) -> dict[str, Any]:

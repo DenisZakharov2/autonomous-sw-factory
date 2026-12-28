@@ -103,7 +103,7 @@ def _product_check_block(run_dir: Path) -> str:
         return ""
     if not any(
         path.is_file()
-        and "__pycache__" not in path.parts
+        and "__pycache__" not in path.relative_to(product).parts
         and path.suffix not in {".pyc", ".pyo"}
         for path in product.rglob("*")
     ):
@@ -374,7 +374,10 @@ class FakeExecutor:
                     continue
                 # An installed wheel byte-compiles package data, so the fixture
                 # may contain __pycache__; those files are not artifacts.
-                if "__pycache__" in source.parts or source.suffix in {".pyc", ".pyo"}:
+                if (
+                    "__pycache__" in source.relative_to(fixture_dir).parts
+                    or source.suffix in {".pyc", ".pyo"}
+                ):
                     continue
                 # Путь считается относительно той директории фикстуры, с которой
                 # копируем (каноническая или переопределённая brownfield-путь),

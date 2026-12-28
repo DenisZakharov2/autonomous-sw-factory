@@ -416,6 +416,7 @@ def _read_limited_line(stream_in: TextIO) -> tuple[str | None, bool]:  # noqa: C
 def serve(stream_in: TextIO, stream_out: TextIO, *, runs_root: str | None = None) -> None:
     """Read newline-delimited JSON-RPC messages until EOF; never die on bad input."""
     while True:
+        response: dict[str, Any] | None
         try:
             raw, oversized = _read_limited_line(stream_in)
         except UnicodeDecodeError as exc:
@@ -430,7 +431,7 @@ def serve(stream_in: TextIO, stream_out: TextIO, *, runs_root: str | None = None
         if not oversized and len(raw.encode("utf-8")) > MAX_MESSAGE_BYTES:
             oversized = True
         if oversized:
-            response: dict[str, Any] | None = _error_response(
+            response = _error_response(
                 None, -32700, f"Parse error: message exceeds {MAX_MESSAGE_BYTES} bytes"
             )
             stream_out.write(json.dumps(response, ensure_ascii=False) + "\n")

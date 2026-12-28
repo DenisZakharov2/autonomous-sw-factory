@@ -24,6 +24,7 @@ import stat
 import tarfile
 import tempfile
 import zlib
+from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -188,7 +189,7 @@ def _signature(key: bytes, manifest: dict[str, Any]) -> str:
 
 
 @contextmanager
-def _tar_guard(payload: Path, label: str = "backup payload"):
+def _tar_guard(payload: Path, label: str = "backup payload") -> Iterator[tarfile.TarFile]:
     """Open a tar.gz and convert archive corruption into ``RunError``."""
     try:
         with tarfile.open(payload, "r:gz") as tar:

@@ -30,11 +30,14 @@ from factory.quarantine import (
 from factory.runtime import root_helper
 from factory.runtime.base import RuntimeFailure
 
+posix_only = pytest.mark.skipif(os.name != "posix", reason="POSIX-only behaviour")
+
 # ---------------------------------------------------------------------------
 # ISO-01: root-helper stop
 # ---------------------------------------------------------------------------
 
 
+@posix_only
 def test_uid_of_pid_requires_all_four_matching_fields(monkeypatch):
     original = Path.read_text
 
@@ -537,6 +540,7 @@ def test_load_settings_requires_explicit_loopback_allowlist_entry(tmp_path, monk
         cp.load_settings()
 
 
+@posix_only
 def test_proxy_handler_rejects_unlisted_loopback_host(tmp_path, monkeypatch):
     from factory.credential_proxy import CredentialProxy
 
@@ -558,6 +562,7 @@ def test_proxy_handler_rejects_unlisted_loopback_host(tmp_path, monkeypatch):
     assert response.startswith(b"HTTP/1.0 403")
 
 
+@posix_only
 def test_proxy_rejects_expect_100_continue(tmp_path, monkeypatch):
     from factory.credential_proxy import CredentialProxy
 
@@ -593,6 +598,7 @@ def test_opencode_config_does_not_force_v1_prefix():
     assert base == "http://127.0.0.1:8899"
 
 
+@posix_only
 def test_proxy_refuses_double_start(tmp_path, monkeypatch):
     from factory.credential_proxy import CredentialProxy
 
@@ -740,6 +746,7 @@ def test_ensure_traverse_resolves_symlinked_home_and_path(tmp_path, monkeypatch)
 # ---------------------------------------------------------------------------
 
 
+@posix_only
 def test_ensure_user_rejects_non_default_account_via_pkexec(monkeypatch):
     monkeypatch.setenv("PKEXEC_UID", "1000")
     with pytest.raises(root_helper.HelperError, match="non-default"):
@@ -758,6 +765,7 @@ def test_close_inherited_fds_closes_everything_above_stderr(monkeypatch):
 
 
 @pytest.mark.parametrize("mismatch", ["getuid", "geteuid", "getgid", "getegid"])
+@posix_only
 def test_run_as_removes_pid_file_on_privilege_drop_failure(
     tmp_path, monkeypatch, mismatch
 ):
@@ -792,6 +800,7 @@ def test_run_as_removes_pid_file_on_privilege_drop_failure(
     assert not pid_path.exists()
 
 
+@posix_only
 def test_run_as_closes_inherited_fds_before_exec(tmp_path, monkeypatch):
     env_path = tmp_path / "run.env"
     env_path.write_text("", encoding="utf-8")

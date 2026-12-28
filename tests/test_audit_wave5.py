@@ -123,7 +123,7 @@ def test_load_case_rejects_non_utf8_idea(tmp_path):
 # -- HV-03: sandbox argv separator assertion ---------------------------------
 
 
-@POSIX
+@pytest.mark.skipif(sys.platform != "linux", reason="bwrap argv layout is Linux-only")
 def test_sandboxed_asserts_the_command_separator(monkeypatch, tmp_path):
     monkeypatch.setattr(host_verify.sys, "prefix", "/tmp/fake-venv")  # noqa: S108
     monkeypatch.setattr(host_verify.sys, "executable", "/tmp/fake-venv/bin/python")  # noqa: S108
@@ -276,6 +276,7 @@ def test_setup_executor_cleans_staging_on_stale_helper(tmp_path, monkeypatch):
     assert not staging.exists()
 
 
+@pytest.mark.skipif(sys.platform != "linux", reason="root helper runs on Linux only")
 def test_env_root_keeps_root_group_and_grants_user_by_acl(tmp_path, monkeypatch):
     from factory.runtime import root_helper
 

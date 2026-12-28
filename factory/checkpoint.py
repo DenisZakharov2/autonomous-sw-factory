@@ -221,21 +221,32 @@ def sign_run(
     entry["hmac"] = _signature(key, entry)
 
     document: dict[str, Any] = {"run_id": run_dir.name, "key_id": entry["key_id"], "checkpoints": []}
+    run_copy = run_dir / RUN_COPY
+    if run_copy.is_symlink():
+        raise ConfigError(f"checkpoint copy must not be a symlink: {run_copy}")
     with _store_lock(target):
         if target.is_symlink():
             raise ConfigError(f"checkpoint store must not be a symlink: {target}")
         if target.is_file():
             try:
                 previous = json.loads(target.read_text(encoding="utf-8"))
-            except json.JSONDecodeError as exc:
+            except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
                 raise ConfigError(f"checkpoint store is not valid JSON: {target}: {exc}") from exc
+            if not isinstance(previous, dict):
+                raise ConfigError(f"checkpoint store must contain a JSON object: {target}")
             if previous.get("run_id") != run_dir.name:
                 raise ConfigError(f"checkpoint store belongs to another run: {target}")
-            document["checkpoints"] = list(previous.get("checkpoints") or [])
+            previous_checkpoints = previous.get("checkpoints")
+            if previous_checkpoints is None:
+                previous_checkpoints = []
+            if not isinstance(previous_checkpoints, list):
+                raise ConfigError(
+                    f"checkpoint store checkpoints must be a list: {target}"
+                )
+            document["checkpoints"] = list(previous_checkpoints)
         document["checkpoints"].append(entry)
         _write_atomic(target, document, 0o600)
 
-    run_copy = run_dir / RUN_COPY
     _write_atomic(run_copy, document, 0o644)
     return {"store": str(target), "run_copy": str(run_copy), **entry}
 
@@ -248,7 +259,7 @@ def read_store(run_id: str, store: Path | None = None) -> dict[str, Any] | None:
         return None
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-    except json.JSONDecodeError as exc:
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise ConfigError(f"checkpoint store is not valid JSON: {path}: {exc}") from exc
     if not isinstance(data, dict):
         raise ConfigError(f"checkpoint store must contain a JSON object: {path}")
@@ -287,9 +298,25 @@ def checkpoint_state(run_dir: Path, store: Path | None = None) -> dict[str, Any]
             "run_id": document.get("run_id"),
             "store": str(store_path(run_dir.name, store)),
         }
-    checkpoints = list(document.get("checkpoints") or [])
-    if not checkpoints:
-        return {"status": "unsigned", "checkpoints": 0, "store": str(store_path(run_dir.name, store))}
+    raw_checkpoints = document.get("checkpoints")
+    if raw_checkpoints is None or raw_checkpoints == []:
+        return {
+            "status": "empty_store",
+            "checkpoints": 0,
+            "store": str(store_path(run_dir.name, store)),
+        }
+    if not isinstance(raw_checkpoints, list):
+        return {
+            "status": "diverged",
+            "checkpoints": 0,
+            "signed_event_count": 0,
+            "signed_head": "",
+            "event_count": 0,
+            "head_hash": "",
+            "store": str(store_path(run_dir.name, store)),
+            "error": "checkpoint store checkpoints must be a list",
+        }
+    checkpoints = list(raw_checkpoints)
     # Read-only: no run_lock here, so `factory verify` and MCP work on a
     # read-only filesystem and do not create blackbox.lock.
     events = read_events(run_dir / "blackbox.jsonl")
@@ -363,6 +390,11 @@ def verify_checkpoint(  # noqa: C901
         return [
             f"{RUN_COPY} exists inside the run, but the external checkpoint store "
             f"is missing ({state.get('store')}): the store was deleted or --store points elsewhere"
+        ]
+    if state["status"] == "empty_store":
+        return [
+            "checkpoint store exists but contains no checkpoints; "
+            "the run cannot be treated as unsigned"
         ]
     if state["status"] == "foreign":
         return [

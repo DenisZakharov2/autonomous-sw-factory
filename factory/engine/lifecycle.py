@@ -29,7 +29,11 @@ def _archive_existing(run_dir: Path) -> Path:
     # архива в одну и ту же секунду — иначе второй `init --force` вложит
     # архив внутрь первого (ENG-12).
     archive = run_dir.parent / ".archive" / f"{run_dir.name}-{stamp}-{uuid4().hex[:6]}"
+    if archive.parent.is_symlink():
+        raise RunError(f"archive directory must not be a symlink: {archive.parent}")
     archive.parent.mkdir(parents=True, exist_ok=True)
+    if archive.is_symlink():
+        raise RunError(f"archive target must not be a symlink: {archive}")
     shutil.move(str(run_dir), str(archive))
     return archive
 
@@ -54,11 +58,15 @@ def init_run(
     validate_autonomy_level(mode, autonomy_level)
     validated_paths = validate_artifact_paths(artifact_paths)
     base = runs_root(root)
-    target = safe_run_dir(run_id, base)
     # Проверка существования и архивация под блокировкой runs_root, чтобы два
     # параллельных `init --force` в одну секунду не наложили архивы друг на
     # друга (ENG-12).
     with _locked(base / ".init-lock"):
+        if (base / run_id).is_symlink():
+            raise RunError(f"refusing symlinked run directory: {base / run_id}")
+        if (base / ".archive").is_symlink():
+            raise RunError(f"archive directory must not be a symlink: {base / '.archive'}")
+        target = safe_run_dir(run_id, base)
         if target.exists() and any(target.iterdir()):
             if not force:
                 raise RunError(f"run {run_id!r} already exists; use --force to archive it")

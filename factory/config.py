@@ -108,6 +108,8 @@ def _read_yaml(path: Path) -> dict[str, Any]:
             return copy.deepcopy(cached)
     try:
         data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except UnicodeDecodeError as exc:
+        raise ConfigError(f"invalid UTF-8 in {path}: {exc}") from exc
     except yaml.YAMLError as exc:
         raise ConfigError(f"invalid YAML in {path}: {exc}") from exc
     if not isinstance(data, dict):
@@ -125,6 +127,8 @@ def load_json(path: Path, *, use_cache: bool = True) -> Any:
             return json.loads(path.read_text(encoding="utf-8"))
         except FileNotFoundError as exc:
             raise ConfigError(f"missing file: {path}") from exc
+        except UnicodeDecodeError as exc:
+            raise ConfigError(f"invalid UTF-8 in {path}: {exc}") from exc
         except json.JSONDecodeError as exc:
             raise ConfigError(f"invalid JSON in {path}: {exc}") from exc
     key = _file_key(path)
@@ -136,6 +140,8 @@ def load_json(path: Path, *, use_cache: bool = True) -> Any:
         data = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError as exc:
         raise ConfigError(f"missing file: {path}") from exc
+    except UnicodeDecodeError as exc:
+        raise ConfigError(f"invalid UTF-8 in {path}: {exc}") from exc
     except json.JSONDecodeError as exc:
         raise ConfigError(f"invalid JSON in {path}: {exc}") from exc
     with _CACHE_LOCK:
@@ -228,10 +234,11 @@ def _validate_artifact_path_override(label: str, raw: Any) -> str:
         raise ConfigError(f"{label} path escapes the run directory: {raw!r}")
     from .artifacts import unsafe_producer_path
 
-    reason = unsafe_producer_path(cleaned)
+    canonical = "/".join(parts)
+    reason = unsafe_producer_path(canonical)
     if reason is not None:
         raise ConfigError(f"{label} path is not producer-safe: {reason}")
-    return cleaned
+    return canonical
 
 
 def load_artifacts(  # noqa: C901
@@ -349,13 +356,17 @@ def operator_config_path(path: str | Path | None = None) -> Path:
 
 def load_operator_config(path: str | Path | None = None) -> dict[str, Any]:
     """Load optional machine-local overrides (extra verify_commands / credential_proxy)."""
+    explicit = path is not None
+    env_set = bool(os.environ.get(OPERATOR_CONFIG_ENV, "").strip())
     target = operator_config_path(path)
-    if not target.is_file() and not target.is_symlink():
-        return {}
     if target.is_symlink():
         raise ConfigError(f"operator config must not be a symlink: {target}")
-    if not target.is_file():
+    if not target.exists():
+        if explicit or env_set:
+            raise ConfigError(f"operator config not found: {target}")
         return {}
+    if not target.is_file():
+        raise ConfigError(f"operator config is not a regular file: {target}")
     data = _read_yaml(target)
     unknown = sorted(set(data) - _OPERATOR_KEYS)
     if unknown:
@@ -551,9 +562,14 @@ def _validate_credential_proxy(data: dict[str, Any]) -> None:  # noqa: C901
     if not isinstance(keys, dict):
         raise ConfigError("budget.yaml: credential_proxy.keys must be a host -> environment name mapping")
     for host, variable in keys.items():
-        if not isinstance(host, str) or host.lower() not in normalized:
+        if (
+            not isinstance(host, str)
+            or host != host.lower()
+            or host not in normalized
+        ):
             raise ConfigError(
-                f"budget.yaml: credential_proxy.keys.{host} must name a host from credential_proxy.allowlist"
+                f"budget.yaml: credential_proxy.keys.{host} must be a lowercase host "
+                "from credential_proxy.allowlist"
             )
         if not isinstance(variable, str) or not CREDENTIAL_ENV_RE.fullmatch(variable):
             raise ConfigError(
@@ -567,9 +583,14 @@ def _validate_credential_proxy(data: dict[str, Any]) -> None:  # noqa: C901
             "budget.yaml: credential_proxy.auth_headers must be a host -> header name mapping"
         )
     for host, header in auth_headers.items():
-        if not isinstance(host, str) or host.lower() not in normalized:
+        if (
+            not isinstance(host, str)
+            or host != host.lower()
+            or host not in normalized
+        ):
             raise ConfigError(
-                f"budget.yaml: credential_proxy.auth_headers.{host} must name a host from credential_proxy.allowlist"
+                f"budget.yaml: credential_proxy.auth_headers.{host} must be a lowercase host "
+                "from credential_proxy.allowlist"
             )
         if not isinstance(header, str) or header.strip().lower() not in _ALLOWED_AUTH_HEADERS:
             raise ConfigError(
@@ -623,12 +644,12 @@ def load_run_artifacts(
     resolved_state = state
     if resolved_state is None:
         state_file = Path(run_dir) / "state.json"
-        if state_file.is_file():
+        if state_file.is_file() and not state_file.is_symlink():
             try:
                 raw = json.loads(state_file.read_text(encoding="utf-8"))
                 if isinstance(raw, dict):
                     resolved_state = raw
-            except (OSError, json.JSONDecodeError):
+            except (OSError, UnicodeDecodeError, json.JSONDecodeError):
                 resolved_state = None
     if not isinstance(resolved_state, dict):
         return load_artifacts()

@@ -73,8 +73,8 @@ def test_example_policy_file_validates_against_the_schema():
 
 
 def test_missing_policy_file_means_no_policies(tmp_path):
-    data = load_policies(tmp_path / "absent.yaml")
-    assert data == {"schema_version": "1.0", "policies": {}}
+    with pytest.raises(ConfigError, match="not found"):
+        load_policies(tmp_path / "absent.yaml")
 
 
 def test_invalid_schema_is_rejected(tmp_path):

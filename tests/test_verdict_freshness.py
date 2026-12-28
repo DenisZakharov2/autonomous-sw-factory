@@ -350,11 +350,20 @@ def test_accept_risk_names_the_verdict_it_overrides(architecture_run: Path, monk
         "run-01", stage_id="s2_architecture", role=VERIFIER,
         artifacts=["artifacts/verification/s2_architecture/verification.md"], root=run.parent,
     )
-    for _ in range(3):
+    for attempt in range(3):
         gate_reject(
             "run-01", gate_id="gate_s2", approver=VERIFIER,
             evidence=["not good enough"], root=run.parent,
         )
+        if attempt < 2:
+            # A rejecting decision invalidates the report it judged; the
+            # verifier must hand over a fresh one before another rejection.
+            write_stage_verification(run, "s2_architecture", verdict="FAIL", reason="the contract is thin")
+            submit_work(
+                "run-01", stage_id="s2_architecture", role=VERIFIER,
+                artifacts=["artifacts/verification/s2_architecture/verification.md"],
+                root=run.parent,
+            )
     assert load_state(run)["stage_status"]["s2_architecture"] == "escalated"
 
     token = _risk_token(key, "run-01", "gate_s2", "human:reviewer")

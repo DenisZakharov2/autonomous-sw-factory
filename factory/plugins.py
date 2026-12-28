@@ -22,6 +22,7 @@ cache key, so edits take effect on the next process run without stale merges.
 from __future__ import annotations
 
 import os
+import stat
 from pathlib import Path
 from typing import Any
 
@@ -39,24 +40,51 @@ def plugins_root() -> Path:
     return Path.home() / ".factory" / "plugins"
 
 
-def plugins_fingerprint(root: Path | None = None) -> tuple[tuple[str, int, int], ...]:
-    """(relative path, size, mtime_ns) of every plugin file; cache-key material."""
+def plugins_fingerprint(root: Path | None = None) -> tuple[tuple[Any, ...], ...]:
+    """Identity of every plugin file; cache-key material.
+
+    Includes the root path and its symlink state, plus size, mtime, device
+    and inode of every entry (symlinks included) so a swapped file or a
+    re-pointed link changes the key.
+    """
     base = root if root is not None else plugins_root()
+    base_text = str(base)
+    if base.is_symlink():
+        return ((base_text, True),)
     if not base.is_dir():
-        return ()
-    stamps: list[tuple[str, int, int]] = []
+        return ((base_text, False),)
+    stamps: list[tuple[Any, ...]] = [(base_text, False)]
     for path in sorted(base.rglob("*")):
-        if path.is_symlink() or "__pycache__" in path.parts:
-            continue
+        rel = str(path.relative_to(base))
         try:
-            if not path.is_file():
-                continue
-            stat = path.stat()
+            info = path.lstat()
         except OSError:
-            # A dangling link or a directory removed mid-walk must not crash
-            # the cache-key computation.
             continue
-        stamps.append((str(path.relative_to(base)), stat.st_size, stat.st_mtime_ns))
+        if stat.S_ISLNK(info.st_mode):
+            stamps.append(
+                (
+                    rel,
+                    True,
+                    str(base),
+                    info.st_size,
+                    info.st_mtime_ns,
+                    info.st_dev,
+                    info.st_ino,
+                )
+            )
+            continue
+        if "__pycache__" in path.parts:
+            continue
+        if stat.S_ISREG(info.st_mode):
+            stamps.append(
+                (
+                    rel,
+                    info.st_size,
+                    info.st_mtime_ns,
+                    info.st_dev,
+                    info.st_ino,
+                )
+            )
     return tuple(stamps)
 
 
@@ -82,6 +110,10 @@ def discover_plugins(root: Path | None = None) -> list[dict[str, Any]]:  # noqa:
         data = _read_yaml(manifest)
         if not isinstance(data, dict):
             raise ConfigError(f"plugin {entry.name}: plugin.yaml must be a mapping")
+        if data.get("modes") == [] and data.get("stages"):
+            raise ConfigError(
+                f"plugin {entry.name}: modes must not be empty when stages are assigned"
+            )
         validate_against_schema(data, "plugin.schema.json", f"plugin {entry.name}")
         if data["name"] in seen_names:
             raise ConfigError(f"duplicate plugin name: {data['name']!r}")
@@ -217,7 +249,12 @@ def _validate_assignment_availability(
                     )
 
 
-def _merge_mode(cfg: dict[str, Any], plugin: dict[str, Any], new_role_ids: list[str]) -> None:
+def _merge_mode(
+    cfg: dict[str, Any],
+    plugin: dict[str, Any],
+    new_role_ids: list[str],
+    stages_by_id: dict[str, dict[str, Any]],
+) -> None:
     roles = cfg.get("roles") or []
     if roles == ["*"]:
         from .config import PACKAGE_ROOT
@@ -232,24 +269,31 @@ def _merge_mode(cfg: dict[str, Any], plugin: dict[str, Any], new_role_ids: list[
             if role_id not in roles:
                 roles.append(role_id)
         cfg["roles"] = roles
-    overrides = cfg.get("stage_roles") or {}
+    if not plugin["stages"]:
+        return
+    overrides = cfg.get("stage_roles")
+    if not isinstance(overrides, dict):
+        overrides = {}
+        cfg["stage_roles"] = overrides
+    allowed = set(str(role) for role in cfg["roles"])
     for stage_id, role_ids in (plugin["stages"] or {}).items():
-        if stage_id in overrides:
-            for role_id in role_ids:
-                if role_id not in overrides[stage_id]:
-                    overrides[stage_id].append(role_id)
+        if stage_id not in overrides:
+            overrides[stage_id] = [
+                role
+                for role in stages_by_id[stage_id].get("roles") or []
+                if role in allowed
+            ]
+        for role_id in role_ids:
+            if role_id not in overrides[stage_id]:
+                overrides[stage_id].append(role_id)
 
 
 def _merge_plugin(pipeline: dict[str, Any], plugin: dict[str, Any]) -> None:
     modes = plugin["modes"] if plugin["modes"] is not None else list(pipeline["modes"])
     new_role_ids = [role["id"] for role in plugin["roles"]]
+    stages_by_id = {stage["id"]: stage for stage in pipeline["stages"]}
     for mode in modes:
-        _merge_mode(pipeline["modes"][mode], plugin, new_role_ids)
-    for stage in pipeline["stages"]:
-        wanted = (plugin["stages"] or {}).get(stage["id"]) or []
-        for role_id in wanted:
-            if role_id not in stage["roles"]:
-                stage["roles"].append(role_id)
+        _merge_mode(pipeline["modes"][mode], plugin, new_role_ids, stages_by_id)
 
 
 def plugin_role_cards(root: Path | None = None) -> dict[str, Path]:

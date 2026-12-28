@@ -81,6 +81,7 @@ def artifact_integrity_errors(  # noqa: C901
         ):
             if task:
                 task_submitted.pop(str(task), None)
+                task_done.pop(str(task), None)
             elif stage:
                 # A rejecting decision or veto sends work back down the
                 # `rework_to` chain: submissions on every stage it reopens
@@ -92,12 +93,14 @@ def artifact_integrity_errors(  # noqa: C901
                     reopened = set(rework_scope(load_pipeline(), stage))
                 for reopened_stage in reopened:
                     submitted.pop(reopened_stage, None)
+                    approved.pop(reopened_stage, None)
                 # Reopened stages put their tasks back to `pending`: drop
-                # their submissions so a stale record cannot bind a removed
-                # file.
+                # their submissions and accepted verdicts so a stale record
+                # cannot bind a removed or changed file.
                 for task_id, task_record in state["tasks"].items():
                     if task_record.get("stage") in reopened:
                         task_submitted.pop(str(task_id), None)
+                        task_done.pop(str(task_id), None)
             continue
         if not isinstance(artifacts, list) or not artifacts:
             continue

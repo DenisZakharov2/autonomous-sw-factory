@@ -68,11 +68,17 @@ def policies_path(path: str | Path | None = None) -> Path:
 
 def load_policies(path: str | Path | None = None) -> dict[str, Any]:
     """Load and validate policies.yaml; an absent file means no policies."""
+    explicit = path is not None
+    env_set = bool(os.environ.get(POLICIES_FILE_ENV, "").strip())
     target = policies_path(path)
     if target.is_symlink():
         raise ConfigError(f"policies file must not be a symlink: {target}")
-    if not target.is_file():
+    if not target.exists():
+        if explicit or env_set:
+            raise ConfigError(f"policies file not found: {target}")
         return {"schema_version": "1.0", "policies": {}}
+    if not target.is_file():
+        raise ConfigError(f"policies file is not a regular file: {target}")
     data = _read_yaml(target)
     schema = load_json(SCHEMA_DIR / "policies.schema.json")
     validate_instance(data, schema, str(target))

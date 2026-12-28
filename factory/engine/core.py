@@ -172,6 +172,10 @@ def _reset_rework_chain(
     for stage in pipeline["stages"]:
         if stage["id"] in reopened:
             _reopen_stage_tasks(state, stage["id"])
+    if "s1_spec" in reopened:
+        state["human_spec_approved"] = False
+    if "s_in" in reopened:
+        state["restore_drill_passed"] = False
 
 
 def _validate_plan_graph(tasks: list[dict[str, Any]], mode_roles: list[str]) -> None:  # noqa: C901
@@ -193,6 +197,10 @@ def _validate_plan_graph(tasks: list[dict[str, Any]], mode_roles: list[str]) -> 
         if task.get("owner") not in mode_roles:
             raise RunError(
                 f"plan task {task['task_id']} owner {task.get('owner')!r} is not active in this mode"
+            )
+        if task.get("owner") == "02-independent-verifier":
+            raise RunError(
+                f"plan task {task['task_id']} cannot be owned by the verifier"
             )
         for dep in task.get("deps", []):
             if dep not in ids:

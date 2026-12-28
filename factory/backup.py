@@ -20,8 +20,11 @@ import posixpath
 import re
 import shutil
 import socket
+import stat
 import tarfile
 import tempfile
+import zlib
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -29,7 +32,7 @@ from uuid import uuid4
 
 from . import __version__
 from .checkpoint import _refuse_key_inside_run, key_id, load_key
-from .errors import RunError
+from .errors import ConfigError, RunError
 from .journal import _locked, canonical_json, run_lock, verify_chain
 from .paths import ensure_within, run_dir, validate_run_id
 
@@ -152,13 +155,18 @@ def _excluded(rel: str) -> bool:
 def _collect(run_path: Path, roots: tuple[str, ...] | None = None) -> list[Path]:
     """Regular files worth preserving, in a stable order.
 
-    Symlinks are skipped: a link inside a run may point at a secret outside it,
-    and a tar that stores a link is a traversal risk at restore time.
+    Symlinks and hard-linked files are skipped: a link inside a run may point
+    at a secret outside it, and a tar that stores a link is a traversal risk
+    at restore time.
     """
     effective_roots = roots if roots is not None else _included_roots(run_path)
     found: list[Path] = []
     for path in sorted(run_path.rglob("*")):
-        if path.is_symlink() or not path.is_file():
+        try:
+            info = path.lstat()
+        except OSError:
+            continue
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
             continue
         rel = path.relative_to(run_path).as_posix()
         if _included(rel, effective_roots) and not _excluded(rel):
@@ -179,16 +187,39 @@ def _signature(key: bytes, manifest: dict[str, Any]) -> str:
     return hmac.new(key, message, hashlib.sha256).hexdigest()
 
 
+@contextmanager
+def _tar_guard(payload: Path, label: str = "backup payload"):
+    """Open a tar.gz and convert archive corruption into ``RunError``."""
+    try:
+        with tarfile.open(payload, "r:gz") as tar:
+            yield tar
+    except RunError:
+        raise
+    except (tarfile.TarError, EOFError, zlib.error, UnicodeDecodeError, OSError) as exc:
+        raise RunError(f"{label} is not a valid tar.gz archive: {exc}") from exc
+
+
 def _write_payload(path: Path, run_path: Path, files: list[Path]) -> None:
     with tarfile.open(path, "w:gz", format=tarfile.PAX_FORMAT) as tar:
         for file in files:
             rel = file.relative_to(run_path).as_posix()
-            info = tar.gettarinfo(str(file), arcname=rel)
-            info.uid = info.gid = 0
-            info.uname = info.gname = ""
-            info.mtime = 0
-            info.mode = 0o644 if not (file.stat().st_mode & 0o111) else 0o755
-            with file.open("rb") as stream:
+            flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+            try:
+                descriptor = os.open(file, flags)
+            except OSError as exc:
+                raise RunError(f"cannot open artifact for backup {rel!r}: {exc}") from exc
+            with os.fdopen(descriptor, "rb") as stream:
+                info_stat = os.fstat(stream.fileno())
+                if not stat.S_ISREG(info_stat.st_mode) or info_stat.st_nlink != 1:
+                    raise RunError(
+                        f"refusing non-regular or hard-linked file in backup: {rel}"
+                    )
+                info = tarfile.TarInfo(rel)
+                info.size = info_stat.st_size
+                info.mode = 0o755 if info_stat.st_mode & 0o111 else 0o644
+                info.uid = info.gid = 0
+                info.uname = info.gname = ""
+                info.mtime = 0
                 tar.addfile(info, stream)
 
 
@@ -296,7 +327,10 @@ def verify_bundle(  # noqa: C901
         raise RunError("backup payload hash does not match its manifest")
     secret = key if key is not None else load_backup_key(key_file)
     expected = _signature(secret, manifest)
-    supplied = (base / SIGNATURE).read_text(encoding="utf-8").strip()
+    try:
+        supplied = (base / SIGNATURE).read_text(encoding="utf-8").strip()
+    except (OSError, UnicodeDecodeError) as exc:
+        raise RunError(f"backup signature cannot be read: {exc}") from exc
     if not hmac.compare_digest(expected, supplied):
         raise RunError("backup signature does not match its manifest and payload")
     max_files = 20_000
@@ -304,7 +338,7 @@ def verify_bundle(  # noqa: C901
     max_total_bytes = 2 * 1024 * 1024 * 1024
     total_bytes = 0
     file_count = 0
-    with tarfile.open(base / PAYLOAD, "r:gz") as tar:
+    with _tar_guard(base / PAYLOAD) as tar:
         names: set[str] = set()
         for member in tar.getmembers():
             name = member.name
@@ -364,10 +398,10 @@ def _extract_payload(payload: Path, staging: Path, manifest: dict[str, Any]) -> 
     max_files = 20_000
     max_member_bytes = 256 * 1024 * 1024
     max_total_bytes = 2 * 1024 * 1024 * 1024
-    total_bytes = 0
+    actual_total_bytes = 0
     file_count = 0
     names: set[str] = set()
-    with tarfile.open(payload, "r:gz") as tar:
+    with _tar_guard(payload) as tar:
         for member in tar.getmembers():
             name = member.name
             normalised = posixpath.normpath(name)
@@ -386,9 +420,6 @@ def _extract_payload(payload: Path, staging: Path, manifest: dict[str, Any]) -> 
                 raise RunError(f"duplicate member in backup payload: {name!r}")
             if member.size < 0 or member.size > max_member_bytes:
                 raise RunError(f"backup member exceeds size limit ({max_member_bytes} bytes): {name!r}")
-            total_bytes += member.size
-            if total_bytes > max_total_bytes:
-                raise RunError(f"backup payload exceeds total extracted size limit ({max_total_bytes} bytes)")
             names.add(normalised)
             if len(names) > max_files:
                 raise RunError(f"backup payload exceeds member count limit ({max_files})")
@@ -420,8 +451,14 @@ def _extract_payload(payload: Path, staging: Path, manifest: dict[str, Any]) -> 
                         if not chunk:
                             break
                         member_bytes += len(chunk)
+                        actual_total_bytes += len(chunk)
                         if member_bytes > max_member_bytes:
                             raise RunError(f"backup member exceeds size limit at {name!r}")
+                        if actual_total_bytes > max_total_bytes:
+                            raise RunError(
+                                "backup payload exceeds total extracted size limit "
+                                f"({max_total_bytes} bytes)"
+                            )
                         out.write(chunk)
             except OSError as exc:
                 if descriptor >= 0:
@@ -461,6 +498,10 @@ def restore_bundle(  # noqa: C901
     base.mkdir(parents=True, exist_ok=True)
     archived: str | None = None
     with _locked(base / ".init-lock"):
+        if target.is_symlink():
+            raise RunError(f"restore target must not be a symlink: {target}")
+        if (base / ".archive").is_symlink():
+            raise RunError(f"archive directory must not be a symlink: {base / '.archive'}")
         if target.exists() and not force:
             raise RunError(
                 f"run {target_id} already exists; pass --force to archive it before restoring"
@@ -471,10 +512,32 @@ def restore_bundle(  # noqa: C901
             _copy_payload_verified(
                 raw_source.resolve() / PAYLOAD, staged_payload, str(manifest["payload_sha256"])
             )
-            run_staging = staging / "run"
+            run_staging = staging / target_id
             run_staging.mkdir()
             _extract_payload(staged_payload, run_staging, manifest)
             staged_payload.unlink()
+            state_path = run_staging / "state.json"
+            if state_path.is_symlink():
+                raise RunError("restored state.json must not be a symlink")
+            try:
+                restored_state = json.loads(state_path.read_text(encoding="utf-8"))
+            except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+                raise RunError(f"restored state.json is not valid JSON: {exc}") from exc
+            if not isinstance(restored_state, dict):
+                raise RunError("restored state.json must be a JSON object")
+            from .config import validate_against_schema
+
+            try:
+                validate_against_schema(
+                    restored_state, "state.schema.json", "restored state.json"
+                )
+            except ConfigError as exc:
+                raise RunError(f"restored state.json is invalid: {exc}") from exc
+            if str(restored_state.get("run_id") or "") != target_id:
+                raise RunError(
+                    "restored state.json run_id "
+                    f"{restored_state.get('run_id')!r} does not match {target_id!r}"
+                )
             errors = verify_chain(run_staging / "blackbox.jsonl", run_staging / "state.json")
             if errors:
                 raise RunError("restored journal does not verify: " + "; ".join(errors[:3]))
@@ -484,6 +547,8 @@ def restore_bundle(  # noqa: C901
                     base / ".archive" / f"{target_id}-{stamp}-{uuid4().hex[:6]}"
                 )
                 archive.parent.mkdir(parents=True, exist_ok=True)
+                if archive.is_symlink():
+                    raise RunError(f"archive target must not be a symlink: {archive}")
                 if archive.exists():
                     raise RunError(f"archive target already exists: {archive}")
                 shutil.move(str(target), str(archive))

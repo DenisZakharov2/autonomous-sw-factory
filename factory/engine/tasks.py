@@ -21,7 +21,7 @@ from ..state import (
     submit_task,
 )
 from .common import VERIFIER, _model_for, verification_policy
-from .core import _import_plan_state, _prepare_plan, _require_current
+from .core import _import_plan_state, _prepare_plan, _require_current, _require_stage_status
 from .verification import (
     _judged_entries,
     _record_verification_locked,
@@ -32,10 +32,20 @@ from .verification import (
 from .work_order import _task_entries
 
 
+def _require_build_open(state: dict[str, Any], pipeline: dict[str, Any]) -> None:
+    stage = find_stage(pipeline, "s4_build")
+    _require_current(state, pipeline, stage)
+    _require_stage_status(state, stage, {"pending", "in_progress", "review"})
+
+
 def import_plan(run_id: str, *, root: str | Path | None = None) -> list[dict[str, Any]]:
     run_dir = safe_run_dir(run_id, root)
+    pipeline = load_pipeline()
+    stage = find_stage(pipeline, "s4_build")
     with run_lock(run_dir):
         state = load_state(run_dir)
+        _require_current(state, pipeline, stage)
+        _require_stage_status(state, stage, {"pending", "in_progress", "review"})
         prepared = _prepare_plan(run_dir, state)
         created = _import_plan_state(run_dir, state, prepared)
         # The state is saved even when no task was added: the plan may have
@@ -52,7 +62,7 @@ def task_claim(run_id: str, task_id: str, owner: str, *, root: str | Path | None
     pipeline = load_pipeline()
     with run_lock(run_dir):
         state = load_state(run_dir)
-        _require_current(state, pipeline, find_stage(pipeline, "s4_build"))
+        _require_build_open(state, pipeline)
         claim_task(state, task_id, owner)
         model = _model_for(owner)
         event = record_event(
@@ -73,7 +83,7 @@ def task_submit(run_id: str, task_id: str, role: str, artifacts: list[str], *, r
     pipeline = load_pipeline()
     with run_lock(run_dir):
         state = load_state(run_dir)
-        _require_current(state, pipeline, find_stage(pipeline, "s4_build"))
+        _require_build_open(state, pipeline)
         submit_task(state, task_id, role, artifacts, run_dir=run_dir)
         entries = _task_entries(
             run_dir, state["tasks"][task_id], include_verification=False
@@ -97,7 +107,7 @@ def task_accept(run_id: str, task_id: str, *, root: str | Path | None = None) ->
     with run_lock(run_dir):
         state = load_state(run_dir)
         registry = load_run_artifacts(run_dir, state)
-        _require_current(state, pipeline, find_stage(pipeline, "s4_build"))
+        _require_build_open(state, pipeline)
         task = get_task(state, task_id)
         if task["status"] != "review":
             raise RunError(f"task {task_id} is {task['status']}, cannot accept")
@@ -123,10 +133,12 @@ def task_accept(run_id: str, task_id: str, *, root: str | Path | None = None) ->
                     "submission: the verifier has to look at the current "
                     "artifacts again before the task can be accepted"
                 )
+            entries = _task_entries(run_dir, task)
             _record_verification_locked(
                 run_dir, state, registry, stage_id="s4_build", task_id=task_id,
                 evidence=[f"task {task_id} acceptance"],
             )
+            save_state(run_dir, state)
         else:
             _write_verification(run_dir, task)
         accept_task(state, task_id)
@@ -150,7 +162,7 @@ def task_reject(run_id: str, task_id: str, reason: str, *, root: str | Path | No
     with run_lock(run_dir):
         state = load_state(run_dir)
         registry = load_run_artifacts(run_dir, state)
-        _require_current(state, pipeline, find_stage(pipeline, "s4_build"))
+        _require_build_open(state, pipeline)
         task = get_task(state, task_id)
         # A task that was never submitted, or already accepted, is not
         # something to reject: the transition would be a state the machine
@@ -166,10 +178,12 @@ def task_reject(run_id: str, task_id: str, reason: str, *, root: str | Path | No
                 run_dir, registry, stage_id="s4_build", task_id=task_id
             )
             if not report_errors and verdict == "FAIL":
+                _task_entries(run_dir, task)
                 _record_verification_locked(
                     run_dir, state, registry, stage_id="s4_build", task_id=task_id,
                     evidence=[f"task {task_id} rejected: {reason}"],
                 )
+                save_state(run_dir, state)
             if report_path.is_file():
                 # A rejection is a judgement too.  Recording the bytes it
                 # looked at is what lets `task_accept` tell a fresh report

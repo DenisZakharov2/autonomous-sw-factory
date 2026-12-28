@@ -58,8 +58,8 @@ def test_valid_plugin_roles_merge_into_pipeline(plugins_dir):
     assert "00-orchestrator" in pipeline["modes"]["enterprise"]["roles"]
 
     s4 = find_stage(pipeline, "s4_build")
-    assert "90-helper" in s4["roles"]
-    # Nano has a stage_roles override for s4_build; the merge must reach it.
+    assert "90-helper" not in s4["roles"]
+    # Stage assignments live in each mode's stage_roles, not the global stage.
     assert "90-helper" in effective_roles(pipeline, "nano", s4)
     assert "90-helper" in effective_roles(pipeline, "standard", s4)
 

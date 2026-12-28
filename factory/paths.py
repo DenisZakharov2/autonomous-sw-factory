@@ -155,17 +155,32 @@ def write_bytes_nofollow(  # noqa: C901
 
     This is the single secure write primitive for all host-side writes.
     """
+    if ".." in Path(path).parts:
+        raise JournalError(f"refusing path with '..' components: {path}")
     if not hasattr(os, "O_NOFOLLOW") or not hasattr(os, "O_DIRECTORY"):
-        # Windows: best-effort fallback; the real protection is on Linux.
+        # Windows: reject symlinks in the target and its existing parents and
+        # flush each write to disk before replacing the file.
+        current = Path(path)
+        while True:
+            if current.is_symlink():
+                raise JournalError(f"refusing to write through symlink: {path}")
+            parent = current.parent
+            if parent == current:
+                break
+            current = parent
         path.parent.mkdir(parents=True, exist_ok=True)
         if append:
             with path.open("ab") as f:
                 f.write(data)
+                f.flush()
+                os.fsync(f.fileno())
         else:
             # Write to temp then replace
             tmp = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.{secrets.token_hex(4)}.tmp")
             with tmp.open("wb") as f:
                 f.write(data)
+                f.flush()
+                os.fsync(f.fileno())
             os.replace(tmp, path)
         return
 

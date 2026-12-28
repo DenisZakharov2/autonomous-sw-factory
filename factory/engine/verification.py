@@ -85,7 +85,10 @@ def verification_report(
     path = artifact_path(run_dir, spec, task_id=task_id, stage_id=stage_id)
     if not path.is_file():
         return path, [f"missing artifact: {path}"], None, ""
-    text = path.read_text(encoding="utf-8")
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        return path, [f"{path}: cannot read artifact: {exc}"], None, ""
     errors = validate_markdown(path, list(spec.get("required_sections") or []))
     errors.extend(validate_verification_report(path, require_deterministic_check=task_id is None))
     verdict, verdict_errors = verification_verdict(text)
@@ -451,26 +454,55 @@ def _report_is_current(
         return False
     relative = _relative(run_dir, report_path)
     digest = sha256_file(report_path)
+    from ..pipeline import rework_scope
+
+    pipeline = load_pipeline()
+    reopening = {
+        str(stage["id"])
+        for stage in pipeline["stages"]
+        if str(stage["id"]) != stage_id and stage_id in rework_scope(pipeline, str(stage["id"]))
+    }
     report_seq = producer_seq = 0
     for event in read_events(run_dir / "blackbox.jsonl"):
-        if event.get("event_type") != "ARTIFACT_SUBMIT":
-            continue
-        if str(event.get("stage") or "") != stage_id:
-            continue
-        if task_id is not None and str(event.get("task_id") or "") != task_id:
-            continue
-        # A stage report covers the whole product tree, so a task's submission
-        # invalidates it too; a task report is only about that task.
+        event_type = str(event.get("event_type") or "")
+        event_stage = str(event.get("stage") or "")
+        event_task = event.get("task_id")
         seq = int(event.get("seq") or 0)
-        if str(event.get("role") or "") == VERIFIER:
-            if any(
-                str(item.get("path")) == relative and str(item.get("sha256")) == digest
-                for item in event.get("artifacts") or []
-                if isinstance(item, dict)
+        if event_type == "ARTIFACT_SUBMIT":
+            if event_stage != stage_id:
+                continue
+            if task_id is not None and str(event_task or "") != task_id:
+                continue
+            # A stage report covers the whole product tree, so a task's
+            # submission invalidates it too; a task report is only about
+            # that task.
+            if str(event.get("role") or "") == VERIFIER:
+                if any(
+                    str(item.get("path")) == relative and str(item.get("sha256")) == digest
+                    for item in event.get("artifacts") or []
+                    if isinstance(item, dict)
+                ):
+                    report_seq = max(report_seq, seq)
+            else:
+                producer_seq = max(producer_seq, seq)
+            continue
+        if event_type in {
+            "ARTIFACT_RERECORD",
+            "VETO",
+            "STAGE_RESET",
+            "TASK_RESET",
+            "REWORK",
+        }:
+            concerned = event_stage == stage_id or event_stage in reopening
+            if concerned:
+                producer_seq = max(producer_seq, seq)
+            continue
+        if event_type == "GATE_DECISION":
+            status = str((event.get("verdict") or {}).get("status") or "")
+            if status in {"FAIL", "BLOCKED", "NEEDS_HUMAN"} and (
+                event_stage == stage_id or event_stage in reopening
             ):
-                report_seq = max(report_seq, seq)
-        else:
-            producer_seq = max(producer_seq, seq)
+                producer_seq = max(producer_seq, seq)
     return report_seq > producer_seq
 
 
@@ -483,22 +515,50 @@ def _latest_judgement(
     looked, which is what makes "is this verdict still about the current
     bytes?" answerable from the journal alone.
     """
+    from ..pipeline import rework_scope
+
+    pipeline = load_pipeline()
     for event in reversed(events):
-        if event.get("event_type") not in {"VERIFY", "REWORK", "TASK_RESET", "STAGE_RESET", "VETO"}:
+        event_type = str(event.get("event_type") or "")
+        event_stage = str(event.get("stage") or "")
+        event_task = event.get("task_id")
+        if event_type == "GATE_DECISION":
+            status = str((event.get("verdict") or {}).get("status") or "")
+            if (
+                status in {"FAIL", "BLOCKED", "NEEDS_HUMAN"}
+                and not event_task
+                and stage_id in rework_scope(pipeline, event_stage)
+                and not (stage_id == event_stage and task_id is None)
+            ):
+                return None
+            continue
+        if (
+            event_type in {"STAGE_RESET", "VETO"}
+            and not event_task
+            and (
+                event_stage == stage_id
+                or (
+                    event_type == "VETO"
+                    and stage_id in rework_scope(pipeline, event_stage)
+                )
+            )
+        ):
+            return None
+        if event_type not in {"VERIFY", "REWORK", "TASK_RESET", "STAGE_RESET", "VETO"}:
             continue
         # A reset or veto of the whole stage discards every task verdict on it:
         # nothing judged before it can stand as this task's judgement (ENG-03).
         if (
             task_id is not None
-            and event.get("event_type") in {"STAGE_RESET", "VETO"}
-            and str(event.get("stage") or "") == stage_id
-            and not event.get("task_id")
+            and event_type in {"STAGE_RESET", "VETO"}
+            and event_stage == stage_id
+            and not event_task
         ):
             return None
         if in_verdict_scope(event, stage_id=stage_id, task_id=task_id):
             # A reset or veto discards the verdict it reset: nothing recorded
             # before it can stand as this subject's judgement (ENG-04).
-            if event.get("event_type") in {"STAGE_RESET", "VETO"}:
+            if event_type in {"STAGE_RESET", "VETO"}:
                 return None
             return cast(dict[str, Any], event)
     return None

@@ -42,6 +42,7 @@ from ..state import (
     stage_gate,
 )
 from ..verify import parse_role, verify_run
+from ..verify.core import _binding_errors
 from .common import VERIFIER, _model_for, open_gate_slots, verification_policy
 from .core import (
     _import_plan_state,
@@ -486,6 +487,7 @@ def gate_approve(  # noqa: C901
         prepared_plan = (
             _prepare_plan(run_dir, state) if stage["id"] == "s3_plan" else None
         )
+        entries = _stage_entries(run_dir, stage, pipeline, registry, state)
         if needs_role_verification:
             # The verdict is recorded before the gate decision, so the journal
             # always reads producer → VERIFY → GATE_DECISION.  The verifier
@@ -516,11 +518,18 @@ def gate_approve(  # noqa: C901
                         f"verification report; {VERIFIER} must approve first so the "
                         "PASS is recorded, then a co-approver may countersign it"
                     )
+                binding_errors = _binding_errors(
+                    f"gate {gate_id}", latest, {"artifacts": entries}
+                )
+                if binding_errors:
+                    raise VerificationError(
+                        "gate preconditions failed:\n- "
+                        + "\n- ".join(binding_errors)
+                    )
                 verify_event = latest
             evidence = list(evidence) + [f"VERIFY {verify_event['event_id']}"]
         evidence = list(evidence) + policy_result.evidence
-        entries = _stage_entries(run_dir, stage, pipeline, registry, state)
-       
+        
         # Multi-approver logic
         gate = stage_gate(state, stage)
 
@@ -675,17 +684,16 @@ def gate_reject(  # noqa: RET503
                     )
                 fail_report_path = path
         entries = _stage_entries(run_dir, stage, pipeline, registry, state)
+        # Spend the human token after every precondition passed, immediately
+        # before the journal is written (fail-closed replay protection, ENG-07).
+        if jti is not None:
+            _spend_jti(jti)
         if fail_report_path is not None:
             _record_verification_locked(
                 run_dir, state, registry, stage_id=stage["id"], task_id=None,
                 evidence=evidence or ["gate rejected"],
             )
             save_state(run_dir, state)
-        # Spend the human token after every precondition passed, immediately
-        # before the gate decision is journaled (fail-closed replay
-        # protection, ENG-07).
-        if jti is not None:
-            _spend_jti(jti)
 
         # Add rejection (reject immediately overrides any partial approvals)
         gate["rejections"].append({
@@ -1017,12 +1025,26 @@ def veto(
         if role not in effective_roles(pipeline, state["mode"], stage):
             raise RunError(f"role {role} is not active on {stage_id}")
         budget = load_budget()
-        limit = int(budget["max_veto_retries"])
+        limit = effective_max_attempts(
+            state,
+            min(
+                int(stage.get("max_attempts", budget["default_max_attempts"])),
+                int(budget["max_veto_retries"]),
+            ),
+        )
         state["veto_counters"][stage["id"]] = state["veto_counters"].get(stage["id"], 0) + 1
         count = state["veto_counters"][stage["id"]]
         if count >= limit:
-            state["stage_status"][stage["id"]] = "escalated"
-            action = f"Veto {code} by {role}: limit {limit} reached, escalated to human"
+            exhausted = str(budget.get("on_attempts_exhausted", "escalate"))
+            state["stage_status"][stage["id"]] = (
+                "blocked" if exhausted == "pause" else "escalated"
+            )
+            gate = stage_gate(state, stage)
+            gate["approvals"] = []
+            action = (
+                f"Veto {code} by {role}: limit {limit} reached, "
+                f"{'blocked' if exhausted == 'pause' else 'escalated'} to human"
+            )
         else:
             state["stage_status"][stage["id"]] = "in_progress"
             # Veto returns work to its rework target.  When the target is a

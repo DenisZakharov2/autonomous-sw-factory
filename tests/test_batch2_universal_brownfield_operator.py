@@ -241,7 +241,9 @@ def test_operator_config_rejects_shell_in_verify_commands(tmp_path: Path, monkey
 
 
 def test_credential_proxy_refuses_custom_port_by_default(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.setenv("FACTORY_OPERATOR_CONFIG", str(tmp_path / "absent.yaml"))
+    operator_file = tmp_path / "operator.yaml"
+    operator_file.write_text("{}\n", encoding="utf-8")
+    monkeypatch.setenv("FACTORY_OPERATOR_CONFIG", str(operator_file))
     monkeypatch.setenv("FACTORY_PROXY_UPSTREAM", "https://api.openai.com:8443/v1")
     monkeypatch.setenv("FACTORY_PROXY_MODEL", "gpt-4o")
     monkeypatch.setenv("OPENAI_API_KEY", "sk-test")

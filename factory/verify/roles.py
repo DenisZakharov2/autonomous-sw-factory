@@ -56,8 +56,11 @@ def validate_role_card(path: Path, pipeline: dict[str, Any] | None = None, model
     tiers = set(models["tiers"])
     try:
         fm, body = parse_role(path)
-    except ConfigError as exc:
+    except (ConfigError, OSError, UnicodeDecodeError) as exc:
         return [str(exc)]
+    from ..artifacts import _visible_text
+
+    visible_body = _visible_text(body)
     missing = FRONTMATTER_KEYS - set(fm)
     if missing:
         errors.append(f"{path.name}: missing frontmatter keys {sorted(missing)}")
@@ -85,18 +88,18 @@ def validate_role_card(path: Path, pipeline: dict[str, Any] | None = None, model
         unknown_stages = sorted(set(active) - stages)
         if unknown_stages:
             errors.append(f"{path.name}: unknown active_stages {unknown_stages}")
-    headings = [line for line in body.splitlines() if line.startswith("## ")]
+    headings = [line for line in visible_body.splitlines() if line.startswith("## ")]
     actual = headings[: len(ROLE_SECTIONS)]
     if len(actual) != len(ROLE_SECTIONS) or any(
         not heading.startswith(expected) for heading, expected in zip(actual, ROLE_SECTIONS, strict=False)
     ):
         errors.append(f"{path.name}: the eight required sections are missing or out of order")
     for section in ROLE_SECTIONS:
-        start = body.find(section)
+        start = visible_body.find(section)
         if start < 0:
             continue
-        end = body.find("\n## ", start + len(section))
-        chunk = body[start : end if end >= 0 else len(body)]
+        end = visible_body.find("\n## ", start + len(section))
+        chunk = visible_body[start : end if end >= 0 else len(visible_body)]
         words = len([w for w in chunk.replace("`", " ").split() if any(ch.isalpha() for ch in w)])
         if words < MIN_SECTION_WORDS:
             errors.append(f"{path.name}: section {section!r} is too short ({words} words)")
@@ -123,7 +126,7 @@ def validate_roles() -> list[str]:  # noqa: C901
         errors.extend(validate_role_card(path, pipeline, models))
         try:
             frontmatter, body = parse_role(path)
-        except ConfigError:
+        except (ConfigError, OSError, UnicodeDecodeError):
             continue
         cards[str(frontmatter.get("role_id"))] = set(frontmatter.get("active_stages", []))
         digest = hashlib.sha256(body.encode("utf-8")).hexdigest()

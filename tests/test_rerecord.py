@@ -250,15 +250,9 @@ def test_a_task_artifact_re_record_binds_its_own_record(run):
 
 
 def test_a_file_inside_a_directory_artifact_needs_the_directory_too(run):
-    """The gate binds `product/src/` as a directory hash, so one file is not enough.
-
-    `s4_build` records both the task's files (`TASK_DONE`) and the produced
-    tree (`GATE_DECISION`, path ending in `/`).  Re-recording the file settles
-    the task record; `verify` keeps naming the directory until that record is
-    re-recorded as well.  Both are explicit events, which is the point.
-    """
+    """Re-recording a file inside a recorded directory reconciles its hash too."""
     _append(run / TASK_FILE, "\n# reviewed\n")
-    artifact_rerecord(
+    event = artifact_rerecord(
         "nano-todo",
         path=TASK_FILE,
         role="12-fullstack-developer",
@@ -266,16 +260,9 @@ def test_a_file_inside_a_directory_artifact_needs_the_directory_too(run):
         evidence=["e"],
         root=run.parent,
     )
-    errors = verify_run(run)
-    assert any("product/src/" in error for error in errors), errors
-    artifact_rerecord(
-        "nano-todo",
-        path="product/src/",
-        role="12-fullstack-developer",
-        reason="comment only",
-        evidence=["e"],
-        root=run.parent,
-    )
+    paths = {item["path"] for item in event["artifacts"]}
+    assert TASK_FILE in paths
+    assert "product/src/" in paths
     assert verify_run(run) == []
 
 

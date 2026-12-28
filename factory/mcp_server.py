@@ -119,6 +119,8 @@ def _runs_root(arguments: dict[str, Any], default: str | None) -> str:
     if not isinstance(value, str) or not value.strip():
         raise ValueError("runs_root must be a non-empty string")
     candidate = Path(value).expanduser()
+    if ".." in candidate.parts:
+        raise ValueError("runs_root must not contain '..'")
     if candidate.is_symlink():
         raise ValueError("runs_root must not be a symlink")
     _reject_symlinks_between(allowed_root, candidate)
@@ -356,42 +358,57 @@ def _read_limited_line(stream_in: TextIO) -> tuple[str | None, bool]:  # noqa: C
 
     A `TextIOWrapper.readline(n)` limits characters, so four-byte UTF-8
     input can buffer 4x the limit.  Prefer the underlying binary buffer;
-    pure `StringIO` test streams fall back to a byte-counted chunk loop.
+    pure `StringIO`/`BytesIO` test streams fall back to a byte-counted loop.
     """
     buffer = getattr(stream_in, "buffer", None)
     if buffer is not None and hasattr(buffer, "readline"):
         raw_bytes = buffer.readline(MAX_MESSAGE_BYTES + 1)
         if not raw_bytes:
             return None, False
-        oversized = len(raw_bytes) > MAX_MESSAGE_BYTES
-        if oversized and not raw_bytes.endswith(b"\n"):
-            while True:
-                chunk = buffer.readline(MAX_MESSAGE_BYTES + 1)
-                if not chunk or chunk.endswith(b"\n"):
-                    break
-        if oversized:
-            return "", True
-        return raw_bytes.decode("utf-8", errors="replace"), False
-    chunks: list[str] = []
+        if raw_bytes.endswith(b"\n"):
+            return raw_bytes.decode("utf-8"), False
+        if len(raw_bytes) <= MAX_MESSAGE_BYTES:
+            return raw_bytes.decode("utf-8"), False
+        while True:
+            chunk = buffer.readline(MAX_MESSAGE_BYTES + 1)
+            if not chunk or chunk.endswith(b"\n"):
+                break
+        return "", True
+    chunks: list[Any] = []
     total = 0
     while True:
         chunk = stream_in.readline(65536)
         if not chunk:
             break
         chunks.append(chunk)
-        total += len(chunk.encode("utf-8"))
-        if chunk.endswith("\n"):
+        if isinstance(chunk, bytes):
+            total += len(chunk)
+            terminator = b"\n"
+        else:
+            total += len(chunk.encode("utf-8"))
+            terminator = "\n"
+        if chunk.endswith(terminator):
             break
-        if total > MAX_MESSAGE_BYTES:
+        if total > MAX_MESSAGE_BYTES + 1:
             while True:
                 rest = stream_in.readline(65536)
-                if not rest or rest.endswith("\n"):
+                if not rest:
+                    break
+                terminator_rest = b"\n" if isinstance(rest, bytes) else "\n"
+                if rest.endswith(terminator_rest):
                     break
             return "", True
     if not chunks:
         return None, False
+    if isinstance(chunks[0], bytes):
+        data = b"".join(chunks)
+        content = data[:-1] if data.endswith(b"\n") else data
+        if len(content) > MAX_MESSAGE_BYTES:
+            return "", True
+        return data.decode("utf-8"), False
     text = "".join(chunks)
-    if len(text.encode("utf-8")) > MAX_MESSAGE_BYTES:
+    content_text = text[:-1] if text.endswith("\n") else text
+    if len(content_text.encode("utf-8")) > MAX_MESSAGE_BYTES:
         return "", True
     return text, False
 
@@ -399,7 +416,15 @@ def _read_limited_line(stream_in: TextIO) -> tuple[str | None, bool]:  # noqa: C
 def serve(stream_in: TextIO, stream_out: TextIO, *, runs_root: str | None = None) -> None:
     """Read newline-delimited JSON-RPC messages until EOF; never die on bad input."""
     while True:
-        raw, oversized = _read_limited_line(stream_in)
+        try:
+            raw, oversized = _read_limited_line(stream_in)
+        except UnicodeDecodeError as exc:
+            response = _error_response(
+                None, -32700, f"Parse error: invalid UTF-8: {exc.reason}"
+            )
+            stream_out.write(json.dumps(response, ensure_ascii=False) + "\n")
+            stream_out.flush()
+            continue
         if raw is None:
             break
         if not oversized and len(raw.encode("utf-8")) > MAX_MESSAGE_BYTES:

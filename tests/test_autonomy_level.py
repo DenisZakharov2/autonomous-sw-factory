@@ -39,6 +39,21 @@ PLAN = (
 
 
 def _plan_run(run: Path) -> None:
+    from factory.config import load_pipeline
+    from factory.state import load_state, save_state
+
+    pipeline = load_pipeline()
+    order = {stage["id"]: stage["order"] for stage in pipeline["stages"]}
+    state = load_state(run)
+    for stage in pipeline["stages"]:
+        if stage["order"] < order["s4_build"]:
+            state["stage_status"][stage["id"]] = "accepted"
+            state["gate_status"][stage["gate"]["id"]]["status"] = "approved"
+    state["restore_drill_passed"] = True
+    state["human_spec_approved"] = True
+    state["stage_status"]["s4_build"] = "in_progress"
+    state["current_stage"] = "s4_build"
+    save_state(run, state)
     (run / "artifacts" / "plan.md").write_text(PLAN, encoding="utf-8")
     import_plan(run.name, root=run.parent)
 

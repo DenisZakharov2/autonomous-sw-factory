@@ -17,7 +17,7 @@ from typing import Any
 
 from .artifacts import _acceptance_rows, _row_has_req, artifact_path, extract_req_ids, plan_rows
 from .config import load_json, load_run_artifacts, validate_instance
-from .errors import RunError
+from .errors import ConfigError, RunError
 
 RS_FN_RE = re.compile(
     r"^[ \t]*(?:pub(?:\([^)]*\))?[ \t]+)?(?:async[ \t]+)?fn[ \t]+([A-Za-z_]\w*)[ \t]*[<(]",
@@ -45,6 +45,13 @@ _CODE_TOKEN_RE = re.compile(
     r"|/\*.*?\*/",
     re.DOTALL,
 )
+_RUST_CODE_TOKEN_RE = re.compile(
+    r'"(?:\\.|[^"\\\n])*"'
+    r"|'(?:\\.|[^'\\\n])'"
+    r"|//[^\n]*"
+    r"|/\*.*?\*/",
+    re.DOTALL,
+)
 
 
 def _python_symbols(text: str) -> set[str]:
@@ -52,8 +59,7 @@ def _python_symbols(text: str) -> set[str]:
     try:
         tree = ast.parse(text)
     except SyntaxError:
-        # Fall back to regex if parsing fails
-        return set(PY_DEF_RE.findall(text)) | set(PY_CLASS_RE.findall(text))
+        return set()
     symbols: set[str] = set()
     for node in ast.walk(tree):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
@@ -195,21 +201,22 @@ def _balanced_attribute(lines: list[str], start: int, end: int) -> bool:
     return depth == 0
 
 
-def _strip_c_comments(text: str) -> str:
+def _strip_c_comments(text: str, *, rust: bool = False) -> str:
     def replace(match: re.Match[str]) -> str:
         token = match.group(0)
         if token.startswith(("//", "/*")):
             return "\n" * token.count("\n")
         return token
 
-    return _CODE_TOKEN_RE.sub(replace, text)
+    pattern = _RUST_CODE_TOKEN_RE if rust else _CODE_TOKEN_RE
+    return pattern.sub(replace, text)
 
 
 def _symbol_declared(text: str, symbol: str, suffix: str) -> bool:
     if suffix in {".py", ".pyi"}:
         return symbol in _python_symbols(text)
     if suffix == ".rs":
-        cleaned = _strip_c_comments(text)
+        cleaned = _strip_c_comments(text, rust=True)
         for match in RS_FN_RE.finditer(cleaned):
             if match.group(1) == symbol and _rust_test_attribute(cleaned, match.start()):
                 return True
@@ -228,7 +235,7 @@ def _symbol_declared(text: str, symbol: str, suffix: str) -> bool:
     return re.search(rf"\b{re.escape(symbol)}\b", _strip_c_comments(text)) is not None
 
 
-def _test_problem(
+def _test_problem(  # noqa: C901
     run_dir: Path, reference: str, cache: dict[Path, str | None] | None = None
 ) -> str | None:
     """Why this reference does not resolve, or None when it does.
@@ -240,7 +247,7 @@ def _test_problem(
     (`Class::method`, `tests::name`) are not matched: for Rust it is enough
     that the module exists, and Python nesting is not required.
     """
-    file_part, _, rest = reference.partition("::")
+    file_part, separator, rest = reference.partition("::")
     candidate = _reference_path(run_dir, file_part)
     if candidate is None:
         return f"test path escapes the run: {file_part or reference}"
@@ -248,7 +255,32 @@ def _test_problem(
         return f"test path is a symlink: {file_part}"
     if not candidate.is_file():
         return f"test file does not exist: {file_part}"
-    segments = [segment.strip() for segment in rest.split("::") if segment.strip()]
+    run_root = Path(os.path.normpath(str(run_dir)))
+    try:
+        relative = candidate.relative_to(run_root)
+    except ValueError:
+        return f"test path escapes the run: {file_part or reference}"
+    if relative.parts == ("state.json",) or relative.parts == ("blackbox.jsonl",) or (
+        relative.parts and relative.parts[0] == "artifacts"
+    ):
+        return f"test path is control-plane, not product code: {file_part}"
+    try:
+        roots = _code_roots(run_dir)
+    except (RunError, ConfigError) as exc:
+        return f"cannot resolve product code roots: {exc}"
+    candidate_real = Path(os.path.realpath(candidate))
+    root_real = [Path(os.path.realpath(root)) for root in roots]
+    if not any(
+        candidate_real == root or root in candidate_real.parents for root in root_real
+    ):
+        return f"test path is outside the product code roots: {file_part}"
+    if separator:
+        raw_segments = [segment.strip() for segment in rest.split("::")]
+        if not raw_segments or any(not segment for segment in raw_segments):
+            return f"test name is empty: {reference}"
+        segments = raw_segments
+    else:
+        segments = []
     if not segments:
         return None
     symbol = re.split(r"[\[(]", segments[-1], maxsplit=1)[0].strip()
@@ -303,7 +335,14 @@ def build_matrix(run_dir: Path) -> dict[str, Any]:
         for root in _code_roots(run_dir)
     )
     acceptance = run_dir / "artifacts" / "acceptance.md"
-    acceptance_rows = _acceptance_rows(acceptance.read_text(encoding="utf-8")) if acceptance.exists() else []
+    acceptance_exists = acceptance.exists()
+    acceptance_text = ""
+    if acceptance_exists:
+        try:
+            acceptance_text = acceptance.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            acceptance_text = ""
+    acceptance_rows = _acceptance_rows(acceptance_text) if acceptance_exists else []
     read_cache: dict[Path, str | None] = {}
     rows = []
     for req in reqs:
@@ -318,7 +357,7 @@ def build_matrix(run_dir: Path) -> dict[str, Any]:
         ]
         tests_ok = bool(tests) and tests_present and not test_problems
         acceptance_ok = bool(item.get("acceptance"))
-        if acceptance_rows:
+        if acceptance_exists:
             acceptance_ok = acceptance_ok and any(
                 _row_has_req(row, req)
                 and bool(row)

@@ -293,6 +293,13 @@ def _check_semantics(  # noqa: C901
             raise JournalError("VERIFY must use verdict PASS or FAIL")
         if not evidence:
             raise JournalError("VERIFY requires at least one evidence reference")
+    if event_type == "RISK_ACCEPTANCE":
+        if verdict != "ACCEPTED_RISK":
+            raise JournalError("RISK_ACCEPTANCE must use ACCEPTED_RISK")
+        if not str(verified_by).startswith("human:"):
+            raise JournalError("RISK_ACCEPTANCE must be signed by a human:<id> approver")
+        if not evidence:
+            raise JournalError("RISK_ACCEPTANCE requires at least one evidence reference")
     if verdict == "PARTIAL":
         # A partial approval is a gate bookkeeping fact (one of N required
         # approvers said yes), never a verdict about artifacts: it may only
@@ -514,6 +521,10 @@ def append_event(
 
 def verify_chain(log_path: Path, state_path: Path | None = None) -> list[str]:  # noqa: C901
     errors: list[str] = []
+    if log_path.is_symlink():
+        return [f"journal must not be a symlink: {log_path}"]
+    if state_path is not None and state_path.is_symlink():
+        return [f"state.json must not be a symlink: {state_path}"]
     if not log_path.exists():
         return [f"journal not found: {log_path}"]
     try:
@@ -524,6 +535,13 @@ def verify_chain(log_path: Path, state_path: Path | None = None) -> list[str]:  
         return ["journal is empty: an empty journal cannot prove anything"]
     prev_hash = GENESIS_PREV_HASH
     run_id = events[0].get("run_id")
+    directory_run_id = log_path.parent.name
+    if run_id != directory_run_id:
+        errors.append(
+            f"journal run_id {run_id!r} does not match run directory {directory_run_id!r}"
+        )
+    if events[0].get("event_type") != "INIT":
+        errors.append("journal must start with an INIT event")
     for index, event in enumerate(events, 1):
         label = f"line {index}"
         try:
@@ -572,12 +590,16 @@ def verify_chain(log_path: Path, state_path: Path | None = None) -> list[str]:  
         try:
             state = json.loads(state_path.read_text(encoding="utf-8"))
             state_loaded = True
-        except json.JSONDecodeError as exc:
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
             errors.append(f"state.json: invalid JSON: {exc}")
         if state_loaded:
             if not isinstance(state, dict):
                 errors.append("state.json: must be a JSON object")
             else:
+                if state.get("run_id") != run_id:
+                    errors.append(
+                        f"state.json: run_id {state.get('run_id')!r} does not match journal {run_id!r}"
+                    )
                 if state.get("last_event_hash") != prev_hash:
                     errors.append("state.json: last_event_hash does not match the journal head")
                 if state.get("event_count") != len(events):

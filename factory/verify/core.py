@@ -33,6 +33,10 @@ def _binding_errors(
         if isinstance(item, dict) and item.get("path")
     }
     errors: list[str] = []
+    if verified and not decided:
+        errors.append(
+            f"{label}: the decision names no artifacts covered by the verdict"
+        )
     for path, decided_hash in decided.items():
         if path not in verified:
             errors.append(
@@ -100,6 +104,19 @@ def verification_policy_errors(  # noqa: C901
             judgements[subject] = event
         if event_type == "VERIFY":
             verdicts[subject] = (verdict, event)
+            continue
+        if event_type in {"ARTIFACT_SUBMIT", "ARTIFACT_RERECORD"} and (
+            event_type == "ARTIFACT_RERECORD"
+            or str(event.get("role") or "") != "02-independent-verifier"
+        ):
+            # New producer bytes (or a re-recorded artifact) supersede every
+            # verdict about that subject; a stale PASS must not satisfy a
+            # later TASK_DONE or gate decision.
+            for subj in list(verdicts):
+                if subj[0] != stage:
+                    continue
+                if task is None or subj[1] is None or subj[1] == task:
+                    verdicts.pop(subj, None)
             continue
         if event_type in {"STAGE_RESET", "VETO"}:
             # A stage reset or veto discards the judged work itself.  A risk
@@ -352,6 +369,8 @@ def _executor_boundary_errors() -> list[str]:
         ]
     # Verify root-helper hash matches the current source
     try:
+        if HELPER_PATH.is_symlink():
+            return [f"root-helper must not be a symlink: {HELPER_PATH}"]
         if HELPER_PATH.is_file():
             try:
                 expected = render_helper_script().encode("utf-8")
@@ -405,7 +424,7 @@ def _sandbox_boundary_warnings() -> list[str]:
     return []
 
 
-def _run_root_acl_warnings() -> list[str]:
+def _run_root_acl_warnings() -> list[str]:  # noqa: C901
     """Корень прогона: там лежит control plane, и права на каталог — это
     права удалить его содержимое.
 
@@ -448,11 +467,18 @@ def _run_root_acl_warnings() -> list[str]:
             if not raw:
                 continue
             fields = raw.split(":")
-            is_default = len(fields) == 4 and fields[0] == "default" and fields[1] in {"user", "group"} and bool(fields[2])
-            is_named_user = len(fields) == 3 and fields[0] == "user" and bool(fields[1])
-            if not (is_default or is_named_user):
+            if len(fields) == 4 and fields[0] == "default":
+                kind, name, perms = fields[1], fields[2], fields[3]
+                is_default = True
+            elif len(fields) == 3:
+                kind, name, perms = fields[0], fields[1], fields[2]
+                is_default = False
+            else:
                 continue
-            perms = fields[-1]
+            if kind not in {"user", "group"} or not name:
+                continue
+            if len(perms) != 3 or any(ch not in "rwx-" for ch in perms):
+                continue
             if "w" not in perms:
                 continue
             where = "default-ACL" if is_default else "ACL"

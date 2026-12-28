@@ -29,6 +29,7 @@ PLAN = (
 
 
 def _plan_run(run):
+    _advance_to(run, "s4_build")
     (run / "artifacts" / "plan.md").write_text(PLAN, encoding="utf-8")
     import_plan(run.name, root=run.parent)
 

@@ -126,10 +126,19 @@ def _within(path: Path, parent: Path) -> bool:
     return resolved == root or root in resolved.parents
 
 
-def _reject_symlink(path: Path) -> None:
-    """A path is symlink-free when its resolved form equals its absolute form."""
-    if path.is_symlink() or path.resolve() != Path(os.path.abspath(path)):
-        raise RunError(f"symlink artifacts are forbidden: {path}")
+def _reject_symlink_chain(root: Path, candidate: Path) -> None:
+    """Refuse any symlink component below the trusted anchor `root`."""
+    anchor = Path(os.path.abspath(root))
+    target = Path(os.path.abspath(candidate))
+    try:
+        relative = target.relative_to(anchor)
+    except ValueError as exc:
+        raise RunError(f"path escapes {anchor}: {candidate}") from exc
+    probe = anchor
+    for part in relative.parts:
+        probe = probe / part
+        if probe.is_symlink():
+            raise RunError(f"symlink artifacts are forbidden: {probe}")
 
 
 def artifact_path(
@@ -141,13 +150,19 @@ def artifact_path(
 ) -> Path:
     path = str(spec["path"])
     if spec.get("root"):
-        resolved = (project_root() / path).resolve()
-        if not _within(resolved, project_root()):
+        anchor = project_root().resolve()
+        candidate = anchor / path
+        _reject_symlink_chain(anchor, candidate)
+        resolved = candidate.resolve()
+        if not _within(resolved, anchor):
             raise RunError(f"root artifact escapes project root: {resolved}")
         return resolved
     path = substitute_path(path, task_id=task_id, stage_id=stage_id)
-    resolved = (run_dir / path).resolve()
-    if not _within(resolved, run_dir):
+    anchor = run_dir.resolve()
+    candidate = anchor / path
+    _reject_symlink_chain(anchor, candidate)
+    resolved = candidate.resolve()
+    if not _within(resolved, anchor):
         raise RunError(f"artifact escapes the run directory: {resolved}")
     return resolved
 
@@ -171,14 +186,17 @@ def resolve_recorded_path(
         raise RunError(f"refusing recorded artifact path outside the run: {recorded}")
     roots = {str(item).replace("\\", "/") for item in root_paths}
     if normalised in roots:
-        project_candidate = project_root() / normalised
-        _reject_symlink(project_candidate)
+        anchor = project_root().resolve()
+        project_candidate = anchor / normalised
+        _reject_symlink_chain(anchor, project_candidate)
         resolved = project_candidate.resolve()
-        if not _within(resolved, project_root()):
+        if not _within(resolved, anchor):
             raise RunError(f"root artifact escapes project root: {recorded}")
         return resolved
     run_dir = run_dir.resolve()
-    local = (run_dir / Path(normalised)).resolve()
+    candidate = run_dir / Path(normalised)
+    _reject_symlink_chain(run_dir, candidate)
+    local = candidate.resolve()
     if not _within(local, run_dir):
         raise RunError(f"refusing recorded path outside {run_dir}: {recorded}")
     return local
@@ -202,12 +220,16 @@ def _sha256_file(path: Path) -> str:
 
 def sha256_dir(path: Path) -> str:
     """Deterministic directory hash: sorted relative paths plus file hashes."""
+    if path.is_symlink():
+        raise ConfigError(f"symlink artifacts are forbidden: {path}")
     digest = hashlib.sha256()
-    files = sorted(
-        item
-        for item in path.rglob("*")
-        if item.is_file() and not item.is_symlink() and "__pycache__" not in item.parts
-    )
+    files: list[Path] = []
+    for item in path.rglob("*"):
+        if item.is_symlink():
+            raise ConfigError(f"symlink artifacts are forbidden: {item}")
+        if item.is_file() and "__pycache__" not in item.parts:
+            files.append(item)
+    files.sort()
     if not files:
         raise ConfigError(f"directory artifact is empty: {path}")
     for item in files:
@@ -232,35 +254,41 @@ def collect_artifact_entries(  # noqa: C901
     refused so a submission cannot escape its sandbox.
     """
     run_dir = run_dir.resolve()
+    project_anchor = project_root().resolve()
     roots = {str(item).replace("\\", "/") for item in root_paths}
     entries: list[dict[str, Any]] = []
     for item in items:
         raw = str(item)
         raw_path = Path(raw)
-        if not raw_path.is_absolute():
-            raw_path = run_dir / raw
-        _reject_symlink(raw_path)
-
-        candidate = raw_path.resolve()
-        is_root = False
         normalised = raw.replace("\\", "/")
-        if not Path(raw).is_absolute() and normalised in roots:
-            # The declaration wins over a run-local copy of a root artifact.
-            # Check the symlink chain BEFORE resolve(): after resolve() the
-            # link is gone and the check is a no-op.
-            root_candidate = project_root() / normalised
-            _reject_symlink(root_candidate)
-            candidate = root_candidate.resolve()
-            is_root = True
+        is_root = False
+        if not raw_path.is_absolute():
+            if normalised in roots:
+                # The declaration wins over a run-local copy of a root artifact.
+                is_root = True
+                anchor = project_anchor
+                raw_path = project_anchor / normalised
+            else:
+                anchor = run_dir
+                raw_path = run_dir / raw
+        else:
+            try:
+                raw_path.relative_to(project_anchor)
+                anchor = project_anchor
+                is_root = True
+            except ValueError:
+                anchor = run_dir
+        _reject_symlink_chain(anchor, raw_path)
+        candidate = raw_path.resolve()
         if Path(raw).is_absolute() and not _within(candidate, run_dir):
             for root in roots:
-                if candidate == (project_root() / root).resolve():
+                if candidate == (project_anchor / root).resolve():
                     is_root = True
                     break
         if not is_root and not _within(candidate, run_dir):
             raise RunError(f"refusing path outside {run_dir}: {candidate}")
-        if is_root and not _within(candidate, project_root()):
-            raise RunError(f"refusing path outside {project_root()}: {candidate}")
+        if is_root and not _within(candidate, project_anchor):
+            raise RunError(f"refusing path outside {project_anchor}: {candidate}")
         if not candidate.exists():
             raise RunError(f"artifact does not exist: {candidate}")
         if candidate.is_dir():
@@ -306,32 +334,53 @@ def check_sections(text: str, required: list[str]) -> list[str]:
     return missing
 
 
-def _visible_text(text: str) -> str:
+def _masked_lines(text: str) -> list[str]:
+    """Lines with fenced code blocks replaced by empty lines."""
     lines: list[str] = []
-    fenced = False
+    fence: str | None = None
     for line in text.splitlines():
-        if line.strip().startswith("```"):
-            fenced = not fenced
+        stripped = line.strip()
+        if stripped.startswith(("```", "~~~")):
+            marker = stripped[:3]
+            if fence is None:
+                fence = marker
+            elif marker == fence:
+                fence = None
             lines.append("")
             continue
-        lines.append("" if fenced else line)
-    return "\n".join(lines)
+        lines.append("" if fence is not None else line)
+    return lines
+
+
+def _visible_text(text: str) -> str:
+    return "\n".join(_masked_lines(text))
 
 
 def _section_body(text: str, section: str) -> str:
     lines = text.splitlines()
+    visible = _masked_lines(text)
     start = None
-    fenced = False
-    for index, line in enumerate(lines):
-        if line.strip().startswith("```"):
-            fenced = not fenced
+    for index, line in enumerate(visible):
+        if start is None:
+            if line.strip() == section:
+                start = index + 1
             continue
-        if not fenced and line.strip() == section:
-            start = index + 1
-            continue
-        if start is not None and not fenced and line.startswith("## "):
+        if line.startswith("## "):
             return "\n".join(lines[start:index])
     return "\n".join(lines[start:]) if start is not None else ""
+
+
+def _check_heading_blocks(body: str) -> list[tuple[str, str]]:
+    lines = body.splitlines()
+    visible = _masked_lines(body)
+    indices = [
+        index for index, line in enumerate(visible) if CHECK_HEADING_RE.match(line)
+    ]
+    blocks: list[tuple[str, str]] = []
+    for position, index in enumerate(indices):
+        end = indices[position + 1] if position + 1 < len(indices) else len(lines)
+        blocks.append((lines[index].strip(), "\n".join(lines[index + 1 : end])))
+    return blocks
 
 
 def validate_markdown(path: Path, required_sections: list[str]) -> list[str]:
@@ -339,7 +388,10 @@ def validate_markdown(path: Path, required_sections: list[str]) -> list[str]:
         return [f"missing artifact: {path}"]
     if not path.is_file():
         return [f"artifact is not a file: {path}"]
-    text = path.read_text(encoding="utf-8")
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        return [f"{path}: cannot read artifact: {exc}"]
     errors = [f"{path}: missing section {section!r}" for section in check_sections(text, required_sections)]
     if not text.strip():
         errors.append(f"{path}: artifact is empty")
@@ -357,12 +409,7 @@ def validate_markdown(path: Path, required_sections: list[str]) -> list[str]:
 def _check_blocks(text: str) -> list[str]:
     """Bodies of `### Проверка N` blocks inside `## 2. Проверки`."""
     body = _section_body(text, CHECKS_SECTION)
-    matches = list(CHECK_HEADING_RE.finditer(body))
-    blocks = []
-    for index, match in enumerate(matches):
-        end = matches[index + 1].start() if index + 1 < len(matches) else len(body)
-        blocks.append(body[match.end() : end])
-    return blocks
+    return [block for _heading, block in _check_heading_blocks(body)]
 
 
 def _field_value(block: str, name: str) -> tuple[bool, str]:
@@ -419,19 +466,19 @@ def verification_checks(path: Path) -> list[VerificationCheck]:
     """The report's checks, parsed for replay and for validation."""
     if not path.is_file():
         return []
-    text = path.read_text(encoding="utf-8")
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return []
     body = _section_body(text, CHECKS_SECTION)
-    matches = list(CHECK_HEADING_RE.finditer(body))
     checks: list[VerificationCheck] = []
-    for index, match in enumerate(matches):
-        end = matches[index + 1].start() if index + 1 < len(matches) else len(body)
-        block = body[match.end() : end]
+    for number, (heading, block) in enumerate(_check_heading_blocks(body), 1):
         command_found, command = _field_value(block, "Команда")
         output_found, output = _field_value(block, "Вывод")
         checks.append(
             VerificationCheck(
-                number=index + 1,
-                heading=match.group(0).strip(),
+                number=number,
+                heading=heading,
                 command=command if command_found and command else None,
                 exit_code=_parse_exit_code(block),
                 output=output if output_found and output else None,
@@ -446,12 +493,12 @@ def verification_verdict(text: str) -> tuple[str | None, list[str]]:
     A template still carrying the `PASS | FAIL` choice is not a decision: it
     is the place where one belongs.
     """
-    body = _section_body(text, VERDICT_SECTION)
-    if not body.strip():
+    visible = _visible_text(_section_body(text, VERDICT_SECTION))
+    if not visible.strip():
         return None, [f"missing section {VERDICT_SECTION!r}"]
-    if VERDICT_CHOICE_RE.search(body):
+    if VERDICT_CHOICE_RE.search(visible):
         return None, ["verdict is unresolved: the report still contains the 'PASS | FAIL' choice"]
-    found = {match.group(1) for match in VERDICT_LINE_RE.finditer(body)}
+    found = {match.group(1) for match in VERDICT_LINE_RE.finditer(visible)}
     if not found:
         return None, ["verdict is missing: expected a line 'Вердикт: PASS' or 'Вердикт: FAIL'"]
     if len(found) > 1:
@@ -464,7 +511,8 @@ REASON_LINE_RE = re.compile(r"^\s*[-*]\s*Причина\s*:\s*(.+)$", re.MULTILI
 
 def verification_reason(text: str) -> str:
     """The verifier's stated reason, for the journal evidence of a FAIL."""
-    match = REASON_LINE_RE.search(_section_body(text, VERDICT_SECTION))
+    visible = _visible_text(_section_body(text, VERDICT_SECTION))
+    match = REASON_LINE_RE.search(visible)
     if match is None:
         return ""
     return match.group(1).strip().strip("`").strip()
@@ -483,7 +531,10 @@ def validate_verification_report(
         return [f"missing artifact: {path}"]
     if not path.is_file():
         return [f"artifact is not a file: {path}"]
-    text = path.read_text(encoding="utf-8")
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        return [f"{path}: cannot read artifact: {exc}"]
     errors: list[str] = []
     blocks = _check_blocks(text)
     if len(blocks) < REPORT_CHECKS_MIN:
@@ -523,7 +574,7 @@ def validate_json_artifact(path: Path, schema_name: str) -> list[str]:
         return [f"missing artifact: {path}"]
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-    except json.JSONDecodeError as exc:
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
         return [f"{path}: invalid JSON: {exc}"]
     try:
         schema = load_json(Path(__file__).resolve().parent / "schemas" / schema_name)
@@ -546,7 +597,7 @@ def validate_sbom(path: Path) -> list[str]:
         return [f"missing artifact: {path}"]
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-    except json.JSONDecodeError as exc:
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
         return [f"{path}: invalid JSON: {exc}"]
     if not isinstance(data, dict):
         return [f"{path}: SBOM must be a JSON object"]
@@ -653,12 +704,17 @@ def _trace_link_errors(run_dir: Path, requirements: dict[str, Any]) -> list[str]
             if isinstance(parsed_state, dict):
                 state_data = parsed_state
             state_tasks = set(state_data.get("tasks") or {})
-        except json.JSONDecodeError:
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
             state_tasks = set()
     from .config import load_run_artifacts
 
     acceptance = run_dir / "artifacts" / "acceptance.md"
-    acceptance_text = acceptance.read_text(encoding="utf-8") if acceptance.exists() else ""
+    acceptance_text = ""
+    if acceptance.exists():
+        try:
+            acceptance_text = acceptance.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            acceptance_text = ""
     stage_status = state_data.get("stage_status")
     if not isinstance(stage_status, dict):
         stage_status = {}
@@ -691,19 +747,13 @@ def _trace_link_errors(run_dir: Path, requirements: dict[str, Any]) -> list[str]
             if (plan_ids or state_tasks) and task not in state_tasks and task not in plan_ids:
                 errors.append(f"traceability {req}: task {task} does not exist")
         if tests_exist:
-            from .trace import _has_symlink, _reference_path
+            from .trace import _test_problem
 
+            read_cache: dict[Path, str | None] = {}
             for reference in item.get("tests", []):
-                file_part = str(reference).split("::", 1)[0]
-                if not file_part:
-                    continue
-                candidate = _reference_path(run_dir, file_part)
-                if candidate is None:
-                    errors.append(f"traceability {req}: test path escapes the run: {file_part}")
-                elif _has_symlink(candidate, run_dir):
-                    errors.append(f"traceability {req}: test path is a symlink: {file_part}")
-                elif not candidate.is_file():
-                    errors.append(f"traceability {req}: test file does not exist: {file_part}")
+                problem = _test_problem(run_dir, str(reference), read_cache)
+                if problem:
+                    errors.append(f"traceability {req}: {problem}")
         if acceptance_rows:
             covered = any(
                 _row_has_req(row, req)
@@ -721,8 +771,12 @@ def plan_rows(run_dir: Path) -> list[list[str]]:
     plan = run_dir / "artifacts" / "plan.md"
     if not plan.exists():
         return []
+    try:
+        plan_text = plan.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return []
     rows: list[list[str]] = []
-    for line in plan.read_text(encoding="utf-8").splitlines():
+    for line in plan_text.splitlines():
         if not line.strip().startswith("|") or "TASK-" not in line:
             continue
         cells = [cell.strip().strip("`") for cell in line.strip().strip("|").split("|")]
@@ -780,12 +834,17 @@ def validate_plan(run_dir: Path) -> list[str]:
         return ["plan.md is missing"]
     if not spec.exists():
         return ["spec.md is missing"]
-    reqs = extract_req_ids(spec.read_text(encoding="utf-8"))
+    try:
+        spec_text = spec.read_text(encoding="utf-8")
+        plan_text = plan.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        return [f"cannot read plan or spec: {exc}"]
+    reqs = extract_req_ids(spec_text)
     rows = plan_rows(run_dir)
     covered = (
         set().union(*(extract_req_ids(cells[2]) for cells in rows))
         if rows
-        else extract_req_ids(plan.read_text(encoding="utf-8"))
+        else extract_req_ids(plan_text)
     )
     errors = [f"plan.md does not cover {req}" for req in sorted(reqs - covered)]
     for cells in rows:
@@ -821,8 +880,13 @@ def validate_acceptance(run_dir: Path) -> list[str]:
     spec = run_dir / "artifacts" / "spec.md"
     if not acceptance.exists():
         return ["acceptance.md is missing"]
-    reqs = extract_req_ids(spec.read_text(encoding="utf-8")) if spec.exists() else set()
-    text = acceptance.read_text(encoding="utf-8")
+    try:
+        reqs = (
+            extract_req_ids(spec.read_text(encoding="utf-8")) if spec.exists() else set()
+        )
+        text = acceptance.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        return [f"cannot read acceptance or spec: {exc}"]
     errors: list[str] = []
     if re.search(r"\[ТРЕБУЕТ ПРОВЕРКИ\]", text):
         errors.append("acceptance.md contains a [ТРЕБУЕТ ПРОВЕРКИ] marker")
@@ -1012,9 +1076,19 @@ def validate_stage(  # noqa: C901
             if sbom_path.is_file():
                 errors.extend(validate_sbom(sbom_path))
     if stage["id"] == "s2_architecture":
-        contract = artifact_path(run_dir, {"path": "artifacts/api-contract.md"})
-        if contract.exists() and re.search(r"\b(TODO|FIXME)\b", contract.read_text(encoding="utf-8")):
-            errors.append(f"{contract}: api contract still has TODO/FIXME markers")
+        contract_spec = registry["artifacts"].get("api_contract")
+        if contract_spec:
+            spec = dict(contract_spec)
+            spec["id"] = "api_contract"
+            contract = artifact_path(run_dir, spec, stage_id=stage["id"])
+            if contract.exists():
+                try:
+                    contract_text = contract.read_text(encoding="utf-8")
+                except (OSError, UnicodeDecodeError) as exc:
+                    errors.append(f"{contract}: cannot read api contract: {exc}")
+                else:
+                    if re.search(r"\b(TODO|FIXME)\b", contract_text):
+                        errors.append(f"{contract}: api contract still has TODO/FIXME markers")
     if stage["id"] == "s15_quarantine":
         from .quarantine import verify_lock
 

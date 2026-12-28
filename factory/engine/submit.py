@@ -30,9 +30,11 @@ from ..state import find_stage, load_state, save_state, stage_gate, submit_task
 from .common import VERIFIER, _model_for, verification_policy
 from .core import (
     _declared_artifact_base,
+    _prepare_plan,
     _require_current,
     _require_stage_status,
     _root_paths,
+    _validate_plan_graph,
 )
 from .work_order import _check_stage_artifact_owners, _task_entries
 
@@ -413,10 +415,62 @@ def artifact_rerecord(  # noqa: C901
         validation_errors = _validate_rerecord_target(
             run_dir, target, spec, stage["id"], state["tasks"]
         )
+        if spec.get("id") == "plan":
+            try:
+                prepared_plan = _prepare_plan(run_dir, state)
+                mode_roles = effective_roles(
+                    pipeline, state["mode"], find_stage(pipeline, "s4_build")
+                )
+                parsed_ids = {str(task["task_id"]) for task in prepared_plan}
+                existing_tasks = [
+                    task
+                    for task_id, task in state["tasks"].items()
+                    if str(task_id) not in parsed_ids
+                ]
+                _validate_plan_graph(prepared_plan + existing_tasks, mode_roles)
+            except RunError as exc:
+                validation_errors.append(str(exc))
         if validation_errors:
             raise VerificationError(
                 f"cannot re-record invalid artifact {recorded_path!r}:\n- "
                 + "\n- ".join(validation_errors[:6])
+            )
+        rerecord_entries = [{**entry, "path": recorded_path, "old_sha256": old_hash}]
+        directory_previous: dict[str, dict[str, Any]] = {}
+        for event in events:
+            if event.get("event_type") not in ARTIFACT_RECORDS:
+                continue
+            for item in event.get("artifacts") or []:
+                if not isinstance(item, dict):
+                    continue
+                recorded = str(item.get("path", ""))
+                if not recorded.endswith("/"):
+                    continue
+                try:
+                    dir_target = resolve_recorded_path(run_dir, recorded, root_paths=roots)
+                except RunError:
+                    continue
+                if dir_target.is_dir() and dir_target in target.parents:
+                    directory_previous[recorded] = item
+        for recorded_dir, previous_dir in directory_previous.items():
+            dir_match = _declared_specs_for_path(
+                run_dir,
+                pipeline,
+                registry,
+                state,
+                resolve_recorded_path(run_dir, recorded_dir, root_paths=roots),
+                preferred_stage=previous_stage,
+            )
+            if not any(match[1] == role for match in dir_match):
+                continue
+            dir_entry = collect_artifact_entries(
+                run_dir, [recorded_dir], root_paths=roots
+            )[0]
+            old_dir_hash = str(previous_dir.get("sha256", ""))
+            if old_dir_hash == str(dir_entry["sha256"]):
+                continue
+            rerecord_entries.append(
+                {**dir_entry, "path": recorded_dir, "old_sha256": old_dir_hash}
             )
         if pending_jti is not None:
             from .gates import _spend_jti
@@ -437,7 +491,7 @@ def artifact_rerecord(  # noqa: C901
             ),
             verdict_status="DRAFT",
             verified_by=role,
-            artifacts=[{**entry, "path": recorded_path, "old_sha256": old_hash}],
+            artifacts=rerecord_entries,
             evidence=evidence_list,
             reason=reason,
             model_tier=model["tier"],

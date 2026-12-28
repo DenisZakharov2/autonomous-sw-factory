@@ -64,22 +64,35 @@ def validate_artifact_paths(
 ) -> dict[str, str]:
     if not artifact_paths:
         return {}
+    import posixpath
+
     from .artifacts import unsafe_producer_path
     from .config import load_artifacts
 
+    allowed = {"product_src", "product_tests", "product_docs", "product_readme"}
     known = load_artifacts()["artifacts"]
     cleaned: dict[str, str] = {}
     for key, raw in artifact_paths.items():
         artifact_id = str(key).strip()
-        if artifact_id not in known:
-            raise RunError(f"unknown artifact in artifact_paths: {artifact_id!r}")
+        if artifact_id not in allowed or artifact_id not in known:
+            raise RunError(
+                f"artifact_paths may only remap product artifacts "
+                f"{sorted(allowed)}; got {artifact_id!r}"
+            )
         value = str(raw).strip()
         if not value:
             raise RunError(f"artifact_paths[{artifact_id!r}] must not be empty")
-        reason = unsafe_producer_path(value)
+        if ".." in Path(value).parts:
+            raise RunError(
+                f"artifact_paths[{artifact_id!r}]={value!r} is invalid: path escapes the run"
+            )
+        normalized = posixpath.normpath(value)
+        reason = unsafe_producer_path(normalized)
         if reason is not None:
-            raise RunError(f"artifact_paths[{artifact_id!r}]={value!r} is invalid: {reason}")
-        cleaned[artifact_id] = value
+            raise RunError(
+                f"artifact_paths[{artifact_id!r}]={value!r} is invalid: {reason}"
+            )
+        cleaned[artifact_id] = normalized
     return cleaned
 
 
@@ -278,7 +291,7 @@ def claim_task(state: dict[str, Any], task_id: str, owner: str) -> dict[str, Any
     task = get_task(state, task_id)
     if task["owner"] != owner:
         raise RunError(f"task {task_id} is owned by {task['owner']}, not {owner}")
-    if task["status"] not in {"pending", "blocked"}:
+    if task["status"] != "pending":
         raise RunError(f"task {task_id} is {task['status']}, cannot claim")
     for dep in task["deps"]:
         if dep not in state["tasks"] or state["tasks"][dep]["status"] != "accepted":

@@ -63,7 +63,10 @@ from .verification import (
     verification_report,
 )
 
-APPROVAL_ACTIONS = frozenset({"approve", "reject", "accept-risk", "reset", "task-reset", "quarantine-approve"})
+APPROVAL_ACTIONS = frozenset({
+    "approve", "reject", "accept-risk", "reset", "task-reset",
+    "quarantine-approve", "artifact-rerecord",
+})
 MAX_APPROVAL_TTL_S = 24 * 60 * 60
 DEFAULT_APPROVAL_TTL_S = 15 * 60
 MIN_APPROVAL_KEY_BYTES = 32
@@ -379,6 +382,36 @@ def _reset_gate_cycle(gate: dict[str, Any]) -> None:
     gate["evidence"] = []
 
 
+def _precheck_gate_approval(
+    stage: dict[str, Any], gate: dict[str, Any], approver: str
+) -> None:
+    """Every precondition gate_approve can check before journaling VERIFY.
+
+    A rejection closes the previous decision cycle, so its stale partial
+    approvals do not count: the slot check runs against an empty list.
+    """
+    gate_id = stage["gate"]["id"]
+    _validate_gate_external_webhook(gate)
+    _validate_gate_approval_ttl(gate)
+    if gate["status"] == "approved":
+        raise RunError(f"gate {gate_id} already approved")
+    approvals = [] if gate["status"] == "rejected" else gate["approvals"]
+    if any(a["approver"] == approver for a in approvals):
+        raise RunError(f"{approver} already approved this gate")
+    gate_approvers = [
+        str(a)
+        for a in stage["gate"].get(
+            "approvers", [stage["gate"].get("approver", "human")]
+        )
+    ]
+    open_slots = open_gate_slots(gate_approvers, approvals)
+    if approver in open_slots or (is_human_approver(approver) and "human" in open_slots):
+        return
+    if is_human_approver(approver):
+        raise RunError(f"gate {gate_id} has no free human approval slot for {approver}")
+    raise RunError(f"gate {gate_id} has no free approval slot for {approver}")
+
+
 def gate_approve(  # noqa: C901
     run_id: str,
     *,
@@ -414,14 +447,7 @@ def gate_approve(  # noqa: C901
         # Pre-check gate state before writing any VERIFY event so a failed
         # precondition never leaves blackbox.jsonl ahead of state.json.
         pre_gate = stage_gate(state, stage)
-        _validate_gate_external_webhook(pre_gate)
-        _validate_gate_approval_ttl(pre_gate)
-        if pre_gate["status"] == "approved":
-            raise RunError(f"gate {gate_id} already approved")
-        if pre_gate["status"] != "rejected" and any(
-            a["approver"] == approver for a in pre_gate["approvals"]
-        ):
-            raise RunError(f"{approver} already approved this gate")
+        _precheck_gate_approval(stage, pre_gate, approver)
         needs_role_verification = verification_policy(state) == "role" and (
             stage_declares_verification(registry, stage)
         )
@@ -497,11 +523,6 @@ def gate_approve(  # noqa: C901
        
         # Multi-approver logic
         gate = stage_gate(state, stage)
-        _validate_gate_external_webhook(gate)
-        _validate_gate_approval_ttl(gate)
-        
-        if gate["status"] == "approved":
-            raise RunError(f"gate {gate_id} already approved")
 
         # A rejection closes the decision about the previous artifacts.  The
         # reject reopened the stage for rework; by now `_require_stage_status`
@@ -515,30 +536,6 @@ def gate_approve(  # noqa: C901
             gate["decided_by"] = None
             gate["decided_at"] = None
 
-        # Check for duplicate approval
-        if any(a["approver"] == approver for a in gate["approvals"]):
-            raise RunError(f"{approver} already approved this gate")
-        # Each `approvers` slot decides at most once: a single "human" slot is
-        # consumed by the first human signature, so two different humans cannot
-        # satisfy a mixed gate ["02-independent-verifier", "human"] without its
-        # role approver (ENG-05).  Named human:<id> slots are literal.
-        gate_approvers = [
-            str(a) for a in stage["gate"].get("approvers", [stage["gate"].get("approver", "human")])
-        ]
-        open_slots = open_gate_slots(gate_approvers, gate["approvals"])
-        can_take = approver in open_slots or (
-            is_human_approver(approver) and "human" in open_slots
-        )
-        if not can_take:
-            if is_human_approver(approver):
-                raise RunError(
-                    f"gate {gate_id} has no free human approval slot "
-                    f"for {approver}"
-                )
-            raise RunError(
-                f"gate {gate_id} has no free approval slot for {approver}"
-            )
-        
         # Add approval
         gate["approvals"].append({
             "approver": approver,
@@ -677,17 +674,18 @@ def gate_reject(  # noqa: RET503
                         "submission; re-verify before rejecting"
                     )
                 fail_report_path = path
-        # Spend the human token after every precondition passed, before any
-        # journal or state mutation (fail-closed replay protection, ENG-07).
-        if jti is not None:
-            _spend_jti(jti)
+        entries = _stage_entries(run_dir, stage, pipeline, registry, state)
         if fail_report_path is not None:
             _record_verification_locked(
                 run_dir, state, registry, stage_id=stage["id"], task_id=None,
                 evidence=evidence or ["gate rejected"],
             )
             save_state(run_dir, state)
-        entries = _stage_entries(run_dir, stage, pipeline, registry, state)
+        # Spend the human token after every precondition passed, immediately
+        # before the gate decision is journaled (fail-closed replay
+        # protection, ENG-07).
+        if jti is not None:
+            _spend_jti(jti)
 
         # Add rejection (reject immediately overrides any partial approvals)
         gate["rejections"].append({

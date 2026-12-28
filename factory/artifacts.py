@@ -884,7 +884,7 @@ def acceptance_status(run_dir: Path, run_id: str) -> dict[str, Any]:
         status_text = row[-1] if row else ""
         if re.search(r"\b(PENDING|BLOCKED|FAIL)\b", status_text, re.IGNORECASE):
             mapped = "NOT_MET"
-        elif re.search(r"\bPASS\b", status_text, re.IGNORECASE):
+        elif _status_is_pass(status_text):
             mapped = "MET"
         else:
             mapped = "PARTIAL"
@@ -898,9 +898,7 @@ def acceptance_status(run_dir: Path, run_id: str) -> dict[str, Any]:
         )
     for req in sorted(reqs):
         if not any(
-            _row_has_req(row, req)
-            and re.search(r"\bPASS\b", row[-1] if row else "", re.IGNORECASE)
-            and not re.search(r"\b(FAIL|PENDING|BLOCKED)\b", row[-1] if row else "", re.IGNORECASE)
+            _row_has_req(row, req) and bool(row) and _status_is_pass(row[-1])
             for row in rows
         ):
             blockers.append(f"{req}: no PASS row in the acceptance matrix")

@@ -185,6 +185,8 @@ SECRET_HOME_DIRS = (
     ".vault-token",
     ".password-store",
     ".factory",
+    ".config/factory",
+    ".local/state/factory",
     ".mozilla",
     ".config/google-chrome",
     ".config/chromium",
@@ -240,10 +242,28 @@ def sandbox_capability(network: bool = True) -> tuple[bool, str]:
     if bwrap is None:
         return False, "bubblewrap is not installed"
     true = shutil.which("true") or "/bin/true"
-    argv = [bwrap, "--ro-bind", "/", "/", "--tmpfs", "/tmp"]  # noqa: S108
+    argv = [
+        bwrap,
+        "--die-with-parent",
+        "--unshare-pid",
+        "--unshare-ipc",
+        "--unshare-uts",
+        "--new-session",
+        "--cap-drop",
+        "ALL",
+        "--ro-bind",
+        "/",
+        "/",
+        "--dev",
+        "/dev",
+        "--proc",
+        "/proc",
+        "--tmpfs",
+        "/tmp",  # noqa: S108
+    ]
     if not network:
         argv.append("--unshare-net")
-    argv.extend(["--die-with-parent", true])
+    argv.extend([true])
     try:
         completed = subprocess.run(
             argv,
@@ -296,7 +316,7 @@ def sandbox_env(base: dict[str, str] | None = None) -> dict[str, str]:
 
 
 def _xdg_extra_masks(home: Path) -> list[Path]:
-    """Custom XDG roots (config/data) that differ from the home defaults."""
+    """Custom XDG roots and factory control-plane overrides under `$HOME`."""
     extras: list[Path] = []
     for variable, default_rel in (
         ("XDG_CONFIG_HOME", ".config"),
@@ -313,6 +333,17 @@ def _xdg_extra_masks(home: Path) -> list[Path]:
             pass
         if candidate not in extras:
             extras.append(candidate)
+    home_real = Path(os.path.realpath(home))
+    for variable in ("FACTORY_CHECKPOINT_DIR", "FACTORY_OPERATOR_CONFIG"):
+        raw = os.environ.get(variable, "").strip()
+        if not raw:
+            continue
+        candidate = Path(raw).expanduser()
+        absolute = Path(os.path.abspath(candidate))
+        if not absolute.is_relative_to(home_real):
+            continue
+        if candidate not in extras:
+            extras.append(candidate)
     return extras
 
 
@@ -325,10 +356,11 @@ def home_mask_args(  # noqa: C901
     `/dev/null` (reads as empty, writes are discarded).  `~/.hermes` carries
     both the operator's keys (`config.yaml`, `auth.json`, `.env`) and the
     adapter's own runtime state: only the Hermes adapter asks for its three
-    writable directories to be bound back over the mask (`include_hermes`);
-    other adapters and host replay never create Hermes directories on the
-    operator's home.  A symlink in one of those three is refused: it would
-    carry its target through the mask.
+    writable directories to be overlaid by their own tmpfs inside the masked
+    `~/.hermes` (`include_hermes`); other adapters and host replay never add
+    them.  bwrap creates these mount points inside the fresh tmpfs, so the
+    operator's home is not mutated.  A symlink in one of those three is
+    refused: it would carry its target through the mask.
     """
     home = Path.home() if home is None else home
     args: list[str] = []
@@ -353,13 +385,9 @@ def home_mask_args(  # noqa: C901
                     raise RuntimeFailure(
                         f"refusing to pass a symlinked Hermes adapter directory through: {shared}"
                     )
-                if not shared.is_dir():
-                    try:
-                        shared.mkdir(mode=0o700, parents=True)
-                    except OSError as exc:
-                        raise RuntimeFailure(
-                            f"cannot create the Hermes adapter directory {shared}: {exc}"
-                        ) from exc
+                # bwrap creates the mount point inside the already-masked
+                # `~/.hermes` tmpfs; touching the host home is unnecessary and
+                # fails on a read-only home.
                 args.extend(["--tmpfs", str(shared)])
     # Code, not credentials: the Hermes checkout and the interpreters it
     # manages stay resolvable even when the rest of `~/.hermes` is masked —

@@ -758,7 +758,12 @@ class _Handler(BaseHTTPRequestHandler):
 
         query = parts.query
         token = settings.token
-        if token in query or quote(token, safe="") in query:
+        if (
+            token in query
+            or quote(token, safe="") in query
+            or token in unquote(query)
+            or token in unquote(unquote(query))
+        ):
             self._fail(
                 401,
                 "the factory proxy token must be sent in a header, "

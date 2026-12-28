@@ -247,9 +247,12 @@ def read_store(run_id: str, store: Path | None = None) -> dict[str, Any] | None:
     if not path.is_file():
         return None
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(path.read_text(encoding="utf-8"))
     except json.JSONDecodeError as exc:
         raise ConfigError(f"checkpoint store is not valid JSON: {path}: {exc}") from exc
+    if not isinstance(data, dict):
+        raise ConfigError(f"checkpoint store must contain a JSON object: {path}")
+    return data
 
 
 def checkpoint_state(run_dir: Path, store: Path | None = None) -> dict[str, Any]:  # noqa: C901
@@ -305,7 +308,7 @@ def checkpoint_state(run_dir: Path, store: Path | None = None) -> dict[str, Any]
     }
     for index in range(len(checkpoints), 0, -1):
         entry = checkpoints[index - 1]
-        if entry.get("head_hash") == head:
+        if entry.get("head_hash") == head and entry.get("event_count") == count:
             result["status"] = "signed" if index == len(checkpoints) else "rolled_back"
             result["matched_checkpoint"] = index
             break
@@ -326,8 +329,14 @@ def checkpoint_state(run_dir: Path, store: Path | None = None) -> dict[str, Any]
         result["run_copy_edited"] = True
     elif not run_copy.is_file():
         result["run_copy_missing"] = True
-    elif run_copy.read_text(encoding="utf-8") != json.dumps(document, indent=2, ensure_ascii=False, sort_keys=True) + "\n":
-        result["run_copy_edited"] = True
+    else:
+        try:
+            current = run_copy.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            result["run_copy_edited"] = True
+        else:
+            if current != json.dumps(document, indent=2, ensure_ascii=False, sort_keys=True) + "\n":
+                result["run_copy_edited"] = True
     return result
 
 

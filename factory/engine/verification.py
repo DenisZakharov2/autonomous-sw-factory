@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from ..artifacts import (
     artifact_path,
@@ -108,9 +108,9 @@ def _latest_verify(
             continue
         if task_id is not None:
             if event.get("task_id") == task_id:
-                return event
+                return cast(dict[str, Any], event)
         elif event.get("stage") == stage_id and not event.get("task_id"):
-            return event
+            return cast(dict[str, Any], event)
     return None
 
 
@@ -490,7 +490,7 @@ def _latest_judgement(
             # before it can stand as this subject's judgement (ENG-04).
             if event.get("event_type") in {"STAGE_RESET", "VETO"}:
                 return None
-            return event
+            return cast(dict[str, Any], event)
     return None
 
 

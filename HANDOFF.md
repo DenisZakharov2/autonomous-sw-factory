@@ -1,6 +1,6 @@
 # Handoff — план работ и развития Autonomous Software Factory
 
-**Версия репозитория:** 1.3.1
+**Версия репозитория:** 1.3.2
 **Статус:** актуальный план разработки (Фаза 1 завершена: задачи 1.1–1.7; Фаза 2: задачи 2.1–2.7; Фаза 3: задачи 3.1–3.5; все три фазы закрыты)  
 **Авторы:** пользователь + Hermes Agent (совместно, без подрядчиков)  
 **Режим:** не торопимся, но системно и постоянно
@@ -39,7 +39,7 @@
 
 ---
 
-## 3. Текущее состояние (v1.3.1)
+## 3. Текущее состояние (v1.3.2)
 
 | Компонент | Состояние | Замечание |
 |-----------|-----------|-----------|
@@ -60,8 +60,9 @@
 | `factory/verify/` (пакет) vs `factory/engine/verification.py` | Предикатное дублирование (probe 2026-12-12) | Целиком не дублируют: пакет — read-only аудит, verification.py — запись VERIFY и live freshness-guards; общих имён функций нет, импортов друг в друга нет, поведенческих расхождений probe не нашёл. Дублируются предикаты: выбор новейшего VERIFY по (stage, task) — 4 реализации при общем `journal.in_verdict_scope`; привязка по хэшам артефактов — 5 вариаций; вывод approvers гейта — 2 копии (`gates.py`, `verify/core.py`) | Отложено осознанно: консолидировать при следующей функциональной правке verification-зоны; предполагаемый владелец общего предиката — `journal.py` |
 | `factory/mcp_server.py` | Новый файл (v1.2.0), укреплён в v1.2.1 | Read-only MCP-сервер (stdio, JSON-RPC 2.0, stdlib): `factory_doctor`, `factory_status`, `factory_next`, `factory_verify`, `factory_reliability_check`; мутирующие операции не выставляются; в v1.2.1 — `runs_root` в границах `--runs-root`, строгий `arguments`, санитизация ошибок, лимит строки 1 MiB; `docs/mcp.md`, `tests/test_mcp_server.py`, `tests/test_v121_mcp_hardening.py` | Готово |
 | `scripts/check_text_hygiene.py` | Новый файл (v1.2.0), расширен в v1.2.1 | Проверка stray CJK/Devanagari/Arabic, смешанных кириллическо-латинских токенов, битых относительных Markdown-ссылок и версии в VERSION/README/README.en/PROJECT_STATUS/HANDOFF; шаг в CI lint; `tests/test_text_hygiene.py` | Готово |
-| Тесты | 1153 passed, 4 skipped (1157 collected, v1.3.1) | Полный локальный прогон 2026-12-28; CI на PR #49 зелёный | Актуально |
+| Тесты | 1187 passed, 4 skipped (1191 collected, v1.3.2) | Полный локальный прогон 2026-12-28; CI на PR — зелёный | Актуально |
 | Независимый code review батчей 1–5 | Закрыт (78 находок, v1.3.0) | SEC-01..13, ENG-01..16, RUN-01..16, STA-01..18, OPS-01..15; `tests/test_audit_phase1.py`, `tests/test_audit_batch4.py`, `tests/test_audit_batch5.py` | Готово |
+| Повторный code review v1.3.0 (39 находок) | Закрыт волнами 1–4 (v1.3.2) | 31 пункт `RUN2/SEC2/ENG2/STA2/OPS2`; `tests/test_audit_v131.py` (34 теста); staging promote применяет только реальные изменения staging (snapshot-дельта) и переносит удаления в rollback | Готово |
 | JTI-токены для гейтов | Внедрены | `FACTORY_APPROVAL_KEY` required, spent JTI store | Есть |
 | Credential proxy | Есть | E2E интеграционные тесты созданы | Есть |
 

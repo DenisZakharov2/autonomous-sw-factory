@@ -36,7 +36,7 @@ def artifact_rerecord(run_id, *, path, role, reason, evidence, root=None,
         approver = "human:reviewer"
         approval_token = make_approval_token(
             key=KEY, run_id=run_id, subject="gate_s1",
-            approver=approver, action="approve",
+            approver=approver, action="artifact-rerecord",
         )
     return _artifact_rerecord(
         run_id, path=path, role=role, reason=reason, evidence=evidence,

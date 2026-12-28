@@ -27,7 +27,7 @@ RUN pip install --no-cache-dir ".[xlsx]" \
 RUN groupadd --system --gid 10001 factory \
     && useradd --system --uid 10001 --gid factory \
        --home-dir /home/factory --create-home factory \
-    && mkdir -p /data/runs /data/spans /data/cassettes \
+    && mkdir -p /data/runs /data/spans /data/cassettes /data/checkpoints \
     && chown -R factory:factory /data /home/factory
 
 USER factory

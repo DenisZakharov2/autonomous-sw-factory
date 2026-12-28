@@ -346,7 +346,8 @@ def artifact_rerecord(  # noqa: C901
         )
         if not matches:
             raise RunError(f"artifact {entry['path']!r} is not declared by any stage or task")
-        stage, owner, task_id, spec = matches[0]
+        selected = next((match for match in matches if match[1] == role), matches[0])
+        stage, owner, task_id, spec = selected
         if spec.get("report") == "verification":
             raise JournalError(
                 f"verification report {entry['path']!r} cannot be re-recorded; "
@@ -378,20 +379,21 @@ def artifact_rerecord(  # noqa: C901
                 )
             ]
             if any(is_human_approver(a) or a == "human" for a in gate_approvers):
-                if not approver or not approval_token:
+                if not approver or not is_human_approver(approver) or not approval_token:
                     raise RunError(
                         f"stage {stage['id']} is accepted under a human gate; "
                         "re-recording requires --approver human:<id> and "
                         "--approval-token"
                     )
-                from .gates import _verify_approval_token
+                from .gates import _check_gate_approver, _verify_approval_token
 
+                _check_gate_approver(stage, approver)
                 pending_jti = _verify_approval_token(
                     run_id,
                     stage["gate"]["id"],
                     approver,
                     approval_token,
-                    "approve",
+                    "artifact-rerecord",
                 )
         if state["stage_status"].get(stage["id"]) == "pending":
             raise RunError(f"stage {stage['id']} is pending; nothing has been accepted there yet")

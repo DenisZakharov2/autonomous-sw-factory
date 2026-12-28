@@ -202,7 +202,7 @@ def _decorate_work_order(
             gate = order.get("gate") or {}
             record = (state.get("gate_status") or {}).get(str(gate.get("id")), {})
             attempts = int(record.get("attempts") or 0)
-            stage = next(
+            stage: dict[str, Any] = next(
                 (s for s in load_pipeline()["stages"] if s["id"] == order.get("stage")),
                 {},
             )
@@ -224,9 +224,7 @@ def _decorate_work_order(
 
 def next_action(run_id: str, *, root: str | Path | None = None) -> dict[str, Any]:
     """Return the next work order, validated against its own schema."""
-    from factory.engine import _next_action as _next_action_fn
-
-    order = _next_action_fn(run_id, root=root)
+    order = _next_action(run_id, root=root)
     order = _decorate_work_order(order, run_id, root)
     validate_against_schema(order, "work-order.schema.json", f"work order ({order['action']})")
     return order

@@ -14,6 +14,7 @@ are never promoted as part of a tree.
 from __future__ import annotations
 
 import fnmatch
+import hashlib
 import os
 import shutil
 import stat
@@ -49,7 +50,7 @@ class WritableEntry:
     root: bool = False
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(slots=True)
 class StagedPath:
     """A writable entry plus the staging copy that stands in for it."""
 
@@ -59,6 +60,13 @@ class StagedPath:
     pattern: str = ""
     mount: Path | None = None
     root: bool = False
+    # SHA-256 of every file prepare() copied into staging, keyed as promote()
+    # addresses it ("" for a file entry, names for a pattern, relative paths
+    # for a tree).  `None` means the entry was built by hand and is promoted
+    # as-is.  promote() uses the snapshot to apply only real staging changes,
+    # so a direct write into the run tree is neither overwritten with the
+    # pre-step copy nor swept away.
+    base: dict[str, str] | None = None
 
 
 @dataclass(slots=True)
@@ -278,6 +286,8 @@ def prepare(  # noqa: C901
                     )
                 if stat.S_ISREG(info.st_mode) and info.st_nlink == 1:
                     shutil.copyfile(entry.target, entry.staged, follow_symlinks=False)
+    for entry in plan:
+        entry.base = _snapshot(entry, run)
     return prepared
 
 
@@ -391,6 +401,39 @@ def _tree_files(root: Path, target_rel: tuple[str, ...]) -> list[tuple[Path, byt
     return collected
 
 
+def _digest(payload: bytes) -> str:
+    return hashlib.sha256(payload).hexdigest()
+
+
+def _snapshot(entry: StagedPath, run: Path) -> dict[str, str]:
+    """Hashes of the files prepare() copied, keyed as promote() sees them."""
+    staged = Path(entry.staged)
+    if entry.kind == "file":
+        if not staged.is_file() or staged.is_symlink():
+            return {}
+        return {"": _digest(_read_regular(staged))}
+    if not staged.is_dir():
+        return {}
+    if entry.kind == "pattern":
+        return {
+            source.name: _digest(_read_regular(source))
+            for source in sorted(staged.iterdir())
+            if source.is_file()
+            and not source.is_symlink()
+            and fnmatch.fnmatch(source.name, entry.pattern or "*")
+        }
+    target = Path(entry.target)
+    target_rel = (
+        ()
+        if entry.root
+        else (tuple(target.relative_to(run).parts) if target.is_relative_to(run) else ())
+    )
+    return {
+        relative.as_posix(): _digest(payload)
+        for relative, payload in _tree_files(staged, target_rel)
+    }
+
+
 def _ensure_parents(anchor: Path, parent: Path) -> None:
     """Create `parent` below `anchor`, refusing a symlink as it goes."""
     rel = parent.relative_to(anchor)
@@ -416,6 +459,7 @@ def promote(plan: Sequence[StagedPath], *, run_dir: Path, project: Path) -> list
     run = Path(run_dir).resolve()
     project = Path(project).resolve()
     writes: list[tuple[Path, bytes, Path]] = []
+    deletions: list[tuple[Path, Path]] = []
     file_count = 0
     byte_total = 0
 
@@ -435,16 +479,25 @@ def promote(plan: Sequence[StagedPath], *, run_dir: Path, project: Path) -> list
         staged = Path(entry.staged)
         target = Path(entry.target)
         anchor = project if entry.root else run
+        base = entry.base
         reject_symlink_chain(run, staged)
-        if entry.mount is not None and not staged.exists():
-            continue
         if entry.kind == "file":
             if not staged.exists():
+                if base is not None and "" in base:
+                    deletions.append((target, anchor))
                 continue
-            consider(target, _read_regular(staged), anchor)
+            payload = _read_regular(staged)
+            if base is not None and base.get("") == _digest(payload):
+                continue
+            consider(target, payload, anchor)
         elif entry.kind == "pattern":
             if not staged.is_dir():
+                if base is not None and not staged.exists():
+                    for name in base:
+                        if fnmatch.fnmatch(name, entry.pattern or "*"):
+                            deletions.append((target / name, anchor))
                 continue
+            seen: set[str] = set()
             for source in sorted(staged.iterdir()):
                 if source.is_symlink():
                     # Симлинк под маской шаблона — попытка подмены, а не
@@ -454,13 +507,56 @@ def promote(plan: Sequence[StagedPath], *, run_dir: Path, project: Path) -> list
                     continue
                 if not fnmatch.fnmatch(source.name, entry.pattern or "*"):
                     continue
-                consider(target / source.name, _read_regular(source), anchor)
+                seen.add(source.name)
+                payload = _read_regular(source)
+                if base is not None and base.get(source.name) == _digest(payload):
+                    continue
+                consider(target / source.name, payload, anchor)
+            if base is not None:
+                for name in base:
+                    if name not in seen:
+                        deletions.append((target / name, anchor))
         else:
             if not staged.exists():
+                if base is not None:
+                    deletions.extend((target / name, anchor) for name in base)
                 continue
             target_rel = tuple(target.relative_to(run).parts) if anchor == run else ()
-            for relative, payload in _tree_files(staged, target_rel):
+            staged_files = _tree_files(staged, target_rel)
+            current: set[str] = set()
+            for relative, payload in staged_files:
+                key = relative.as_posix()
+                current.add(key)
+                if base is not None and base.get(key) == _digest(payload):
+                    continue
                 consider(target / relative, payload, anchor)
+            if base is not None:
+                deletions.extend(
+                    (target / name, anchor) for name in base if name not in current
+                )
+                continue
+            # Legacy entry built without a snapshot: sweep target files that
+            # are no longer in staging, keeping the empty-staging shortcut.
+            kept = {relative for relative, _ in staged_files}
+            if not kept or not target.is_dir():
+                continue
+            for walk_root, dirs, files in os.walk(target, followlinks=False):
+                current_path = Path(walk_root)
+                dirs[:] = [
+                    name
+                    for name in dirs
+                    if name not in IGNORED_DIR_NAMES
+                    and not (current_path / name).is_symlink()
+                ]
+                rel_dir = current_path.relative_to(target)
+                for name in files:
+                    source_file = current_path / name
+                    if source_file.is_symlink() or Path(name).suffix in IGNORED_FILE_SUFFIXES:
+                        continue
+                    rel = rel_dir / name
+                    if rel in kept or _protected_parts(target_rel, rel.parts):
+                        continue
+                    deletions.append((source_file, anchor))
 
     backups: list[tuple[Path, bytes | None]] = []
     promoted: list[Path] = []
@@ -478,6 +574,17 @@ def promote(plan: Sequence[StagedPath], *, run_dir: Path, project: Path) -> list
             backups.append((target, previous))
             _write(target, payload, anchor)
             promoted.append(target)
+
+        # Удаление живёт в том же rollback-блоке, что и запись: сбой посреди
+        # партии возвращает уже удалённые файлы.
+        for target, anchor in deletions:
+            reject_symlink_chain(anchor, target)
+            if target.is_symlink():
+                raise RuntimeFailure(f"refusing to delete a symlink: {target}")
+            if not target.is_file():
+                continue
+            backups.append((target, _read_regular(target)))
+            target.unlink()
     except Exception:
         # Откат уже записанных файлов и удаление созданных — партия не
         # оставляет после себя битого цикла записи.
@@ -492,37 +599,6 @@ def promote(plan: Sequence[StagedPath], *, run_dir: Path, project: Path) -> list
             except OSError:
                 continue
         raise
-
-    # Дерево Executor мог уменьшить: удаляем из целевого дерева файлы, которых
-    # больше нет в staging (за исключением защищённых путей и кэшей).
-    for entry in plan:
-        if entry.kind != "tree" or not Path(entry.staged).exists():
-            continue
-        target = Path(entry.target)
-        target_rel = (
-            tuple(target.relative_to(run).parts) if target.is_relative_to(run) else ()
-        )
-        kept = {relative for relative, _ in _tree_files(Path(entry.staged), target_rel)}
-        if not kept:
-            # shortcut: пустой staging означает либо «executor удалил всё
-            # дерево», либо «executor писал прямо в run_dir без песочницы»
-            # (тогда staging так и остался пустым) — различать нечем, а
-            # удалять чужие файлы хуже, чем пропустить очистку дерева.
-            continue
-        if target.is_dir():
-            for current, _dirs, files in os.walk(target, followlinks=False):
-                current_path = Path(current)
-                rel_dir = current_path.relative_to(target)
-                for name in files:
-                    source_file = current_path / name
-                    if source_file.is_symlink() or Path(name).suffix in IGNORED_FILE_SUFFIXES:
-                        continue
-                    rel = rel_dir / name
-                    if rel in kept:
-                        continue
-                    if _protected_parts(target_rel, rel.parts):
-                        continue
-                    source_file.unlink()
     return promoted
 
 

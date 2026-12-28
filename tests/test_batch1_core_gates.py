@@ -337,7 +337,7 @@ def test_artifact_rerecord_refuses_invalid_markdown_and_json(tmp_path: Path, mon
     def _token() -> str:
         return make_approval_token(
             key=KEY, run_id="nano-todo", subject="gate_s1",
-            approver="human:reviewer", action="approve",
+            approver="human:reviewer", action="artifact-rerecord",
         )
 
     (target / "artifacts/spec.md").write_text("# Broken\nNo required sections\n", encoding="utf-8")

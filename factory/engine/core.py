@@ -17,7 +17,7 @@ from ..artifacts import (
 from ..config import load_pipeline
 from ..errors import RunError
 from ..journal import record_event
-from ..pipeline import effective_owner, effective_roles, stage_artifacts
+from ..pipeline import effective_owner, effective_roles, rework_scope, stage_artifacts
 from ..state import (
     add_task,
     current_stage,
@@ -38,7 +38,7 @@ def _require_current(state: dict[str, Any], pipeline: dict[str, Any], stage: dic
 
 
 def _require_stage_status(state: dict[str, Any], stage: dict[str, Any], allowed: set[str]) -> str:
-    status = state["stage_status"].get(stage["id"], "pending")
+    status = str(state["stage_status"].get(stage["id"], "pending"))
     if status not in allowed:
         raise RunError(
             f"stage {stage['id']} is {status}; expected one of {sorted(allowed)}"
@@ -148,17 +148,17 @@ def _reset_rework_chain(
     from_stage: dict[str, Any],
 ) -> None:
     """Reopen the rework target and every stage between it and the rejected one."""
-    target = next(stage for stage in pipeline["stages"] if stage["id"] == target_id)
+    reopened = set(rework_scope(pipeline, str(from_stage["id"])))
     for stage in pipeline["stages"]:
+        if stage["id"] not in reopened:
+            continue
         if stage["id"] == from_stage["id"]:
             state["stage_status"][stage["id"]] = "pending"
             continue
         if stage["id"] == target_id:
             state["stage_status"][stage["id"]] = "in_progress"
-        elif target["order"] < stage["order"] < from_stage["order"]:
-            state["stage_status"][stage["id"]] = "pending"
         else:
-            continue
+            state["stage_status"][stage["id"]] = "pending"
         gate = stage_gate(state, stage)
         gate["status"] = "pending"
         # Reopening for rework starts a new decision cycle.  Approvals from the
@@ -170,7 +170,7 @@ def _reset_rework_chain(
         gate["decided_at"] = None
         gate["evidence"] = []
     for stage in pipeline["stages"]:
-        if target["order"] <= stage["order"] <= from_stage["order"]:
+        if stage["id"] in reopened:
             _reopen_stage_tasks(state, stage["id"])
 
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
+from ...errors import FactoryError
 from ...journal import read_events, verify_chain
 from ...paths import run_dir as safe_run_dir
 from ..common import _print_json, _runs_root
@@ -37,6 +38,8 @@ def _cmd_log_audit(args: argparse.Namespace, run_dir: Path) -> int:
     from ...journal import read_events, render_audit_trail, write_audit_trail
 
     path = run_dir / "AUDIT_TRAIL.md"
+    if path.is_symlink():
+        raise FactoryError(f"AUDIT_TRAIL.md must not be a symlink: {path}")
     if getattr(args, "rebuild", False):
         write_audit_trail(run_dir)
         print(f"rebuilt: {path}")
@@ -45,7 +48,10 @@ def _cmd_log_audit(args: argparse.Namespace, run_dir: Path) -> int:
     if not path.exists():
         print(f"mirror missing: {path} (rebuild it with --rebuild)")
         return 1
-    current = path.read_text(encoding="utf-8")
+    try:
+        current = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise FactoryError(f"cannot read {path}: {exc}") from exc
     expected = render_audit_trail(events)
     if current == expected:
         print(f"mirror in sync: {path} ({len(events)} events)")

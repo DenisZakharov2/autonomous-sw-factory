@@ -89,8 +89,11 @@ def test_child_env_names_the_executor_not_the_operator():
         "SHELL": "/bin/bash",
         "HOME": "/home/operator",
         "LD_PRELOAD": "/tmp/evil.so",  # noqa: S108
+        "PYTHONSTARTUP": "/tmp/hook.py",  # noqa: S108
+        "NODE_OPTIONS": "--require=/tmp/evil.js",  # noqa: S108
         "FACTORY_ROOT": "/home/operator/factory",
         "ANTHROPIC_API_KEY": "secret",
+        "HTTP_PROXY": "http://127.0.0.1:9",
     }
     env = _child_env(parsed, "factory-executor")
     assert env["PATH"] == "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
@@ -99,8 +102,11 @@ def test_child_env_names_the_executor_not_the_operator():
     assert env["SHELL"] == "/usr/sbin/nologin"
     assert env["HOME"] == "/home/operator"
     assert "LD_PRELOAD" not in env
+    assert "PYTHONSTARTUP" not in env
+    assert "NODE_OPTIONS" not in env
     assert "FACTORY_ROOT" not in env
-    assert env["ANTHROPIC_API_KEY"] == "secret"
+    assert "ANTHROPIC_API_KEY" not in env
+    assert env["HTTP_PROXY"] == "http://127.0.0.1:9"
 
 
 def test_remove_pid_is_a_known_command():

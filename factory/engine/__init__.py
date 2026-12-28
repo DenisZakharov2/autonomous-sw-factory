@@ -3,12 +3,15 @@ from __future__ import annotations
 
 from .common import VERIFICATION_IDS, VERIFIER, _model_for, verification_policy  # noqa: F401
 from .core import (  # noqa: F401
+    _collect_paths,
+    _declared_artifact_base,
     _import_plan_state,
     _prepare_plan,
     _reopen_stage_tasks,
     _require_current,
     _require_stage_status,
     _reset_rework_chain,
+    _root_paths,
     _stage_entries,
     _validate_plan_graph,
 )
@@ -66,11 +69,8 @@ from .verification import (
 )
 from .work_order import (  # noqa: F401
     _check_stage_artifact_owners,
-    _collect_paths,
-    _declared_artifact_base,
     _next_role,
     _pending_artifacts,
-    _root_paths,
     _stage_work_order,
     _task_entries,
     _task_work_order,

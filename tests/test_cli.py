@@ -267,7 +267,7 @@ def test_artifact_re_record_command(tmp_path):
     assert broken.returncode == 1
     assert "tampered" in broken.stdout
     rerecord_token, rerecord_env = _make_token(
-        tmp_path, "demo", "gate_s00", "human:test", "approve"
+        tmp_path, "demo", "gate_s00", "human:test", "artifact-rerecord"
     )
     rerecord = cli(
         "artifact", "re-record", "--run-id", "demo", "--path", "artifacts/GLOSSARY.md",

@@ -366,7 +366,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "internal error", "run_id": run_id}
             )
         # An unchanged run costs one small read and three stats, not a payload.
-        etag = data.revision(run_id, self.runs_dir, filters=filters)
+        etag = data.revision(run_id, self.runs_dir, filters=filters, limit=limit)
         if etag and self._not_modified(etag):
             return self._not_modified_response(etag)
         try:
@@ -423,9 +423,15 @@ class DashboardHandler(BaseHTTPRequestHandler):
             run_path = data.run_path(run_id, self.runs_dir)
         except data.RunNotFound as exc:
             return self._json(HTTPStatus.NOT_FOUND, {"error": str(exc), "run_id": run_id})
-        raw_from = (query.get("from_seq") or [""])[0].strip()
+        journal = run_path / "blackbox.jsonl"
+        if journal.is_symlink():
+            return self._json(
+                HTTPStatus.CONFLICT,
+                {"error": "journal must not be a symlink", "run_id": run_id},
+            )
+        raw_from = (self.headers.get("Last-Event-ID") or "").strip()
         if not raw_from:
-            raw_from = (self.headers.get("Last-Event-ID") or "").strip()
+            raw_from = (query.get("from_seq") or [""])[0].strip()
         from_seq = 0
         if raw_from:
             try:
@@ -458,6 +464,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
             self.end_headers()
 
             journal = run_path / "blackbox.jsonl"
+            if journal.is_symlink():
+                return None
             offset = 0
             if not raw_from and journal.exists():
                 # Live tail only: never replay what the page already has.
@@ -480,7 +488,10 @@ class DashboardHandler(BaseHTTPRequestHandler):
                         self.wfile.write(f": ping {int(time.time())}\n\n".encode())
                         self.wfile.flush()
                         last_beat = now
-                    time.sleep(SSE_POLL_INTERVAL_S)
+                    if stopping is not None:
+                        stopping.wait(SSE_POLL_INTERVAL_S)
+                    else:
+                        time.sleep(SSE_POLL_INTERVAL_S)
             except OSError:
                 return None  # the client went away; nothing to log on a local console
             except FactoryError:

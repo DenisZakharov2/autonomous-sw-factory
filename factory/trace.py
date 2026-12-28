@@ -153,16 +153,13 @@ def _rust_test_attribute(text: str, offset: int) -> bool:
             while probe >= 0:
                 candidate = lines[probe].strip()
                 if candidate.startswith("#["):
+                    if not _balanced_attribute(lines, probe, index):
+                        return False
                     if RS_TEST_ATTR_RE.match(candidate):
                         return True
                     index = probe - 1
                     break
-                if (
-                    candidate.endswith(";")
-                    or candidate.endswith("{")
-                    or candidate.endswith("}")
-                    or candidate.startswith(("fn ", "pub fn ", "let ", "const ", "static "))
-                ):
+                if candidate.startswith(("fn ", "pub fn ", "let ", "const ", "static ")):
                     return False
                 probe -= 1
             else:
@@ -170,6 +167,32 @@ def _rust_test_attribute(text: str, offset: int) -> bool:
             continue
         return False
     return False
+
+
+def _balanced_attribute(lines: list[str], start: int, end: int) -> bool:
+    """The `#[...]` spanning lines[start..end] closes at end."""
+    depth = 0
+    in_string = False
+    escaped = False
+    for line in lines[start : end + 1]:
+        for char in line:
+            if in_string:
+                if escaped:
+                    escaped = False
+                elif char == "\\":
+                    escaped = True
+                elif char == '"':
+                    in_string = False
+                continue
+            if char == '"':
+                in_string = True
+            elif char == "[":
+                depth += 1
+            elif char == "]":
+                depth -= 1
+                if depth < 0:
+                    return False
+    return depth == 0
 
 
 def _strip_c_comments(text: str) -> str:

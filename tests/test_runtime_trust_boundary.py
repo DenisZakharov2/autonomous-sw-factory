@@ -475,7 +475,7 @@ def test_home_mask_args_cover_every_secret_path(tmp_path, monkeypatch):
 
     assert args == expected
     for name in HERMES_HOME_PASSTHROUGH:
-        assert (tmp_path / ".hermes" / name).is_dir()
+        assert not (tmp_path / ".hermes" / name).exists()
 
 
 def test_home_mask_args_pass_the_hermes_install_back_read_only(tmp_path):

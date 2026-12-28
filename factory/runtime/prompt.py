@@ -405,14 +405,14 @@ def build_prompt(  # noqa: C901
                 with contextlib.suppress(ValueError):
                     path = candidate.relative_to(run_dir).as_posix()
             pending_paths.append(path)
-    if order.get("task_id") and not (
-        order.get("artifacts")
-        and all(spec.get("report") == "verification" for spec in order["artifacts"])
-    ):
+    verification_order = bool(order.get("artifacts")) and all(
+        spec.get("report") == "verification" for spec in order.get("artifacts") or []
+    )
+    if order.get("task_id") and not verification_order:
         task = state["tasks"].get(str(order["task_id"]), {})
         pending_paths.extend(str(item) for item in task.get("allowed_files") or [])
         pending_paths.append(f"tasks/{order['task_id']}/deliverable.md")
-    if stage is not None and stage["id"] == "s_in":
+    if stage is not None and stage["id"] == "s_in" and not verification_order:
         # The drill writes a git bundle, a worktree archive and a restore
         # clone.  They are not registry artifacts, but they are evidence the
         # case checks and must be inside the run.

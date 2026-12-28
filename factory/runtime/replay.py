@@ -47,7 +47,7 @@ def _snapshot(
     *,
     workspace: bool,
     stage_id: str | None = None,
-    cache: dict[Path, tuple[tuple[int, int], bytes]] | None = None,
+    cache: dict[Path, tuple[tuple[int, int, int, int], bytes]] | None = None,
 ) -> dict[str, bytes]:
     """{relative posix path: bytes} for every non-cache file under `root`.
 
@@ -80,7 +80,7 @@ def _snapshot(
         except OSError:
             cache.pop(path, None)
             continue
-        key = (st.st_mtime_ns, st.st_size)
+        key = (st.st_mtime_ns, st.st_size, st.st_dev, st.st_ino)
         cached = cache.get(path)
         if cached is not None and cached[0] == key:
             result[relpath] = cached[1]
@@ -130,7 +130,7 @@ def _refuse_protected(area: str, relpath: str) -> None:
         or any(part.endswith(".lock") for part in normalized)
         or is_checks
         or is_run_witness
-        or (area == "run" and parts[:1] == ("runtime",))
+        or normalized[:1] == ("runtime",)
     ):
         raise RuntimeFailure(
             f"replay cassette names a protected control-plane path: {relpath!r} (area {area!r})"
@@ -156,7 +156,9 @@ class RecordingExecutor:
         # Кэш снимков по (путь, mtime_ns, size): неизменённые файлы между
         # снимками before/after не читаются с диска повторно, а тяжёлые
         # backups/ вне s_in не попадают в снимок вообще (RUN-06).
-        self._snapshot_cache: dict[str, dict[Path, tuple[tuple[int, int], bytes]]] = {}
+        self._snapshot_cache: dict[
+            str, dict[Path, tuple[tuple[int, int, int, int], bytes]]
+        ] = {}
         self._lock = threading.Lock()
 
     def _write_cassette(self) -> None:
@@ -339,7 +341,11 @@ class ReplayExecutor:
             return root
 
         for entry in step["deleted"]:
-            dest = self._dest(area_root(str(entry["area"])), str(entry["path"]))
+            area = str(entry["area"])
+            relpath = str(entry["path"])
+            check_area = "run" if area == "staging" and context.staging_dir is None else area
+            _refuse_protected(check_area, relpath)
+            dest = self._dest(area_root(area), relpath)
             if dest.is_file():
                 dest.unlink()
         written: list[str] = []

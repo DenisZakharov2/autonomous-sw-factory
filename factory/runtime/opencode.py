@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import subprocess
 import time
@@ -27,8 +28,20 @@ from ..credential_proxy import CredentialProxy, start_credential_proxy
 from .base import ExecutionResult, RunContext, RuntimeFailure, safe_write_text
 from .sandbox import sandbox_command, sandbox_env
 
+MAX_USAGE_LINE_CHARS = 1024 * 1024
 
-def _parse_usage(stdout: str) -> dict[str, Any]:
+
+def _reject_constant(value: str) -> Any:
+    raise ValueError(f"non-finite JSON constant: {value}")
+
+
+def _finite_number(value: Any) -> bool:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    return not isinstance(value, float) or math.isfinite(value)
+
+
+def _parse_usage(stdout: str) -> dict[str, Any]:  # noqa: C901
     """Best-effort: OpenCode's JSON events may carry tokens and cost."""
     tokens_in = tokens_out = 0
     usd: float | None = None
@@ -37,9 +50,13 @@ def _parse_usage(stdout: str) -> dict[str, Any]:
         line = line.strip()
         if not line.startswith("{"):
             continue
+        if len(line) > MAX_USAGE_LINE_CHARS:
+            continue
         try:
-            event = json.loads(line)
-        except json.JSONDecodeError:
+            event = json.loads(line, parse_constant=_reject_constant)
+        except ValueError:
+            continue
+        if not isinstance(event, dict):
             continue
         part = event.get("part") if isinstance(event.get("part"), dict) else event
         usage = part.get("usage") if isinstance(part, dict) else None
@@ -48,18 +65,18 @@ def _parse_usage(stdout: str) -> dict[str, Any]:
         if isinstance(usage, dict):
             for key in ("input", "input_tokens", "prompt_tokens"):
                 value = usage.get(key)
-                if isinstance(value, (int, float)) and not isinstance(value, bool):
+                if _finite_number(value):
                     tokens_in += int(value)
                     seen_tokens = True
                     break
             for key in ("output", "output_tokens", "completion_tokens"):
                 value = usage.get(key)
-                if isinstance(value, (int, float)) and not isinstance(value, bool):
+                if _finite_number(value):
                     tokens_out += int(value)
                     seen_tokens = True
                     break
         cost = part.get("cost") if isinstance(part, dict) else None
-        if isinstance(cost, (int, float)) and not isinstance(cost, bool):
+        if _finite_number(cost):
             usd = (usd or 0.0) + float(cost)
     return {
         "tokens_total": (tokens_in + tokens_out) if seen_tokens else None,
@@ -74,9 +91,13 @@ def _error_event(stdout: str) -> str | None:
         line = line.strip()
         if not line.startswith("{"):
             continue
+        if len(line) > MAX_USAGE_LINE_CHARS:
+            continue
         try:
-            event = json.loads(line)
-        except json.JSONDecodeError:
+            event = json.loads(line, parse_constant=_reject_constant)
+        except ValueError:
+            continue
+        if not isinstance(event, dict):
             continue
         if event.get("type") == "error":
             error = event.get("error") or {}
@@ -176,9 +197,10 @@ class OpenCodeExecutor:
         context: RunContext,
         transcript: Path,
         started: float,
-    ) -> ExecutionResult:
+    ) -> tuple[ExecutionResult, bool]:
         elapsed = time.monotonic() - started
         stop_note = ""
+        stopped = True
         if self.executor_user:
             # Убит только клиент pkexec; процесс исполнителя продолжает работу.
             from . import isolation
@@ -187,6 +209,7 @@ class OpenCodeExecutor:
                 isolation.stop_unit(context.run_id, context.step_token, self.executor_user)
             except RuntimeFailure as stop_exc:
                 stop_note = f"stop_unit failed: {stop_exc}"
+                stopped = False
         stdout = (
             exc.stdout.decode("utf-8", errors="replace")
             if isinstance(exc.stdout, bytes)
@@ -204,16 +227,19 @@ class OpenCodeExecutor:
             f"# opencode timeout after {elapsed:.1f}s\n\n## stdout\n{stdout[-20000:]}"
             f"\n\n## stderr\n{stderr[-20000:]}\n",
         )
-        return ExecutionResult(
-            exit_code=124,
-            stdout=stdout,
-            stderr=(
-                f"opencode timed out after {self.timeout:.0f}s"
-                + (f"; {stop_note}" if stop_note else "")
+        return (
+            ExecutionResult(
+                exit_code=124,
+                stdout=stdout,
+                stderr=(
+                    f"opencode timed out after {self.timeout:.0f}s"
+                    + (f"; {stop_note}" if stop_note else "")
+                ),
+                summary="opencode timed out",
+                usage={"seconds": round(elapsed, 3)},
+                transcript_path=str(transcript),
             ),
-            summary="opencode timed out",
-            usage={"seconds": round(elapsed, 3)},
-            transcript_path=str(transcript),
+            stopped,
         )
 
     def execute(  # noqa: C901
@@ -259,6 +285,7 @@ class OpenCodeExecutor:
         if proxy is not None:
             env.update(proxy.environment())
         started = time.monotonic()
+        exited = False
         try:
             completed = subprocess.run(
                 cmd,
@@ -271,9 +298,12 @@ class OpenCodeExecutor:
                 timeout=self.timeout,
                 check=False,
             )
+            exited = True
         except subprocess.TimeoutExpired as exc:
-            return self._timeout_result(exc, context, transcript, started)
+            result, exited = self._timeout_result(exc, context, transcript, started)
+            return result
         except FileNotFoundError:
+            exited = True
             return ExecutionResult(
                 exit_code=127,
                 stderr=f"opencode binary not found: {self.binary}",
@@ -282,7 +312,7 @@ class OpenCodeExecutor:
         finally:
             if proxy is not None:
                 proxy.stop()
-            if self.executor_user:
+            if self.executor_user and exited:
                 # pid-файл шага больше не нужен: процесс исполнителя завершён.
                 from . import isolation
 

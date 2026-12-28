@@ -39,7 +39,7 @@ from ..engine import (
 from ..errors import FactoryError, RunError
 from ..journal import sha256_file
 from ..logging import get_logger
-from ..observability import SpanRecorder, record_span, start_span
+from ..observability import SpanHandle, SpanRecorder, record_span, start_span
 from ..paths import run_dir as safe_run_dir
 from ..state import find_stage, load_state
 from ..verify import verify_run
@@ -99,6 +99,12 @@ def _is_verification_order(order: dict[str, Any]) -> bool:
     """A verifier step carries the report and nothing else, and says so in data."""
     specs = order.get("artifacts") or []
     return bool(specs) and all(spec.get("report") == "verification" for spec in specs)
+
+
+def _is_replay_executor(executor: Executor) -> bool:
+    from .replay import ReplayExecutor
+
+    return isinstance(executor, ReplayExecutor)
 
 
 def _report_verdict(
@@ -272,7 +278,7 @@ def _writable_entries(  # noqa: C901
             add_declared(raw, is_root=bool(spec.get("root")),
                          kind="tree" if spec.get("directory") else "file")
 
-    if order.get("stage") == "s_in":
+    if order.get("stage") == "s_in" and not _is_verification_order(order):
         # The drill writes a bundle, a worktree archive and a restore clone
         # here.  They are not registry artifacts, but the stage's own prompt
         # tells the executor to produce them.
@@ -503,7 +509,7 @@ def _record_parallel_usage(
         )
 
 
-def run_loop(  # noqa: C901
+def run_loop(
     run_id: str,
     executor: Executor,
     *,
@@ -515,9 +521,50 @@ def run_loop(  # noqa: C901
     progress: Callable[[int, dict[str, Any]], None] | None = None,
     span_recorder: SpanRecorder | None = None,
 ) -> LoopResult:
+    """Run one loop segment, closing the loop span even when it raises."""
     run_dir = safe_run_dir(run_id, root)
     if not run_dir.is_dir():
         raise RunError(f"run {run_id!r} does not exist; run `factory init` first")
+    state = load_state(run_dir)
+    mode = str(state["mode"])
+    if span_recorder is None:
+        span_recorder = SpanRecorder.from_env()
+    loop_span = start_span(
+        span_recorder,
+        "factory.run_loop",
+        {"run.id": run_id, "factory.mode": mode, "factory.max_steps": max_steps},
+    )
+    try:
+        return _run_loop_impl(
+            run_id,
+            executor,
+            max_steps=max_steps,
+            root=root,
+            budget=budget,
+            enforce=enforce,
+            parallel_tasks=parallel_tasks,
+            progress=progress,
+            span_recorder=span_recorder,
+            loop_span=loop_span,
+        )
+    finally:
+        loop_span.finish("error", {"factory.status": "error", "factory.code": STOP})
+
+
+def _run_loop_impl(  # noqa: C901
+    run_id: str,
+    executor: Executor,
+    *,
+    max_steps: int = 60,
+    root: str | Path | None = None,
+    budget: dict[str, Any] | None = None,
+    enforce: dict[str, Any] | None = None,
+    parallel_tasks: int = 0,
+    progress: Callable[[int, dict[str, Any]], None] | None = None,
+    span_recorder: SpanRecorder | None = None,
+    loop_span: SpanHandle,
+) -> LoopResult:
+    run_dir = safe_run_dir(run_id, root)
     pipeline = load_pipeline()
     state = load_state(run_dir)
     registry = load_run_artifacts(run_dir, state)
@@ -541,11 +588,6 @@ def run_loop(  # noqa: C901
     )
     if span_recorder is None:
         span_recorder = SpanRecorder.from_env()
-    loop_span = start_span(
-        span_recorder,
-        "factory.run_loop",
-        {"run.id": run_id, "factory.mode": mode, "factory.max_steps": max_steps},
-    )
 
     def finish(status: str, code: int, message: str, stage: str | None = None) -> LoopResult:
         loop_span.finish(
@@ -578,6 +620,20 @@ def run_loop(  # noqa: C901
             usage=totals,
         )
 
+    def stop_with_error(
+        step_number: int,
+        work_order: dict[str, Any],
+        stage: str | None,
+        status: str,
+        exc: Exception,
+    ) -> LoopResult:
+        path = evidence_store.write_step(
+            step_number, work_order, {"status": status, "error": str(exc)}
+        )
+        result = finish(status, STOP, str(exc), stage)
+        result.evidence_path = str(path)
+        return result
+
     for step in range(1, max_steps + 1):
         steps = step
         try:
@@ -594,7 +650,12 @@ def run_loop(  # noqa: C901
             extra={"run_id": run_id, "step": step, "action": action, "stage": stage_id},
         )
 
-        if parallel_tasks > 1 and action == "produce" and stage_id == "s4_build":
+        if (
+            parallel_tasks > 1
+            and action == "produce"
+            and stage_id == "s4_build"
+            and not _is_replay_executor(executor)
+        ):
             current = load_state(run_dir)
             ready = _ready_build_tasks(current)
             if len(ready) >= 2:
@@ -643,17 +704,10 @@ def run_loop(  # noqa: C901
                 after_parallel = Fingerprint.capture(run_dir)
                 parallel_allowed = {
                     f"tasks/{item.task_id}" for item in batch.outcomes
-                }
-                parallel_drift = [
-                    msg
-                    for msg in before_parallel.drift(
-                        after_parallel, allowed_paths=parallel_allowed
-                    )
-                    if not any(
-                        name in msg
-                        for name in ("state.json", "blackbox.jsonl", "blackbox.lock", "AUDIT_TRAIL.md")
-                    )
-                ]
+                } | {"state.json", "blackbox.jsonl", "blackbox.lock", "AUDIT_TRAIL.md"}
+                parallel_drift = before_parallel.drift(
+                    after_parallel, allowed_paths=parallel_allowed
+                )
                 _record_parallel_usage(
                     ledger,
                     batch.outcomes,
@@ -716,7 +770,10 @@ def run_loop(  # noqa: C901
             if str(order.get("next_command") or "").startswith("factory task import"):
                 from ..engine import import_plan
 
-                created = import_plan(run_id, root=root)
+                try:
+                    created = import_plan(run_id, root=root)
+                except FactoryError as exc:
+                    return stop_with_error(step, order, stage_id, "error", exc)
                 if created:
                     evidence = []
                     continue
@@ -797,26 +854,32 @@ def run_loop(  # noqa: C901
 
             gate_errors = verify_run(run_dir, str(stage_id), require_gate=False)
             if gate_errors:
-                gate_reject(
-                    run_id,
-                    gate_id=str(order["gate"]["id"]),
-                    approver=approver,
-                    evidence=gate_errors[:5],
-                    root=root,
-                )
+                try:
+                    gate_reject(
+                        run_id,
+                        gate_id=str(order["gate"]["id"]),
+                        approver=approver,
+                        evidence=gate_errors[:5],
+                        root=root,
+                    )
+                except FactoryError as exc:
+                    return stop_with_error(step, order, stage_id, "gate_failed", exc)
                 evidence = gate_errors[:5]
                 continue
             verdict, reason = _report_verdict(run_dir, order, registry)
             if verdict == "FAIL":
                 # The verifier said no.  The gate is not closed; the stage goes
                 # back to rework with the verifier's own words as evidence.
-                gate_reject(
-                    run_id,
-                    gate_id=str(order["gate"]["id"]),
-                    approver=approver,
-                    evidence=[f"verifier report FAIL: {reason or 'no reason given'}"],
-                    root=root,
-                )
+                try:
+                    gate_reject(
+                        run_id,
+                        gate_id=str(order["gate"]["id"]),
+                        approver=approver,
+                        evidence=[f"verifier report FAIL: {reason or 'no reason given'}"],
+                        root=root,
+                    )
+                except FactoryError as exc:
+                    return stop_with_error(step, order, stage_id, "gate_failed", exc)
                 evidence = [f"verifier report FAIL: {reason or 'no reason given'}"]
                 continue
             gate_evidence = evidence_store.gate_evidence(order)
@@ -865,7 +928,12 @@ def run_loop(  # noqa: C901
             task = state["tasks"][str(order["task_id"])]
             errors = _task_deliverable_errors(run_dir, task, registry)
             if errors:
-                task_reject(run_id, str(order["task_id"]), "; ".join(errors[:3]), root=root)
+                try:
+                    task_reject(
+                        run_id, str(order["task_id"]), "; ".join(errors[:3]), root=root
+                    )
+                except FactoryError as exc:
+                    return stop_with_error(step, order, stage_id, "error", exc)
                 evidence = errors[:2]
             else:
                 task_accept(run_id, str(order["task_id"]), root=root)
@@ -897,9 +965,12 @@ def run_loop(  # noqa: C901
             if stage_errors:
                 evidence = stage_errors[:3]
             else:
-                submitted = _submit_order(
-                    run_id, order, run_dir, root, current, role=order.get("next_role")
-                )
+                try:
+                    submitted = _submit_order(
+                        run_id, order, run_dir, root, current, role=order.get("next_role")
+                    )
+                except FactoryError as exc:
+                    return stop_with_error(step, order, stage_id, "error", exc)
                 if not submitted:
                     evidence = [
                         "стадия не имеет незакрытых артефактов, но и сдавать нечего"
@@ -926,6 +997,10 @@ def run_loop(  # noqa: C901
             # Роль никогда не получает обрезанное вслепую сообщение: если
             # свои артефакты + RAG-фрагменты не влезают в окно модели,
             # задача останавливается с ошибкой и ждёт дробления.
+            try:
+                model_tier: str | None = str(_model_for(order.get("next_role") or "")["tier"])
+            except FactoryError:
+                model_tier = None
             path = evidence_store.write_step(
                 step,
                 order,
@@ -933,7 +1008,7 @@ def run_loop(  # noqa: C901
                     "status": "context_exceeded",
                     "prompt_tokens": prompt_chars,
                     "limit_tokens": context_limit,
-                    "model_tier": _model_for(order.get("next_role") or "")["tier"],
+                    "model_tier": model_tier,
                 },
             )
             stop = finish(
@@ -955,6 +1030,14 @@ def run_loop(  # noqa: C901
             staging=staging,
             allow_project_root=True,
         )
+        violation = ledger.budget_violation(budget, enforce)
+        if violation:
+            path = evidence_store.write_step(
+                step, order, {"status": "budget", "violation": violation}
+            )
+            stop = finish("budget", STOP, violation, stage_id)
+            stop.evidence_path = str(path)
+            return stop
         prepared = prepare_staging(plan, run_dir=run_dir)
         agent_dir = (run_dir / "runtime" / "agent").resolve()
         writable = [str(agent_dir)]
@@ -975,14 +1058,6 @@ def run_loop(  # noqa: C901
         )
         safe_write_text(context.path_in_runtime("prompt.md"), prompt)
         started = time.monotonic()
-        violation = ledger.budget_violation(budget, enforce)
-        if violation:
-            path = evidence_store.write_step(
-                step, order, {"status": "budget", "violation": violation}
-            )
-            stop = finish("budget", STOP, violation, stage_id)
-            stop.evidence_path = str(path)
-            return stop
         try:
             with record_span(
                 span_recorder,
@@ -1123,9 +1198,12 @@ def run_loop(  # noqa: C901
         task = state["tasks"].get(str(order.get("task_id"))) if order.get("task_id") else None
         submit_note = ""
         if _is_verification_order(order):
-            submit_note, invalid_report = _complete_verification(
-                run_id, order, run_dir, root, registry
-            )
+            try:
+                submit_note, invalid_report = _complete_verification(
+                    run_id, order, run_dir, root, registry
+                )
+            except FactoryError as exc:
+                return stop_with_error(step, order, stage_id, "error", exc)
             if invalid_report:
                 # A retry after a rejected report must be visible in the audit,
                 # not only in the executor transcript.
@@ -1133,9 +1211,12 @@ def run_loop(  # noqa: C901
                     step, order, {"status": "report_invalid", **invalid_report}
                 )
         else:
-            submitted = _submit_order(
-                run_id, order, run_dir, root, state, role=order.get("next_role")
-            )
+            try:
+                submitted = _submit_order(
+                    run_id, order, run_dir, root, state, role=order.get("next_role")
+                )
+            except FactoryError as exc:
+                return stop_with_error(step, order, stage_id, "error", exc)
             if not submitted:
                 submit_note = (
                     "исполнитель завершился успешно, но ни один объявленный артефакт "

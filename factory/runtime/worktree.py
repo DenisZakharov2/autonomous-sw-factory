@@ -36,7 +36,9 @@ from .guard import Fingerprint
 from .loop import _context_limit_tokens, _estimate_prompt_tokens
 from .prompt import build_prompt
 from .staging import (
+    IGNORED_DIR_NAMES,
     PreparedStaging,
+    _read_regular,
     staging_root,
 )
 from .staging import (
@@ -59,8 +61,9 @@ SKIP_TOP_LEVEL = {
     "idea.md",
     "AUDIT_TRAIL.md",
     "checkpoint.json",
+    "backups",
 }
-SKIP_ANYWHERE = {"__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache"}
+SKIP_ANYWHERE = set(IGNORED_DIR_NAMES)
 
 
 def _git(repo: Path, *args: str) -> str:
@@ -305,22 +308,20 @@ class WorktreeWorkspace:
             "status",
             "--no-renames",
             "--porcelain=v1",
+            "-z",
             "--untracked-files=all",
         )
         changed: list[str] = []
-        for line in output.splitlines():
-            if not line:
+        for entry in output.split("\0"):
+            if len(entry) <= 3:
                 continue
-            raw = line[3:]
-            if " -> " in raw:
-                raw = raw.split(" -> ", 1)[1]
-            raw = raw.strip().strip('"')
+            raw = entry[3:]
             if raw:
                 changed.append(raw)
         return sorted(dict.fromkeys(changed))
 
     def merge_checks(
-        self, task: dict[str, Any], worktree: Path, changed: list[str]
+        self, task: dict[str, Any], worktree: Path, changed: list[str]  # noqa: ARG002
     ) -> list[tuple[Path, bytes | None, bytes | None]]:
         """Проверка всех изменений задачи перед любой записью.
 
@@ -338,7 +339,6 @@ class WorktreeWorkspace:
                     (
                         _entry_is_dir(entry)
                         or (self.run_dir / entry).is_dir()
-                        or (worktree / entry).is_dir()
                     )
                     and normalised.startswith(entry.rstrip("/") + "/")
                 )
@@ -377,17 +377,23 @@ class WorktreeWorkspace:
     ) -> list[tuple[Path, bytes | None]]:
         """Переносит проверенные файлы задачи в run_dir и возвращает бэкапы."""
         backups: list[tuple[Path, bytes | None]] = []
-        for relative, (target, _base, current) in zip(changed, checks, strict=False):
-            rel_norm = normalise_allowed(relative)
-            source = worktree / rel_norm
-            _reject_symlink_chain(worktree, source)
-            _reject_symlink_chain(self.run_dir, self.run_dir / rel_norm)
-            backups.append((target, current))
-            if source.is_file():
-                target.parent.mkdir(parents=True, exist_ok=True)
-                write_bytes_nofollow(target, source.read_bytes())
-            elif target.exists():
-                target.unlink()
+        try:
+            for relative, (target, _base, current) in zip(changed, checks, strict=False):
+                rel_norm = normalise_allowed(relative)
+                source = worktree / rel_norm
+                _reject_symlink_chain(worktree, source)
+                _reject_symlink_chain(self.run_dir, self.run_dir / rel_norm)
+                if source.is_file():
+                    payload = _read_regular(source)
+                    backups.append((target, current))
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    write_bytes_nofollow(target, payload)
+                elif target.exists():
+                    backups.append((target, current))
+                    target.unlink()
+        except Exception:
+            self.rollback(backups)
+            raise
         return backups
 
     def merge(
@@ -423,11 +429,6 @@ class WorktreeWorkspace:
                 check=False,
             )
         for path in (self.trees, self.base):
-            if path == self.base and self.seed.is_dir():
-                # Keep the seed when a caller wants to inspect evidence; the
-                # next prepare() removes it.
-                _force_rmtree(path)
-                break
             if path.exists():
                 _force_rmtree(path)
         self._created.clear()
@@ -587,11 +588,32 @@ def run_parallel_tasks(  # noqa: C901
                 role=str(task.get("owner") or ""),
             )
 
-        workers = max_workers or len(tasks)
+        from .replay import ReplayExecutor
+
+        workers = (
+            1
+            if isinstance(executor, ReplayExecutor)
+            else (max_workers or len(tasks))
+        )
         drift_before = Fingerprint.capture(run_dir)
         with ThreadPoolExecutor(max_workers=workers) as pool:
-            futures = [pool.submit(worker, task, index) for index, task in enumerate(tasks)]
-            outcomes = [future.result() for future in futures]
+            futures = [
+                pool.submit(worker, task, index) for index, task in enumerate(tasks)
+            ]
+            failure: Exception | None = None
+            for future in futures:
+                try:
+                    outcomes.append(future.result())
+                except Exception as exc:  # noqa: BLE001 - collect every completed worker
+                    if failure is None:
+                        failure = exc
+            if failure is not None:
+                if isinstance(failure, FactoryError):
+                    failure.outcomes = outcomes  # type: ignore[attr-defined]
+                    raise failure
+                wrapped = RuntimeFailure(f"{type(failure).__name__}: {failure}")
+                wrapped.outcomes = outcomes  # type: ignore[attr-defined]
+                raise wrapped from failure
     except Exception:
         workspace.cleanup()
         raise

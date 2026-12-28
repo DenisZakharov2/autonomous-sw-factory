@@ -51,11 +51,13 @@ never the fallback.
 """
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import shlex
 import subprocess
 import sys
+import threading
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -68,6 +70,7 @@ from .runtime.sandbox import (
     sandbox_command,
     sandbox_env,
 )
+from .runtime.staging import reject_symlink_chain
 
 ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 # `Ran 3 tests in 0.003s`, `1 passed in 0.08s`, `finished in 1.2 seconds`:
@@ -175,10 +178,14 @@ _NOOP_FLAGS = frozenset(
     {
         "--help", "-h", "--version", "-V", "--collect-only", "--co",
         "--fixtures", "--markers", "--list", "-list", "-help", "--listTests",
+        "--setup-plan", "--setup-only", "--fixtures-per-test", "--cache-show",
+        "--showConfig", "--no-run",
     }
 )
 _CONFIG_OVERRIDE_FLAGS = frozenset({"-c", "-o", "--override-ini", "--noconftest"})
 _BUNDLED_SHORT_FLAGS = frozenset({"h", "V", "c", "o"})
+_BUNDLED_SHORT_VALUE_FLAGS = frozenset({"c", "o", "k", "m", "W", "p", "r", "n"})
+_GO_NOOP_FLAGS = frozenset({"-n", "-exec"})
 # Only POSIX short-flag runners bundle options (`pytest -qc`).  Go, CTest and
 # Maven spell options as single-dash words (`go test -race -count=1`), so
 # scanning every token would read `-cover` as `-c` and refuse a real run.
@@ -196,8 +203,18 @@ def _invokes_short_flag_runner(argv: list[str]) -> bool:
     return first in _BUNDLED_SHORT_FLAG_RUNNERS
 
 
+def _invokes_go_test(argv: list[str]) -> bool:
+    return (
+        bool(argv)
+        and Path(argv[0]).name == "go"
+        and len(argv) > 1
+        and argv[1] == "test"
+    )
+
+
 def _forbidden_execution_flag(argv: list[str]) -> str | None:
     bundled = _invokes_short_flag_runner(argv)
+    go_test = _invokes_go_test(argv)
     for part in argv:
         # `--` separates runner flags from the test-binary flags (cargo test --,
         # npm test --): those still decide whether any test runs, so keep
@@ -208,6 +225,8 @@ def _forbidden_execution_flag(argv: list[str]) -> str | None:
         if flag in _NOOP_FLAGS:
             return flag
         if flag in _CONFIG_OVERRIDE_FLAGS:
+            return flag
+        if go_test and flag in _GO_NOOP_FLAGS:
             return flag
         if (
             bundled
@@ -220,6 +239,8 @@ def _forbidden_execution_flag(argv: list[str]) -> str | None:
             for short in flag[1:]:
                 if short in _BUNDLED_SHORT_FLAGS:
                     return f"-{short}"
+                if short in _BUNDLED_SHORT_VALUE_FLAGS:
+                    break
     return None
 
 
@@ -248,6 +269,7 @@ def _product_has_files(run_dir: Path, registry: dict[str, Any] | None = None) ->
     if not roots:
         roots = [run_dir / "product"]
     for root in roots:
+        reject_symlink_chain(run_dir, root)
         if not root.is_dir():
             continue
         for _root, _dirs, files in os.walk(root, followlinks=False):
@@ -298,14 +320,6 @@ def _output_mismatch(claimed: str, actual: str) -> str | None:
             "the host's run printed"
         )
     return None
-
-
-def _text(value: Any) -> str:
-    if value is None:
-        return ""
-    if isinstance(value, bytes):
-        return value.decode("utf-8", "replace")
-    return str(value)
 
 
 @dataclass
@@ -382,7 +396,7 @@ def _sandboxed(argv: list[str], run_dir: Path, cwd: Path | None = None) -> list[
     return command
 
 
-def _run(
+def _run(  # noqa: C901
     argv: list[str],
     run_dir: Path,
     timeout: float,
@@ -401,7 +415,7 @@ def _run(
         return None, "", f"working directory is not a directory: {cwd}"
     sandboxed = _sandboxed(argv, run_dir, cwd=cwd)
     try:
-        completed = subprocess.run(
+        proc = subprocess.Popen(
             sandboxed,
             cwd=work,
             env=_execution_env(),
@@ -411,26 +425,60 @@ def _run(
             text=True,
             encoding="utf-8",
             errors="replace",
-            timeout=timeout,
-            check=False,
         )
-    except subprocess.TimeoutExpired as exc:
-        return None, _text(exc.output), f"did not finish within {timeout:g}s"
     except OSError as exc:
         return None, "", f"cannot be started: {exc}"
     except subprocess.SubprocessError as exc:
         return None, "", f"failed: {exc}"
-    output = completed.stdout or ""
-    if len(output) > OUTPUT_LIMIT:
-        output = output[:OUTPUT_LIMIT] + "\n[host replay: output truncated]\n"
-    if completed.returncode != 0:
+    chunks: list[str] = []
+    drained = {"total": 0, "truncated": False}
+
+    def drain() -> None:
+        assert proc.stdout is not None
+        while True:
+            try:
+                chunk = proc.stdout.read(65536)
+            except (OSError, ValueError):
+                break
+            if not chunk:
+                break
+            if drained["total"] >= OUTPUT_LIMIT:
+                drained["truncated"] = True
+                continue
+            take = chunk[: OUTPUT_LIMIT - drained["total"]]
+            chunks.append(take)
+            drained["total"] += len(take)
+            if len(take) < len(chunk):
+                drained["truncated"] = True
+
+    reader = threading.Thread(target=drain, daemon=True)
+    reader.start()
+    timed_out = False
+    try:
+        proc.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        timed_out = True
+        with contextlib.suppress(OSError):
+            proc.kill()
+        with contextlib.suppress(OSError, subprocess.SubprocessError):
+            proc.wait(timeout=5)
+    reader.join(timeout=5)
+    with contextlib.suppress(OSError):
+        if proc.stdout is not None:
+            proc.stdout.close()
+    output = "".join(chunks)
+    if drained["truncated"]:
+        output += "\n[host replay: output truncated]\n"
+    if timed_out:
+        return None, output, f"did not finish within {timeout:g}s"
+    if proc.returncode != 0:
         # Fallback for a sandbox that passed the probe and still failed to
         # build: bwrap names itself on the first line, and that line is
         # infrastructure, not the command's verdict.
         first = next((line.strip() for line in output.splitlines() if line.strip()), "")
         if first.startswith("bwrap:"):
             return None, output, f"sandbox unavailable: {first[:400]}"
-    return completed.returncode, output, None
+    return proc.returncode, output, None
 
 
 def is_allowlisted(argv: list[str], commands: list[list[str]] | None = None) -> bool:

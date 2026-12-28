@@ -22,7 +22,9 @@ call of a step, which was the largest single line item in a real run (see
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
+import math
 import os
 import subprocess
 import time
@@ -33,19 +35,34 @@ from ..credential_proxy import CredentialProxy, start_credential_proxy
 from .base import ExecutionResult, RunContext, RuntimeFailure, safe_write_text
 from .sandbox import sandbox_command, sandbox_env
 
+MAX_USAGE_BYTES = 1024 * 1024
+
+
+def _reject_constant(value: str) -> Any:
+    raise ValueError(f"non-finite JSON constant: {value}")
+
 
 def _read_usage(path: Path) -> dict[str, Any]:
     if path.is_symlink() or not path.is_file():
         return {}
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (json.JSONDecodeError, OSError):
+        with path.open("rb") as stream:
+            raw = stream.read(MAX_USAGE_BYTES + 1)
+        if len(raw) > MAX_USAGE_BYTES:
+            return {}
+        data = json.loads(raw.decode("utf-8"), parse_constant=_reject_constant)
+    except (ValueError, OSError):
         return {}
+    return data if isinstance(data, dict) else {}
 
 
 def _number(value: Any) -> int | float | None:
     """A numeric usage field; booleans are not token counts."""
-    return value if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return None
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
+    return value
 
 
 def _write_prompt_file(run_dir: Path, prompt: str, seq: int | str) -> Path:
@@ -232,6 +249,8 @@ class HermesExecutor:
             if proxy is not None:
                 proxy.stop()
             raise
+        with contextlib.suppress(FileNotFoundError):
+            usage_path.unlink()
         if self.sandbox:
             env = sandbox_env()
         else:
@@ -246,6 +265,7 @@ class HermesExecutor:
         if proxy is not None:
             env.update(proxy.environment())
         started = time.monotonic()
+        exited = False
         try:
             completed = subprocess.run(
                 cmd,
@@ -258,9 +278,11 @@ class HermesExecutor:
                 timeout=self.timeout,
                 check=False,
             )
+            exited = True
         except subprocess.TimeoutExpired as exc:
             elapsed = time.monotonic() - started
             stop_note = self._stop_executor(context)
+            exited = not stop_note
             stdout = (
                 exc.stdout.decode("utf-8", errors="replace")
                 if isinstance(exc.stdout, bytes)
@@ -285,6 +307,7 @@ class HermesExecutor:
                 transcript_path=str(transcript),
             )
         except FileNotFoundError:
+            exited = True
             return ExecutionResult(
                 exit_code=127,
                 stderr=f"hermes binary not found: {self.binary}",
@@ -293,7 +316,7 @@ class HermesExecutor:
         finally:
             if proxy is not None:
                 proxy.stop()
-            if self.executor_user:
+            if self.executor_user and exited:
                 # pid-файл шага больше не нужен: процесс исполнителя завершён.
                 from . import isolation
 

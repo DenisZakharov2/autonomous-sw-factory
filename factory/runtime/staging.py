@@ -13,6 +13,7 @@ are never promoted as part of a tree.
 """
 from __future__ import annotations
 
+import contextlib
 import fnmatch
 import hashlib
 import os
@@ -95,6 +96,31 @@ def _relative(path: Path, parent: Path) -> str:
         raise RuntimeFailure(f"staged path escapes {parent}: {path}") from exc
 
 
+def _force_rmtree(path: Path) -> None:
+    """Remove a staging tree even when the executor made entries read-only."""
+
+    def grant(target: Path) -> None:
+        try:
+            mode = target.lstat().st_mode
+        except OSError:
+            return
+        if stat.S_ISLNK(mode):
+            return
+        with contextlib.suppress(OSError):
+            os.chmod(target, stat.S_IRWXU)
+        if not stat.S_ISDIR(mode):
+            return
+        try:
+            children = list(target.iterdir())
+        except OSError:
+            return
+        for child in children:
+            grant(child)
+
+    grant(path)
+    shutil.rmtree(path)
+
+
 def reject_symlink_chain(root: Path, candidate: Path) -> None:
     """Refuse a symlink anywhere between root and candidate."""
     try:
@@ -129,6 +155,31 @@ def build_plan(  # noqa: C901
     plan: list[StagedPath] = []
     seen: set[Path] = set()
 
+    def covers(cover: StagedPath, item: StagedPath) -> bool:
+        if cover.root != item.root:
+            return False
+        if cover.kind == "tree":
+            return cover.target in item.target.parents
+        if cover.kind == "pattern" and item.kind == "file":
+            return item.target.parent == cover.target and fnmatch.fnmatch(
+                item.target.name, cover.pattern or "*"
+            )
+        return False
+
+    def add_plan(item: StagedPath) -> None:
+        if any(covers(existing, item) for existing in plan):
+            return
+        if item.kind in {"tree", "pattern"}:
+            kept: list[StagedPath] = []
+            for existing in plan:
+                if covers(item, existing):
+                    seen.discard(existing.target)
+                    continue
+                kept.append(existing)
+            plan[:] = kept
+        plan.append(item)
+        seen.add(item.target)
+
     for entry in entries:
         raw = Path(entry.target)
         if entry.root:
@@ -148,7 +199,7 @@ def build_plan(  # noqa: C901
             rel = target.relative_to(project)
             if not rel.parts:
                 raise RuntimeFailure("refusing to stage the project root itself")
-            plan.append(
+            add_plan(
                 StagedPath(
                     target=target,
                     staged=staging / ROOT_DIRNAME / rel,
@@ -158,7 +209,6 @@ def build_plan(  # noqa: C901
                     root=True,
                 )
             )
-            seen.add(target)
             continue
 
         if target == run or run not in target.parents:
@@ -177,7 +227,7 @@ def build_plan(  # noqa: C901
                 )
             staged = staging / _relative(mount, run) / target.name
 
-        plan.append(
+        add_plan(
             StagedPath(
                 target=target,
                 staged=staged,
@@ -187,7 +237,6 @@ def build_plan(  # noqa: C901
                 root=False,
             )
         )
-        seen.add(target)
     return plan
 
 
@@ -221,7 +270,15 @@ def _copy_tree(source: Path, destination: Path) -> None:
         rel = current_path.relative_to(root)
         if current_path.is_symlink():
             raise RuntimeFailure(f"refusing to stage a symlinked directory: {current_path}")
-        dirs[:] = [name for name in dirs if name not in IGNORED_DIR_NAMES]
+        keep_dirs: list[str] = []
+        for name in dirs:
+            child = current_path / name
+            if name in IGNORED_DIR_NAMES:
+                continue
+            if child.is_symlink():
+                raise RuntimeFailure(f"refusing to stage a symlinked directory: {child}")
+            keep_dirs.append(name)
+        dirs[:] = keep_dirs
         target_dir = Path(destination) / rel
         target_dir.mkdir(parents=True, exist_ok=True)
         for name in files:
@@ -243,10 +300,9 @@ def prepare(  # noqa: C901
     run = Path(run_dir).resolve()
     prepared = PreparedStaging(plan=list(plan))
     staging = staging_root(run)
-    if staging.is_symlink():
-        raise RuntimeFailure(f"refusing a symlinked staging directory: {staging}")
+    reject_symlink_chain(run, staging)
     if staging.exists():
-        shutil.rmtree(staging)
+        _force_rmtree(staging)
     staging.mkdir(parents=True, exist_ok=True)
     for entry in plan:
         entry.staged.parent.mkdir(parents=True, exist_ok=True)
@@ -284,14 +340,21 @@ def prepare(  # noqa: C901
                     raise RuntimeFailure(
                         f"refusing a symlinked root artifact: {entry.target}"
                     )
-                if stat.S_ISREG(info.st_mode) and info.st_nlink == 1:
-                    shutil.copyfile(entry.target, entry.staged, follow_symlinks=False)
+                if not stat.S_ISREG(info.st_mode):
+                    raise RuntimeFailure(
+                        f"refusing a non-regular root artifact: {entry.target}"
+                    )
+                if info.st_nlink != 1:
+                    raise RuntimeFailure(
+                        f"refusing a hard-linked root artifact: {entry.target}"
+                    )
+                shutil.copyfile(entry.target, entry.staged, follow_symlinks=False)
     for entry in plan:
         entry.base = _snapshot(entry, run)
     return prepared
 
 
-def _read_regular(path: Path) -> bytes:
+def _read_regular(path: Path, *, max_bytes: int = MAX_FILE_BYTES) -> bytes:
     """Read one staged file through a single fd, checked as it is read.
 
     `lstat` then `read_bytes()` by path leaves a window in which the staged
@@ -320,9 +383,9 @@ def _read_regular(path: Path) -> bytes:
             # turn the witness into artifact bytes.  Nothing legitimate
             # needs one.
             raise RuntimeFailure(f"refusing to promote a hard-linked file: {path}")
-        if info.st_size > MAX_FILE_BYTES:
+        if info.st_size > max_bytes:
             raise RuntimeFailure(
-                f"refusing to promote a file larger than {MAX_FILE_BYTES} bytes: {path}"
+                f"refusing to promote a file larger than {max_bytes} bytes: {path}"
             )
         chunks: list[bytes] = []
         total = 0
@@ -331,9 +394,9 @@ def _read_regular(path: Path) -> bytes:
             if not chunk:
                 break
             total += len(chunk)
-            if total > MAX_FILE_BYTES:
+            if total > max_bytes:
                 raise RuntimeFailure(
-                    f"refusing to promote a file larger than {MAX_FILE_BYTES} bytes: {path}"
+                    f"refusing to promote a file larger than {max_bytes} bytes: {path}"
                 )
             chunks.append(chunk)
         return b"".join(chunks)
@@ -368,13 +431,16 @@ def _protected_parts(base: Sequence[str], parts: Sequence[str]) -> bool:
     return full[:1] in {("checks",), ("runtime",), (".git",)}
 
 
-def _tree_files(root: Path, target_rel: tuple[str, ...]) -> list[tuple[Path, bytes]]:
+def _tree_files(  # noqa: C901
+    root: Path, target_rel: tuple[str, ...]
+) -> list[tuple[Path, bytes]]:
     """Validated (relative, bytes) for every file under root."""
     if root.is_symlink():
         raise RuntimeFailure(f"refusing to promote a symlinked tree: {root}")
     if not root.is_dir():
         raise RuntimeFailure(f"expected a directory in staging: {root}")
     collected: list[tuple[Path, bytes]] = []
+    byte_total = 0
     for current, dirs, files in os.walk(root, followlinks=False):
         current_path = Path(current)
         rel_dir = current_path.relative_to(root)
@@ -393,10 +459,23 @@ def _tree_files(root: Path, target_rel: tuple[str, ...]) -> list[tuple[Path, byt
             if Path(name).suffix in IGNORED_FILE_SUFFIXES:
                 continue
             source = current_path / name
-            payload = _read_regular(source)
             rel = rel_dir / name
             if _protected_parts(target_rel, rel.parts):
                 continue
+            if len(collected) >= MAX_PROMOTE_FILES:
+                raise RuntimeFailure(
+                    "партия promote слишком велика: "
+                    f"больше {MAX_PROMOTE_FILES} файлов "
+                    f"(лимит {MAX_PROMOTE_FILES} / {MAX_PROMOTE_BYTES})"
+                )
+            remaining = MAX_PROMOTE_BYTES - byte_total
+            if remaining < 0:
+                raise RuntimeFailure(
+                    "партия promote слишком велика: "
+                    f"{byte_total} байт (лимит {MAX_PROMOTE_BYTES})"
+                )
+            payload = _read_regular(source, max_bytes=remaining)
+            byte_total += len(payload)
             collected.append((rel, payload))
     return collected
 
@@ -568,7 +647,7 @@ def promote(plan: Sequence[StagedPath], *, run_dir: Path, project: Path) -> list
             reject_symlink_chain(anchor, target)
             if target.is_symlink():
                 raise RuntimeFailure(f"refusing to overwrite a symlink: {target}")
-            previous = target.read_bytes() if target.is_file() else None
+            previous = _read_regular(target) if target.is_file() else None
             if previous == payload:
                 continue
             backups.append((target, previous))
@@ -605,10 +684,9 @@ def promote(plan: Sequence[StagedPath], *, run_dir: Path, project: Path) -> list
 def cleanup(prepared: PreparedStaging, *, run_dir: Path) -> None:
     """Remove staging and every empty artifact directory the step created."""
     staging = staging_root(run_dir)
-    if staging.is_symlink():
-        raise RuntimeFailure(f"refusing to remove a symlinked staging directory: {staging}")
+    reject_symlink_chain(Path(run_dir).resolve(), staging)
     if staging.exists():
-        shutil.rmtree(staging)
+        _force_rmtree(staging)
     for directory in sorted(prepared.created, key=lambda item: len(item.parts), reverse=True):
         try:
             directory.rmdir()

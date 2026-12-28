@@ -569,6 +569,16 @@ def test_mcp_allows_runs_root_under_symlinked_anchor(tmp_path, monkeypatch):
         _reject_symlinks_between(allowed, allowed / "link" / "run-01")
 
 
+def test_mcp_rejects_symlink_looping_back_to_anchor(tmp_path):
+    from factory.mcp_server import _reject_symlinks_between
+
+    allowed = (tmp_path / "runs").resolve()
+    allowed.mkdir()
+    (allowed / "loop").symlink_to(allowed, target_is_directory=True)
+    with pytest.raises(ValueError, match="symlink"):
+        _reject_symlinks_between(allowed, allowed / "loop" / "sub")
+
+
 def test_root_helper_env_allowlist_drops_interpreter_hooks():
     from factory.runtime.root_helper import _child_env
 

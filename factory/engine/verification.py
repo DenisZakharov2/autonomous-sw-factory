@@ -157,6 +157,16 @@ def verification_is_stale(  # noqa: C901
         event_task = event.get("task_id")
         if task_id is not None:
             concerned = event_task == task_id
+            # A stage-level veto, reset or rejected gate on the task's own
+            # stage discards every task verdict on that stage, not only the
+            # verdict of the task that happened to be named.
+            if (
+                not concerned
+                and not event_task
+                and event_stage == stage_id
+                and event_type in {"VETO", "STAGE_RESET", "GATE_DECISION"}
+            ):
+                concerned = True
             # A rejecting or vetoing decision on a later stage that reopens
             # this task's stage discards the task's verdict too.
             if (

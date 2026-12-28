@@ -223,6 +223,30 @@ def test_forbidden_execution_flag_catches_separator_and_bundles():
     assert _forbidden_execution_flag(["pytest", "-q", "-o", "addopts="]) == "-o"
 
 
+def test_stage_level_reset_on_task_stage_invalidates_task_verdict(tmp_path):
+    from factory.engine import verification_is_stale
+
+    verified = {
+        "event_type": "VERIFY",
+        "stage": "s4_build",
+        "task_id": "TASK-001",
+        "verdict": {"status": "PASS"},
+    }
+    for event in (
+        {"event_type": "STAGE_RESET", "stage": "s4_build", "task_id": None},
+        {"event_type": "VETO", "stage": "s4_build", "task_id": None},
+        {
+            "event_type": "GATE_DECISION",
+            "stage": "s4_build",
+            "task_id": None,
+            "verdict": {"status": "FAIL"},
+        },
+    ):
+        assert verification_is_stale(
+            tmp_path, stage_id="s4_build", task_id="TASK-001", events=[verified, event]
+        ), event
+
+
 def test_quarantine_refuses_intermediate_symlink_directory(tmp_path):
     from factory.quarantine import quarantine_skill
 

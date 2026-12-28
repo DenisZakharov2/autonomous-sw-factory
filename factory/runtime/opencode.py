@@ -160,6 +160,7 @@ class OpenCodeExecutor:
             cmd,
             run_dir,
             read_write=self.read_write + tuple(extra_read_write),
+            read_only=(str(prompt_file),),
             staged=staged,
             enabled=self.sandbox,
             executor_user=self.executor_user,
@@ -183,13 +184,19 @@ class OpenCodeExecutor:
             from . import isolation
 
             try:
-                isolation.stop_unit(
-                    context.run_id, context.sequence or context.step, self.executor_user
-                )
+                isolation.stop_unit(context.run_id, context.step_token, self.executor_user)
             except RuntimeFailure as stop_exc:
                 stop_note = f"stop_unit failed: {stop_exc}"
-        stdout = exc.stdout.decode() if isinstance(exc.stdout, bytes) else (exc.stdout or "")
-        stderr = exc.stderr.decode() if isinstance(exc.stderr, bytes) else (exc.stderr or "")
+        stdout = (
+            exc.stdout.decode("utf-8", errors="replace")
+            if isinstance(exc.stdout, bytes)
+            else (exc.stdout or "")
+        )
+        stderr = (
+            exc.stderr.decode("utf-8", errors="replace")
+            if isinstance(exc.stderr, bytes)
+            else (exc.stderr or "")
+        )
         if stop_note:
             stderr = f"{stderr}\n{stop_note}" if stderr else stop_note
         safe_write_text(
@@ -233,7 +240,7 @@ class OpenCodeExecutor:
                 extra_read_write=context.extra_read_write,
                 staged=context.extra_staged,
                 run_id=context.run_id,
-                seq=context.sequence or context.step,
+                seq=context.step_token,
                 credential_proxy=proxy,
                 prompt_file=prompt_file,
             )
@@ -279,9 +286,7 @@ class OpenCodeExecutor:
                 # pid-файл шага больше не нужен: процесс исполнителя завершён.
                 from . import isolation
 
-                isolation.remove_pid_file(
-                    context.run_id, context.sequence or context.step
-                )
+                isolation.remove_pid_file(context.run_id, context.step_token)
         elapsed = time.monotonic() - started
         error = _error_event(completed.stdout)
         exit_code = completed.returncode

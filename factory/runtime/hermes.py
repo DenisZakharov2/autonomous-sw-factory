@@ -43,6 +43,11 @@ def _read_usage(path: Path) -> dict[str, Any]:
         return {}
 
 
+def _number(value: Any) -> int | float | None:
+    """A numeric usage field; booleans are not token counts."""
+    return value if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+
+
 def _write_prompt_file(run_dir: Path, prompt: str, seq: int | str) -> Path:
     """Store the prompt in the run's runtime dir; only its path rides in argv."""
     path = run_dir / "runtime" / f"prompt-{seq}.md"
@@ -167,6 +172,7 @@ class HermesExecutor:
             cmd,
             run_dir,
             read_write=self.read_write + tuple(extra_read_write),
+            read_only=(str(prompt_file),),
             staged=staged,
             enabled=self.sandbox,
             executor_user=self.executor_user,
@@ -185,9 +191,7 @@ class HermesExecutor:
         from . import isolation
 
         try:
-            isolation.stop_unit(
-                context.run_id, context.sequence or context.step, self.executor_user
-            )
+            isolation.stop_unit(context.run_id, context.step_token, self.executor_user)
         except RuntimeFailure as stop_exc:
             return f"\nfailed to stop executor process: {stop_exc}"
         return ""
@@ -198,14 +202,7 @@ class HermesExecutor:
         transcript = context.path_in_runtime()
         prompt_file = context.path_in_runtime("prompt.md")
         safe_write_text(prompt_file, context.prompt)
-        task_tag = (
-            f"{context.task['task_id']}-"
-            if isinstance(context.task, dict) and context.task.get("task_id")
-            else ""
-        )
-        usage_path = context.path_in_executor(
-            f"usage-{task_tag}{context.sequence or context.step}.json"
-        )
+        usage_path = context.path_in_executor(f"usage-{context.step_token}.json")
         proxy: CredentialProxy | None = None
         if self.sandbox:
             if self.executor_user:
@@ -226,7 +223,7 @@ class HermesExecutor:
                 staged=context.extra_staged,
                 stage=context.stage,
                 run_id=context.run_id,
-                seq=context.sequence or context.step,
+                seq=context.step_token,
                 credential_proxy=proxy,
                 prompt_file=prompt_file,
                 action=_order.get("action"),
@@ -264,8 +261,16 @@ class HermesExecutor:
         except subprocess.TimeoutExpired as exc:
             elapsed = time.monotonic() - started
             stop_note = self._stop_executor(context)
-            stdout = exc.stdout.decode() if isinstance(exc.stdout, bytes) else (exc.stdout or "")
-            stderr = exc.stderr.decode() if isinstance(exc.stderr, bytes) else (exc.stderr or "")
+            stdout = (
+                exc.stdout.decode("utf-8", errors="replace")
+                if isinstance(exc.stdout, bytes)
+                else (exc.stdout or "")
+            )
+            stderr = (
+                exc.stderr.decode("utf-8", errors="replace")
+                if isinstance(exc.stderr, bytes)
+                else (exc.stderr or "")
+            )
             safe_write_text(
                 transcript,
                 f"# hermes timeout after {elapsed:.1f}s\n\n## stdout\n{stdout[-20000:]}"
@@ -292,26 +297,22 @@ class HermesExecutor:
                 # pid-файл шага больше не нужен: процесс исполнителя завершён.
                 from . import isolation
 
-                isolation.remove_pid_file(
-                    context.run_id, context.sequence or context.step
-                )
+                isolation.remove_pid_file(context.run_id, context.step_token)
         elapsed = time.monotonic() - started
         usage_raw = _read_usage(usage_path)
         failed = bool(usage_raw.get("failed")) or usage_raw.get("completed") is False
         exit_code = completed.returncode
         if failed and exit_code == 0:
             exit_code = 1
-        tokens = usage_raw.get("total_tokens")
+        tokens = _number(usage_raw.get("total_tokens"))
         usage = {
             "seconds": round(elapsed, 3),
-            "tokens_total": int(tokens)
-            if isinstance(tokens, (int, float)) and not isinstance(tokens, bool)
-            else None,
-            "tokens_in": usage_raw.get("input_tokens"),
-            "tokens_out": usage_raw.get("output_tokens"),
-            "cache_read": usage_raw.get("cache_read_tokens"),
-            "api_calls": usage_raw.get("api_calls"),
-            "usd": usage_raw.get("estimated_cost_usd"),
+            "tokens_total": int(tokens) if tokens is not None else None,
+            "tokens_in": _number(usage_raw.get("input_tokens")),
+            "tokens_out": _number(usage_raw.get("output_tokens")),
+            "cache_read": _number(usage_raw.get("cache_read_tokens")),
+            "api_calls": _number(usage_raw.get("api_calls")),
+            "usd": _number(usage_raw.get("estimated_cost_usd")),
             "model": usage_raw.get("model"),
         }
         display = [("<prompt>" if item == context.prompt else item) for item in cmd]

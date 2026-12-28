@@ -79,14 +79,20 @@ class RecordingExecutor:
         self.ends: dict[str, float] = {}
         self.worktrees: dict[str, str] = {}
         self.extras: dict[str, tuple[str, ...]] = {}
+        self.step_tokens: dict[str, object] = {}
+        self.prompt_paths: dict[str, str] = {}
         self.lock = threading.Lock()
 
     def execute(self, order, context):  # noqa: ARG002
         task_id = str(context.task["task_id"])
+        prompt_path = context.path_in_runtime("prompt.md")
+        prompt_path.write_text(context.prompt or "prompt", encoding="utf-8")
         with self.lock:
             self.starts[task_id] = time.monotonic()
             self.worktrees[task_id] = str(context.run_dir)
             self.extras[task_id] = tuple(context.extra_read_write)
+            self.step_tokens[task_id] = context.step_token
+            self.prompt_paths[task_id] = str(prompt_path)
         try:
             if task_id in self.fail:
                 raise RuntimeError(f"executor failed for {task_id}")
@@ -301,3 +307,29 @@ def test_a_parallel_task_that_does_not_fit_the_window_is_not_executed(build_env,
     assert (run_dir / "runtime" / "parallel-TASK-A.prompt.md").is_file()
     assert load_state(run_dir)["tasks"]["TASK-A"]["status"] == "pending"
     assert not (run_dir / "runtime" / "worktrees").exists()
+
+
+def test_parallel_workers_use_run_runtime_and_task_scoped_step_tokens(build_env):
+    """RUN-05: prompts do not land in worktrees and step tokens are unique."""
+    runs, run_dir, stage = build_env
+    tasks = list(_tasks(run_dir).values())
+    executor = RecordingExecutor(sleep=0.05)
+
+    batch = run_parallel_tasks(
+        "run-01", run_dir, stage, tasks, executor, root=runs, max_workers=2
+    )
+
+    assert batch.all_ok, [item.error for item in batch.outcomes]
+    tokens = [str(token) for token in executor.step_tokens.values()]
+    assert len(set(tokens)) == 2
+    assert any(token.startswith("TASK-A-") for token in tokens)
+    assert any(token.startswith("TASK-B-") for token in tokens)
+    for task_id, prompt_path in executor.prompt_paths.items():
+        path = Path(prompt_path)
+        assert path.is_file()
+        assert (run_dir / "runtime") in path.parents
+        assert not any(
+            item.task_id == task_id and "runtime/" in changed
+            for item in batch.outcomes
+            for changed in item.changed
+        )

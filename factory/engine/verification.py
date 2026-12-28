@@ -140,11 +140,16 @@ def verification_is_stale(  # noqa: C901
     if last is None:
         return True
     pipeline = load_pipeline()
-    # Stages whose `rework_to` points at this stage: a rejecting, escalating
-    # or resetting decision on one of them reopens this stage's work, so its
-    # old verdict can no longer vouch for the current bytes.
-    rework_from = {
-        str(stage["id"]) for stage in pipeline["stages"] if str(stage.get("rework_to")) == stage_id
+    from ..pipeline import rework_scope
+
+    # Stages whose rejection or veto reopens this stage — including stages
+    # that reopen it through an intermediate stage (`s6_security` -> `s4_build`
+    # reopens `s5_acceptance` too).  An old verdict on a reopened stage can no
+    # longer vouch for its bytes.
+    reopening = {
+        str(stage["id"])
+        for stage in pipeline["stages"]
+        if str(stage["id"]) != stage_id and stage_id in rework_scope(pipeline, str(stage["id"]))
     }
     for event in events[last + 1 :]:
         event_type = str(event.get("event_type") or "")
@@ -152,21 +157,24 @@ def verification_is_stale(  # noqa: C901
         event_task = event.get("task_id")
         if task_id is not None:
             concerned = event_task == task_id
+            # A rejecting or vetoing decision on a later stage that reopens
+            # this task's stage discards the task's verdict too.
+            if (
+                not concerned
+                and event_stage in reopening
+                and event_type in {"VETO", "STAGE_RESET", "GATE_DECISION"}
+            ):
+                concerned = True
         else:
             concerned = event_stage == stage_id
             # A decision on a later stage that sends work back to this one
             # reopens this stage: treat it as churn of this subject.
             if (
                 not concerned
-                and event_stage in rework_from
+                and event_stage in reopening
                 and event_type in {"VETO", "REWORK", "STAGE_RESET", "TASK_RESET", "GATE_DECISION"}
             ):
                 concerned = True
-            # A producer's (re)submission on this stage — including a child
-            # task's `ARTIFACT_SUBMIT` on s4_build — moves the bytes under
-            # the stage-level verdict.
-            if event_type == "ARTIFACT_SUBMIT" and event_stage != stage_id:
-                concerned = False
         if not concerned:
             continue
         if event_type in {"VETO", "REWORK", "STAGE_RESET", "TASK_RESET"}:

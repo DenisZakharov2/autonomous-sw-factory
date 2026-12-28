@@ -1,10 +1,10 @@
 # PROJECT_STATUS — снимок состояния проекта
 
-**Дата снимка:** 2026-12-27  \
-**Версия:** 1.3.0 (ветка `main`, независимый code review батчей 1–5 закрыт)  \
-**Коммит `main`:** `90a1410` (batch 5 + SEC-08/09/11, merge PR #48)  \
-**Последний релиз:** [v1.3.0](https://github.com/DenisZakharov2/autonomous-sw-factory/releases/tag/v1.3.0)  \
-**Состояние репозитория:** v1.3.0 — закрыты 78 находок независимого code review батчей 1–5.
+**Дата снимка:** 2026-12-28  \
+**Версия:** 1.3.1 (ветка `main`, закрыты остаточные пункты code review батчей 1–5)  \
+**Коммит `main`:** обновляется при выпуске v1.3.1  \
+**Последний релиз:** [v1.3.1](https://github.com/DenisZakharov2/autonomous-sw-factory/releases/tag/v1.3.1)  \
+**Состояние репозитория:** v1.3.1 — закрыты остаточные пункты ENG-03, ENG-08, RUN-01, RUN-05, RUN-06, RUN-09, RUN-12.
 
 > Это снимок «как есть» на указанную дату. Плановый документ — `HANDOFF.md`, история изменений — `CHANGELOG.md`.
 
@@ -18,10 +18,10 @@
 - **Multi-approver gates завершён (v1.0.31):** `approvers[]`, `required_approvals`, частичные аппрувы, JTI, reset с сохранением attempts.
 - **Rework-цикл исправлен (v1.0.32):** повторные reject'ы при доработке снова считаются, fresh PASS открывает новый цикл аппрува, старые аппрувы не переносятся; 4 упавших теста 1.0.31 починены без ослабления инвариантов.
 - **Backup/Restore завершён (v1.0.33):** подписанные бандлы, `factory backup`/`factory restore`, 11 тестов, `docs/backup-restore.md`.
-- **Текущая версия репозитория:** `v1.3.0` (закрытие независимого code review батчей 1–5: безопасность, движок, рантайм, состояние, eval/UI/CLI/CI; ранее v1.2.1 — MCP hardening по пост-фикс аудиту v1.2.0). Подробности — в `CHANGELOG.md`.
+- **Текущая версия репозитория:** `v1.3.1` (закрыты остаточные пункты code review батчей 1–5: ENG-03, ENG-08, RUN-01, RUN-05, RUN-06, RUN-09, RUN-12; ранее v1.3.0 — закрытие 78 находок). Подробности — в `CHANGELOG.md`.
 - **Эргономика для ИИ-агентов (v1.2.0):** опциональный read-only MCP-сервер `factory/mcp_server.py` (stdio, только stdlib) с инструментами `factory_doctor`, `factory_status`, `factory_next`, `factory_verify`, `factory_reliability_check` и без мутирующих операций; единый конверт `{ok, errors, warnings, details}` для `doctor`, `quarantine scan`, `quarantine verify-lock`, `lock check`; CI-проверка текстовой и версионной гигиены.
 - **Пост-фикс аудит v1.2.0 (v1.2.1):** `runs_root` в MCP ограничен `--runs-root` сервера и не принимает симлинки; невалидный тип `arguments` возвращает `-32602`; неожиданные исключения санитизируются; строка stdin ограничена 1 MiB; в схемах `additionalProperties: false`; `check_text_hygiene` ловит битые относительные Markdown-ссылки.
-- **Независимый code review батчей 1–5 (v1.3.0):** закрыты 78 находок (SEC-01..SEC-13, ENG-01..ENG-16, RUN-01..RUN-16, STA-01..STA-18, OPS-01..OPS-15); регрессионные тесты — `tests/test_audit_phase1.py`, `tests/test_audit_batch4.py`, `tests/test_audit_batch5.py`.
+- **Независимый code review батчей 1–5 (v1.3.0):** закрыты 78 находок (SEC-01..SEC-13, ENG-01..ENG-16, RUN-01..RUN-16, STA-01..STA-18, OPS-01..OPS-15); повторная сверка по коду в v1.3.1 закрыла остаточные пункты ENG-03, ENG-08, RUN-01, RUN-05, RUN-06, RUN-09, RUN-12; регрессионные тесты — `tests/test_audit_phase1.py`, `tests/test_audit_batch4.py`, `tests/test_audit_batch5.py`.
 - **Фазы 1–3 плана:** закрыты полностью (включая задачу 3.5 — Hosted runtime docker-compose, v1.0.45); рекомендации раздела 6 отчёта v1.1.1 (read-only MCP, `--json`, `check_text_hygiene`) реализованы в v1.2.0, находки пост-фикс аудита закрыты в v1.2.1, независимый code review батчей 1–5 закрыт в v1.3.0; дальнейшие работы — технический долг.
 
 ---
@@ -50,6 +50,7 @@
 
 | Версия | Что вошло |
 |---|---|
+| **1.3.1** | Остаточные пункты code review батчей 1–5: цепочка `rework_to` в свежести вердиктов и целостности, строгий scope задач и владельцев root-артефактов, runtime/step-token в параллельных worktree, snapshot replay, кодировки и bool-токены адаптеров, CRLF frontmatter ролей |
 | **1.3.0** | Независимый code review батчей 1–5: закрыты 78 находок — безопасность (sandbox, credential proxy, quarantine, root helper pidfd), движок и верификация, рантайм/цикл/адаптеры, состояние/политики/интеграции, eval/UI/CLI/CI |
 | **1.2.1** | Fix-kit пост-фикс аудита v1.2.0: MCP `runs_root` в границах `--runs-root` и без симлинков, строгая валидация `arguments`, санитизация исключений, лимит строки 1 MiB, `additionalProperties: false`; проверка битых относительных Markdown-ссылок в `check_text_hygiene` |
 | **1.2.0** | Read-only MCP-сервер (stdio, 5 read-only инструментов), единый `--json` конверт `{ok, errors, warnings, details}` для `doctor`/`quarantine scan`/`quarantine verify-lock`/`lock check`, `scripts/check_text_hygiene.py` в CI lint |

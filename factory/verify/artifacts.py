@@ -64,7 +64,6 @@ def artifact_integrity_errors(  # noqa: C901
     submitted: dict[str, dict[str, dict[str, Any]]] = {}
     task_done: dict[str, list[dict[str, Any]]] = {}
     task_submitted: dict[str, dict[str, dict[str, Any]]] = {}
-    by_id = {stage["id"]: stage for stage in load_pipeline()["stages"]}
     for event in events:
         artifacts = event.get("artifacts") or []
         verdict = (event.get("verdict") or {}).get("status")
@@ -83,27 +82,22 @@ def artifact_integrity_errors(  # noqa: C901
             if task:
                 task_submitted.pop(str(task), None)
             elif stage:
-                submitted.pop(stage, None)
-                # A rejecting decision sends work back down the `rework_to`
-                # chain: submissions on every stage it reopens are stale too.
-                if event_type == "GATE_DECISION" and verdict in {
-                    "FAIL", "BLOCKED", "NEEDS_HUMAN"
-                }:
-                    cursor = stage
-                    seen = {stage}
-                    while True:
-                        target = str(by_id.get(cursor, {}).get("rework_to") or "")
-                        if not target or target == cursor or target in seen:
-                            break
-                        submitted.pop(target, None)
-                        seen.add(target)
-                        cursor = target
-                # Resetting a stage reopens every task on it: drop their
-                # submissions so a stale task record cannot bind a removed file.
-                if event_type == "STAGE_RESET":
-                    for task_id, task_record in state["tasks"].items():
-                        if task_record.get("stage") == stage:
-                            task_submitted.pop(str(task_id), None)
+                # A rejecting decision or veto sends work back down the
+                # `rework_to` chain: submissions on every stage it reopens
+                # are stale too.  Resetting a stage reopens it alone.
+                reopened = {stage}
+                if event_type in {"GATE_DECISION", "VETO"}:
+                    from ..pipeline import rework_scope
+
+                    reopened = set(rework_scope(load_pipeline(), stage))
+                for reopened_stage in reopened:
+                    submitted.pop(reopened_stage, None)
+                # Reopened stages put their tasks back to `pending`: drop
+                # their submissions so a stale record cannot bind a removed
+                # file.
+                for task_id, task_record in state["tasks"].items():
+                    if task_record.get("stage") in reopened:
+                        task_submitted.pop(str(task_id), None)
             continue
         if not isinstance(artifacts, list) or not artifacts:
             continue

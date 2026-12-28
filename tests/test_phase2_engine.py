@@ -28,12 +28,18 @@ from factory.engine import (
 from factory.engine.core import _validate_plan_graph
 from factory.engine.gates import _is_jti_spent, _verify_approval_token
 from factory.engine.lifecycle import _archive_existing
+from factory.engine.verification import verification_is_stale
 from factory.errors import JournalError, RunError
 from factory.invariants import ERROR, check_invariants
 from factory.journal import read_events, sha256_file
 from factory.pipeline import validate_pipeline
 from factory.state import load_state, save_state
-from factory.verify import artifact_integrity_errors, check_state_consistency, verify_run
+from factory.verify import (
+    artifact_integrity_errors,
+    check_state_consistency,
+    verification_policy_errors,
+    verify_run,
+)
 from factory.verify.roles import parse_role
 
 KEY = b"a" * 32
@@ -520,3 +526,119 @@ def test_inv06_checks_schema_exists():
         f.id == "INV-06" and f.severity == ERROR and "schema" in f.message
         for f in findings
     ), [f.message for f in findings]
+
+
+# ---------------------------------------------------------------------------
+# ENG-03 (остаток): цепочка rework инвалидирует промежуточные и task-вердикты
+# ---------------------------------------------------------------------------
+def test_rework_chain_invalidates_intermediate_stage_verdict(tmp_path):
+    events = [
+        {
+            "event_type": "VERIFY",
+            "stage": "s5_acceptance",
+            "task_id": None,
+            "verdict": {"status": "PASS"},
+        },
+        {
+            "event_type": "GATE_DECISION",
+            "stage": "s6_security",
+            "task_id": None,
+            "verdict": {"status": "FAIL"},
+        },
+    ]
+    assert verification_is_stale(tmp_path, stage_id="s5_acceptance", events=events)
+
+
+def test_rework_chain_invalidates_reopened_task_verdict(tmp_path):
+    events = [
+        {
+            "event_type": "VERIFY",
+            "stage": "s4_build",
+            "task_id": "TASK-001",
+            "verdict": {"status": "PASS"},
+        },
+        {
+            "event_type": "GATE_DECISION",
+            "stage": "s5_acceptance",
+            "task_id": None,
+            "verdict": {"status": "FAIL"},
+        },
+    ]
+    assert verification_is_stale(
+        tmp_path, stage_id="s4_build", task_id="TASK-001", events=events
+    )
+
+
+def test_gate_reject_clears_task_verdicts_on_reopened_stage():
+    events = [
+        {
+            "event_type": "VERIFY",
+            "stage": "s4_build",
+            "task_id": "TASK-001",
+            "verdict": {"status": "PASS"},
+            "artifacts": [],
+        },
+        {
+            "event_type": "GATE_DECISION",
+            "stage": "s5_acceptance",
+            "task_id": None,
+            "verdict": {"status": "FAIL"},
+            "artifacts": [],
+        },
+        {
+            "event_type": "TASK_DONE",
+            "stage": "s4_build",
+            "task_id": "TASK-001",
+            "verdict": {"status": "PASS"},
+            "artifacts": [],
+        },
+    ]
+    errors = verification_policy_errors({"verification_policy": "role"}, events)
+    assert any("TASK_DONE without a preceding VERIFY PASS" in e for e in errors), errors
+
+
+# ---------------------------------------------------------------------------
+# ENG-08 (остаток): VETO/GATE_DECISION FAIL очищают цепочку rework_to
+# ---------------------------------------------------------------------------
+@pytest.mark.parametrize(
+    ("event_type", "stage"),
+    [("VETO", "s6_security"), ("GATE_DECISION", "s5_acceptance")],
+)
+def test_chain_rework_clears_task_submissions(tmp_path, event_type, stage):
+    _write(tmp_path, "product/src/other.py", "x = 1\n")
+    other_hash = sha256_file(tmp_path / "product/src/other.py")
+    state = {
+        "mode": "nano",
+        "stage_status": {"s4_build": "review"},
+        "tasks": {
+            "TASK-001": {
+                "task_id": "TASK-001",
+                "stage": "s4_build",
+                "status": "review",
+                "artifacts": ["product/src/other.py"],
+            }
+        },
+    }
+    events = [
+        {
+            "event_type": "ARTIFACT_SUBMIT",
+            "stage": "s4_build",
+            "task_id": "TASK-001",
+            "artifacts": [{"path": "product/src/todo.py", "sha256": "deadbeef"}],
+        },
+        {
+            "event_type": event_type,
+            "stage": stage,
+            "task_id": None,
+            "verdict": {"status": "FAIL"},
+            "artifacts": [],
+        },
+        {
+            "event_type": "ARTIFACT_SUBMIT",
+            "stage": "s4_build",
+            "task_id": "TASK-001",
+            "artifacts": [{"path": "product/src/other.py", "sha256": other_hash}],
+        },
+    ]
+    errors = artifact_integrity_errors(tmp_path, state, events)
+    assert not any("artifact is missing: product/src/todo.py" in e for e in errors), errors

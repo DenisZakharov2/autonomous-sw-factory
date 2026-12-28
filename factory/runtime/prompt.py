@@ -62,11 +62,13 @@ def _role_card(role: str) -> tuple[str, str]:
     path = resolve_role_card(role)
     if path is None or not path.is_file():
         return role, ""
-    text = path.read_text(encoding="utf-8")
-    if text.startswith("---\n"):
-        end = text.find("\n---\n", 4)
-        if end != -1:
-            text = text[end + 5 :]
+    text = path.read_text(encoding="utf-8").replace("\r\n", "\n").replace("\r", "\n")
+    lines = text.split("\n")
+    if lines and lines[0].strip() == "---":
+        for index in range(1, len(lines)):
+            if lines[index].strip() == "---":
+                text = "\n".join(lines[index + 1 :])
+                break
     return role, _clip(text, ROLE_CARD_LIMIT)
 
 

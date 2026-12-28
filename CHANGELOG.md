@@ -4,6 +4,30 @@ All notable changes are recorded here. From `1.0.0` the project follows Semantic
 
 ---
 
+## [1.3.1] — 2026-12-28
+
+Остаточные пункты независимого code review батчей 1–5, выявленные повторной сверкой 78 находок по коду: `ENG-03`, `ENG-08`, `RUN-01`, `RUN-05`, `RUN-06`, `RUN-09`, `RUN-12`.
+
+### Движок и верификация
+
+- `ENG-03`: `verification_is_stale()` учитывает откат/вето на стадиях, которые переоткрывают субъект через всю цепочку `rework_to` (включая промежуточные стадии и task-level вердикты переоткрытого `s4_build`); `verification_policy_errors()` очищает вердикты и judgements всей цепочки, включая задачи. Freshness task-отчёта по-прежнему считается по полному набору хэшей текущих артефактов: отдельного verifier-handover события у задачи нет, поэтому неизменённая повторная сдача сохраняет вердикт.
+- `ENG-08`: `artifact_integrity_errors()` очищает `submitted` и `task_submitted` для всей цепочки `rework_to` при `VETO` и отклоняющем `GATE_DECISION`, а также task-записи переоткрытых стадий.
+
+### Рантайм и адаптеры
+
+- `RUN-01`: task-ордера открывают на запись строго `deliverable.md` и `Allowed Files` (без файловых артефактов этапа), stage-ордера фильтруют и корневые артефакты по владельцу.
+- `RUN-05`: параллельные worktree пишут prompt/usage/transcript в `runtime/` контрольного прогона, а не в worktree; prompt монтируется в `bwrap` read-only; `RunContext.step_token` включает `task_id` и используется в pid/usage/seq; outcomes прикрепляются к ошибке drift воркеров, чтобы usage не терялся.
+- `RUN-06`: after-snapshot в `RecordingExecutor` получает `stage_id` и общий кэш, поэтому `backups/` на `s_in` и неизменённые файлы не искажают кассету.
+- `RUN-09`: `TimeoutExpired` декодируется с `errors="replace"` в обоих адаптерах; bool-значения отбрасываются во всех token/cost полях Hermes.
+- `RUN-12`: frontmatter карточки роли снимается построчно с нормализацией CRLF.
+
+### Проверено
+
+- `ruff check factory/ tests/ scripts/`, `mypy`, `node --check factory/ui/static/app.js`, `compileall`, `scripts/check_text_hygiene.py`, `scripts/sync_nano_fixture.py --check` — чисто.
+- Полный локальный `pytest` — 1153 passed, 4 skipped (1157 collected), exit 0; регрессионные тесты добавлены в `tests/test_phase2_engine.py`, `tests/test_batch3_runtime_adapters.py`, `tests/test_runtime_adapters.py`, `tests/test_runtime_worktrees.py`.
+
+---
+
 ## [1.3.0] — 2026-12-27
 
 Закрытие независимого code review пяти батчей (`Audit/code_review_report_batch_1..5`, 78 находок).

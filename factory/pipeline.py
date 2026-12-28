@@ -38,6 +38,28 @@ def stage_map(pipeline: dict[str, Any]) -> dict[str, dict[str, Any]]:
     return {stage["id"]: stage for stage in pipeline["stages"]}
 
 
+def rework_scope(pipeline: dict[str, Any], stage_id: str) -> list[str]:
+    """Stages reopened when a gate decision on `stage_id` rejects or vetoes.
+
+    Mirrors `_reset_rework_chain`: a stage whose `rework_to` is another stage
+    reopens the target and every stage between them by `order`.  A stage that
+    reworks to itself reopens only its own tasks.
+    """
+    by_id = stage_map(pipeline)
+    stage = by_id.get(stage_id)
+    if stage is None:
+        return []
+    target_id = str(stage.get("rework_to") or stage_id)
+    if target_id == stage_id or target_id not in by_id:
+        return [stage_id]
+    target = by_id[target_id]
+    return [
+        str(item["id"])
+        for item in pipeline["stages"]
+        if target["order"] <= item["order"] <= stage["order"]
+    ]
+
+
 def artifact_map(registry: dict[str, Any]) -> dict[str, dict[str, Any]]:
     return {key: value for key, value in registry["artifacts"].items()}
 

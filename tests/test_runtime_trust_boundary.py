@@ -667,7 +667,8 @@ def test_root_artifact_is_written_through_staging(run, monkeypatch):
                 "root": True,
                 "owner": "00-orchestrator",
             }
-        ]
+        ],
+        "next_role": "00-orchestrator",
     }
     stage = staging_root(run)
     plan = build_plan(
@@ -797,7 +798,8 @@ def test_root_artifact_exposes_one_file_not_the_project(monkeypatch):
         order = {
             "artifacts": [
                 {"id": "lock", "path": "skills-lock.json", "root": True, "owner": "20"}
-            ]
+            ],
+            "next_role": "20",
         }
         entries = _collect_writable_paths(order, run_dir, None)
         staged_root = staging_root(run_dir) / "_root"

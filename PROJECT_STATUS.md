@@ -1,10 +1,10 @@
 # PROJECT_STATUS — снимок состояния проекта
 
 **Дата снимка:** 2026-12-28  \
-**Версия:** 1.3.2 (ветка `main`, закрыты 31 пункт code review пяти батчей v1.3.0 — волны 1–4)  \
-**Коммит `main`:** merge PR в `main` (squash `fix/audit-v131-waves-1-4`, v1.3.2)  \
-**Последний релиз:** [v1.3.2](https://github.com/DenisZakharov2/autonomous-sw-factory/releases/tag/v1.3.2)  \
-**Состояние репозитория:** v1.3.2 — закрыты 39 находок независимого code review v1.3.0 (волны 1–4), 34 регрессионных теста в `tests/test_audit_v131.py`.
+**Версия:** 1.3.3 (ветка `main`, пост-аудит исправления POST-01..POST-04 поверх v1.3.2)  \
+**Коммит `main`:** merge PR в `main` (squash `fix/post-audit-v132`, v1.3.3)  \
+**Последний релиз:** [v1.3.3](https://github.com/DenisZakharov2/autonomous-sw-factory/releases/tag/v1.3.3)  \
+**Состояние репозитория:** v1.3.3 — пост-аудит исправления POST-01..POST-04, 36 регрессионных тестов в `tests/test_audit_v131.py`.
 
 > Это снимок «как есть» на указанную дату. Плановый документ — `HANDOFF.md`, история изменений — `CHANGELOG.md`.
 
@@ -18,7 +18,7 @@
 - **Multi-approver gates завершён (v1.0.31):** `approvers[]`, `required_approvals`, частичные аппрувы, JTI, reset с сохранением attempts.
 - **Rework-цикл исправлен (v1.0.32):** повторные reject'ы при доработке снова считаются, fresh PASS открывает новый цикл аппрува, старые аппрувы не переносятся; 4 упавших теста 1.0.31 починены без ослабления инвариантов.
 - **Backup/Restore завершён (v1.0.33):** подписанные бандлы, `factory backup`/`factory restore`, 11 тестов, `docs/backup-restore.md`.
-- **Текущая версия репозитория:** `v1.3.2` (закрыты 31 пункт независимого code review v1.3.0 — волны 1–4; ранее v1.3.1 — остаточные пункты ENG-03, ENG-08, RUN-01, RUN-05, RUN-06, RUN-09, RUN-12; v1.3.0 — закрытие 78 находок). Подробности — в `CHANGELOG.md`.
+- **Текущая версия репозитория:** `v1.3.3` (пост-аудит исправления POST-01..POST-04; ранее v1.3.2 — закрыты 31 пункт независимого code review v1.3.0 — волны 1–4; v1.3.1 — остаточные пункты ENG-03, ENG-08, RUN-01, RUN-05, RUN-06, RUN-09, RUN-12; v1.3.0 — закрытие 78 находок). Подробности — в `CHANGELOG.md`.
 - **Эргономика для ИИ-агентов (v1.2.0):** опциональный read-only MCP-сервер `factory/mcp_server.py` (stdio, только stdlib) с инструментами `factory_doctor`, `factory_status`, `factory_next`, `factory_verify`, `factory_reliability_check` и без мутирующих операций; единый конверт `{ok, errors, warnings, details}` для `doctor`, `quarantine scan`, `quarantine verify-lock`, `lock check`; CI-проверка текстовой и версионной гигиены.
 - **Пост-фикс аудит v1.2.0 (v1.2.1):** `runs_root` в MCP ограничен `--runs-root` сервера и не принимает симлинки; невалидный тип `arguments` возвращает `-32602`; неожиданные исключения санитизируются; строка stdin ограничена 1 MiB; в схемах `additionalProperties: false`; `check_text_hygiene` ловит битые относительные Markdown-ссылки.
 - **Независимый code review батчей 1–5 (v1.3.0):** закрыты 78 находок (SEC-01..SEC-13, ENG-01..ENG-16, RUN-01..RUN-16, STA-01..STA-18, OPS-01..OPS-15); повторная сверка по коду в v1.3.1 закрыла остаточные пункты ENG-03, ENG-08, RUN-01, RUN-05, RUN-06, RUN-09, RUN-12; регрессионные тесты — `tests/test_audit_phase1.py`, `tests/test_audit_batch4.py`, `tests/test_audit_batch5.py`. Повторный независимый code review v1.3.0 (39 находок, волны 1–4) закрыт в v1.3.2 — 31 пункт, 34 регрессионных теста в `tests/test_audit_v131.py`.
@@ -50,6 +50,7 @@
 
 | Версия | Что вошло |
 |---|---|
+| **1.3.3** | Пост-аудит исправления `POST-01`..`POST-04`: `host_verify` не ложно отклоняет go-флаги (`-race`, `-count=1`, `-cover`, `-short`) и ловит `-help`; stage-level `VETO`/`STAGE_RESET`/отклоняющий `GATE_DECISION` инвалидирует task-вердикты стадии; MCP отклоняет симлинк, ведущий обратно к `allowed_root`; prompt-файл адаптеров монтируется read-only по resolved-пути, help `--gate` упоминает `artifact-rerecord`; `tests/test_audit_v131.py` (36 тестов) |
 | **1.3.2** | Повторный независимый code review v1.3.0 (39 находок), волны 1–4 — 31 пункт: staging deletion/rollback и snapshot-дельта без затирания прямых записей, `rework_scope` в верификации, sandbox-маски и capability-флаги, `host_verify` list-флаги, quarantine/rerecord/gates precheck, worktree merge, backup/journal/checkpoint, Docker/UI SSE/`app.js`, MCP/root_helper/credential_proxy, eval/CLI/plugins/policies/reliability/trace, mypy scope; `tests/test_audit_v131.py` (34 теста) |
 | **1.3.1** | Остаточные пункты code review батчей 1–5: цепочка `rework_to` в свежести вердиктов и целостности, строгий scope задач и владельцев root-артефактов, runtime/step-token в параллельных worktree, snapshot replay, кодировки и bool-токены адаптеров, CRLF frontmatter ролей |
 | **1.3.0** | Независимый code review батчей 1–5: закрыты 78 находок — безопасность (sandbox, credential proxy, quarantine, root helper pidfd), движок и верификация, рантайм/цикл/адаптеры, состояние/политики/интеграции, eval/UI/CLI/CI |

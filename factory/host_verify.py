@@ -174,14 +174,30 @@ def _matches(argv: list[str], prefix: list[str]) -> bool:
 _NOOP_FLAGS = frozenset(
     {
         "--help", "-h", "--version", "-V", "--collect-only", "--co",
-        "--fixtures", "--markers", "--list", "-list", "--listTests",
+        "--fixtures", "--markers", "--list", "-list", "-help", "--listTests",
     }
 )
 _CONFIG_OVERRIDE_FLAGS = frozenset({"-c", "-o", "--override-ini", "--noconftest"})
 _BUNDLED_SHORT_FLAGS = frozenset({"h", "V", "c", "o"})
+# Only POSIX short-flag runners bundle options (`pytest -qc`).  Go, CTest and
+# Maven spell options as single-dash words (`go test -race -count=1`), so
+# scanning every token would read `-cover` as `-c` and refuse a real run.
+_BUNDLED_SHORT_FLAG_RUNNERS = frozenset({"pytest", "unittest", "rspec"})
+
+
+def _invokes_short_flag_runner(argv: list[str]) -> bool:
+    """Does argv run pytest/unittest/rspec, directly or via `python -m`?"""
+    first = Path(argv[0]).name if argv else ""
+    if first.startswith("python"):
+        if len(argv) > 2 and argv[1] == "-m":
+            first = Path(argv[2]).name
+        elif len(argv) > 1:
+            first = Path(argv[1]).name
+    return first in _BUNDLED_SHORT_FLAG_RUNNERS
 
 
 def _forbidden_execution_flag(argv: list[str]) -> str | None:
+    bundled = _invokes_short_flag_runner(argv)
     for part in argv:
         # `--` separates runner flags from the test-binary flags (cargo test --,
         # npm test --): those still decide whether any test runs, so keep
@@ -193,7 +209,12 @@ def _forbidden_execution_flag(argv: list[str]) -> str | None:
             return flag
         if flag in _CONFIG_OVERRIDE_FLAGS:
             return flag
-        if flag.startswith("-") and not flag.startswith("--") and len(flag) > 2:
+        if (
+            bundled
+            and flag.startswith("-")
+            and not flag.startswith("--")
+            and len(flag) > 2
+        ):
             # Bundled short flags (`pytest -qc`, `-qh`, `-qV`) hide a no-op or
             # config override inside one token.
             for short in flag[1:]:

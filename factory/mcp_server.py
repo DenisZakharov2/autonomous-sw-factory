@@ -90,7 +90,7 @@ def _reject_symlinks_between(allowed_root: Path, candidate: Path) -> None:
     parts = absolute.parts
     anchor_index = 0
     found = False
-    for index in range(len(parts), 0, -1):
+    for index in range(1, len(parts) + 1):
         prefix = Path(*parts[:index])
         try:
             if prefix.resolve() == allowed_root:

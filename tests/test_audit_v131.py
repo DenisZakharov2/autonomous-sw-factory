@@ -204,10 +204,47 @@ def test_forbidden_execution_flag_catches_separator_and_bundles():
 
     assert _forbidden_execution_flag(["cargo", "test", "--", "--list"])
     assert _forbidden_execution_flag(["go", "test", "-list", "."])
+    assert _forbidden_execution_flag(["go", "test", "-help"])
     assert _forbidden_execution_flag(["pytest", "-qc", "/dev/null"])
     assert _forbidden_execution_flag(["pytest", "-qh"])
     assert _forbidden_execution_flag(["pytest", "-q", "tests/"]) is None
     assert _forbidden_execution_flag(["cargo", "test", "--", "--nocapture"]) is None
+    # Go's single-dash options are whole words, not short-flag bundles:
+    # `-cover` must not be read as `-c`, `-race` as `-c`, `-short` as `-h`.
+    assert (
+        _forbidden_execution_flag(
+            [
+                "go", "test", "-race", "-count=1", "-cover", "-short",
+                "-timeout=30s", "-json", "./...",
+            ]
+        )
+        is None
+    )
+    assert _forbidden_execution_flag(["pytest", "-q", "-o", "addopts="]) == "-o"
+
+
+def test_stage_level_reset_on_task_stage_invalidates_task_verdict(tmp_path):
+    from factory.engine import verification_is_stale
+
+    verified = {
+        "event_type": "VERIFY",
+        "stage": "s4_build",
+        "task_id": "TASK-001",
+        "verdict": {"status": "PASS"},
+    }
+    for event in (
+        {"event_type": "STAGE_RESET", "stage": "s4_build", "task_id": None},
+        {"event_type": "VETO", "stage": "s4_build", "task_id": None},
+        {
+            "event_type": "GATE_DECISION",
+            "stage": "s4_build",
+            "task_id": None,
+            "verdict": {"status": "FAIL"},
+        },
+    ):
+        assert verification_is_stale(
+            tmp_path, stage_id="s4_build", task_id="TASK-001", events=[verified, event]
+        ), event
 
 
 def test_quarantine_refuses_intermediate_symlink_directory(tmp_path):
@@ -530,6 +567,16 @@ def test_mcp_allows_runs_root_under_symlinked_anchor(tmp_path, monkeypatch):
     (allowed / "link").symlink_to(outside, target_is_directory=True)
     with pytest.raises(ValueError, match="symlink"):
         _reject_symlinks_between(allowed, allowed / "link" / "run-01")
+
+
+def test_mcp_rejects_symlink_looping_back_to_anchor(tmp_path):
+    from factory.mcp_server import _reject_symlinks_between
+
+    allowed = (tmp_path / "runs").resolve()
+    allowed.mkdir()
+    (allowed / "loop").symlink_to(allowed, target_is_directory=True)
+    with pytest.raises(ValueError, match="symlink"):
+        _reject_symlinks_between(allowed, allowed / "loop" / "sub")
 
 
 def test_root_helper_env_allowlist_drops_interpreter_hooks():

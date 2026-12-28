@@ -4,6 +4,22 @@ All notable changes are recorded here. From `1.0.0` the project follows Semantic
 
 ---
 
+## [1.3.3] — 2026-12-28
+
+Пост-аудит исправления поверх v1.3.2 (`POST-01`..`POST-04`); регрессионные тесты — `tests/test_audit_v131.py` (36 тестов).
+
+- `POST-01`: `host_verify._forbidden_execution_flag()` — `-help` добавлен к no-op флагам; разворачивание коротких бандлов (`pytest -qc`) применяется только к POSIX short-flag раннерам (`pytest`, `unittest`, `rspec`), поэтому `go test -race -count=1 -cover -short -timeout=30s -json` больше не отклоняется ложно как `-c`/`-h`.
+- `POST-02`: `verification_is_stale()` — stage-level `VETO`/`STAGE_RESET`/отклоняющий `GATE_DECISION` на собственной стадии задачи (`s4_build`) инвалидирует task-вердикты этой стадии.
+- `POST-03`: `mcp_server._reject_symlinks_between()` — компоненты проверяются от якоря вниз, поэтому симлинк, ведущий обратно к `allowed_root` (`loop -> allowed_root`), отклоняется.
+- `POST-04`: адаптеры `hermes`/`opencode` монтируют prompt-файл read-only по resolved-пути; `--gate` в `approval-token` упоминает `artifact-rerecord`.
+
+### Проверено
+
+- `ruff check factory/ tests/ scripts/`, `mypy`, `node --check factory/ui/static/app.js`, `compileall`, `scripts/check_text_hygiene.py`, `scripts/sync_nano_fixture.py --check`, `factory doctor` — чисто.
+- `tests/test_audit_v131.py` — 36 passed; полный локальный `pytest` — 1189 passed, 4 skipped (1193 collected), exit 0; CI на PR — зелёный.
+
+---
+
 ## [1.3.2] — 2026-12-28
 
 Закрытие повторного независимого code review `autonomous-sw-factory` v1.3.0 (39 находок, волны 1–4 — 31 пункт `RUN2/SEC2/ENG2/STA2/OPS2`); регрессионные тесты — `tests/test_audit_v131.py` (34 теста).

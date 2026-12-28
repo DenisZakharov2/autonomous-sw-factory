@@ -59,7 +59,9 @@ def register(sub: argparse._SubParsersAction) -> None:
         required=True,
         choices=["approve", "reject", "accept-risk", "reset", "task-reset", "quarantine-approve", "artifact-rerecord"],
     )
-    parser.add_argument("--gate", help="gate id for approve, reject and accept-risk")
+    parser.add_argument(
+        "--gate", help="gate id for approve, reject, accept-risk and artifact-rerecord"
+    )
     parser.add_argument("--stage", help="stage id for reset")
     parser.add_argument("--task-id", help="task id for task-reset")
     parser.add_argument("--skill", help="skill name for quarantine-approve")

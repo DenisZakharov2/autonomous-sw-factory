@@ -343,7 +343,7 @@ def test_sandbox_binds_prompt_file_read_only(tmp_path, context):
         for index, item in enumerate(cmd)
         if item == "--ro-bind"
     ]
-    assert (str(prompt_file), str(prompt_file)) in ro_pairs
+    assert (str(prompt_file.resolve()), str(prompt_file.resolve())) in ro_pairs
 
 
 class _FakeCredentialProxy:

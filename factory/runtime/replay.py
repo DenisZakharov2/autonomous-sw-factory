@@ -198,7 +198,12 @@ class RecordingExecutor:
         files: list[dict[str, Any]] = []
         deleted: list[dict[str, Any]] = []
         for area, root in areas.items():
-            after = _snapshot(root, workspace=(area == "run"))
+            after = _snapshot(
+                root,
+                workspace=(area == "run"),
+                stage_id=order.get("stage"),
+                cache=self._snapshot_cache.setdefault(area, {}),
+            )
             for relpath in sorted(after):
                 if before[area].get(relpath) != after[relpath]:
                     files.append(

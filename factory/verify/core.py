@@ -67,7 +67,6 @@ def verification_policy_errors(  # noqa: C901
     from ..config import is_human_approver
 
     pipeline = load_pipeline()
-    by_id = {stage["id"]: stage for stage in pipeline["stages"]}
 
     def _is_human(item: str) -> bool:
         return is_human_approver(item)
@@ -106,38 +105,38 @@ def verification_policy_errors(  # noqa: C901
             # A stage reset or veto discards the judged work itself.  A risk
             # acceptance may not resurrect a verdict from before the reset.
             judgements.pop(subject, None)
-            # Resetting (or vetoing) a stage reopens every task on it: drop
-            # their stale verdicts and judgements so no PASS survives the
-            # reset.  This covers `STAGE_RESET` on `s4_build` (ENG-03).
-            if not task:
-                for subj in list(verdicts):
-                    if subj[0] == stage and subj[1] is not None:
-                        verdicts.pop(subj, None)
-                for subj in list(judgements):
-                    if subj[0] == stage and subj[1] is not None:
-                        judgements.pop(subj, None)
         if event_type in {"STAGE_RESET", "TASK_RESET", "VETO", "REWORK"} or (
             event_type == "GATE_DECISION" and verdict in {"FAIL", "BLOCKED", "NEEDS_HUMAN"}
         ):
             verdicts.pop(subject, None)
-            # A rejecting decision sends work back down the `rework_to` chain:
-            # every stage on it must lose its cached verdict, otherwise a
-            # stale PASS would satisfy a gate on work that is being redone.
-            if (
-                event_type == "GATE_DECISION"
-                and not task
-                and verdict in {"FAIL", "BLOCKED", "NEEDS_HUMAN"}
-            ):
-                cursor = stage
-                seen = {stage}
-                while True:
-                    target = str(by_id.get(cursor, {}).get("rework_to") or "")
-                    if not target or target == cursor or target in seen:
-                        break
-                    verdicts.pop((target, None), None)
-                    judgements.pop((target, None), None)
-                    seen.add(target)
-                    cursor = target
+            # A rejecting decision or veto sends work back down the `rework_to`
+            # chain: every stage on it loses its cached verdicts — including
+            # task-level verdicts — otherwise a stale PASS would satisfy a
+            # gate or `TASK_DONE` on work that is being redone.  A stage reset
+            # reopens every task on the reset stage itself.
+            reopened: set[str] = set()
+            if not task and event_type in {"GATE_DECISION", "VETO"}:
+                from ..pipeline import rework_scope
+
+                reopened = set(rework_scope(pipeline, stage))
+            elif not task and event_type == "STAGE_RESET":
+                reopened = {stage}
+            if reopened:
+                for subj in list(verdicts):
+                    if subj[0] in reopened:
+                        verdicts.pop(subj, None)
+                for subj in list(judgements):
+                    if subj[0] not in reopened:
+                        continue
+                    # Keep the rejecting stage's own verdict witness so a
+                    # human risk acceptance can still name what it overrides.
+                    if (
+                        subj[1] is None
+                        and event_type == "GATE_DECISION"
+                        and subj[0] == stage
+                    ):
+                        continue
+                    judgements.pop(subj, None)
             continue
         if event_type == "GATE_DECISION" and verdict == "PASS" and not task:
             if approvers.get(stage, "human") == "human":

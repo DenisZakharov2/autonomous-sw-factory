@@ -7,18 +7,20 @@
 подделку промпта, фейк-артефакты, учёт использования, доказательства и отправку.
 """
 
+import importlib
 import json
 
 import pytest
 
+import factory.plugins as plugins_mod
 from factory.runtime import loop as loop_mod
-from factory.runtime.base import RuntimeFailure
+from factory.runtime.base import RunContext, RuntimeFailure
 from factory.runtime.evidence import EvidenceStore
 from factory.runtime.guard import Fingerprint
 from factory.runtime.hermes import HermesExecutor
 from factory.runtime.loop import _is_verification_order, _writable_entries
 from factory.runtime.opencode import _parse_usage
-from factory.runtime.prompt import _accepted_context, build_prompt
+from factory.runtime.prompt import _accepted_context, _role_card, build_prompt
 from factory.runtime.replay import ReplayExecutor, _refuse_protected
 from factory.runtime.staging import (
     MAX_PROMOTE_BYTES,
@@ -50,6 +52,7 @@ def test_writable_entries_task_ignores_broad_registry_trees(tmp_path):
         [
             {"id": "product_src", "path": "product/src/", "directory": True},
             {"id": "product_tests", "path": "product/tests/", "directory": True},
+            {"id": "spec", "path": "artifacts/spec.md", "owner": ""},
         ],
         task_id="TASK-001",
     )
@@ -75,7 +78,16 @@ def test_writable_entries_stage_filters_by_owner(tmp_path, monkeypatch):
     entries = _writable_entries(order, run_dir, None)
     targets = {e.target.relative_to(run_dir).as_posix() for e in entries if not e.root}
     assert targets == {"artifacts/spec.md", "artifacts/plan.md"}
-    assert any(e.root and e.target.name == "skills-lock.json" for e in entries)
+    # Root artifacts obey the same owner rule: a wrong role cannot write the lock.
+    assert not any(e.root for e in entries)
+    owned = _order(
+        [
+            {"id": "lock", "path": "skills-lock.json", "root": True, "owner": "16-security-engineer"},
+        ],
+        stage="s15_quarantine",
+        next_role="16-security-engineer",
+    )
+    assert any(e.root and e.target.name == "skills-lock.json" for e in _writable_entries(owned, run_dir, None))
 
 
 def test_writable_entries_verification_order_keeps_report_only(tmp_path):
@@ -646,3 +658,82 @@ def test_path_in_executor_rejects_unsafe_names(tmp_path):
         with pytest.raises(RuntimeFailure):
             ctx.path_in_executor(bad)
     assert ctx.path_in_executor("usage.json").name == "usage.json"
+
+
+# --- audit remainder: RUN-05 / RUN-06 / RUN-09 / RUN-12 --------------------
+
+def test_recording_executor_keeps_backups_in_s_in_snapshot(tmp_path):
+    """RUN-06: the after-snapshot must use the same stage filter as before."""
+    from factory.runtime.base import ExecutionResult
+    from factory.runtime.replay import RecordingExecutor
+
+    class WritesBackup:
+        name = "backup-writer"
+
+        def execute(self, order, context):  # noqa: ARG002
+            target = context.run_dir / "backups" / "b.bundle"
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(b"bundle")
+            return ExecutionResult(exit_code=0, stdout="ok")
+
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    order = {
+        "run_id": "run-01",
+        "action": "produce",
+        "stage": "s_in",
+        "task_id": None,
+        "next_role": "01-smart-interviewer",
+    }
+    context = RunContext(
+        run_id="run-01", run_dir=run_dir, step=1, order=order, mode="nano", prompt="x"
+    )
+    cassette = tmp_path / "cassette.json"
+    RecordingExecutor(WritesBackup(), cassette).execute(order, context)
+    step = json.loads(cassette.read_text(encoding="utf-8"))["steps"][0]
+    assert any(item["path"] == "backups/b.bundle" for item in step["files"]), step
+    assert step["deleted"] == []
+
+
+@pytest.mark.parametrize("module_name", ["factory.runtime.hermes", "factory.runtime.opencode"])
+def test_adapter_timeout_decodes_non_utf8_output(tmp_path, monkeypatch, module_name):
+    """RUN-09: TimeoutExpired bytes must not crash the adapter on bad UTF-8."""
+    import subprocess
+
+    module = importlib.import_module(module_name)
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    order = {
+        "run_id": "run-01",
+        "action": "produce",
+        "stage": "s00_intake",
+        "task_id": None,
+        "next_role": "01-smart-interviewer",
+    }
+    context = RunContext(
+        run_id="run-01", run_dir=run_dir, step=1, order=order, mode="nano", prompt="x"
+    )
+
+    def raise_timeout(*args, **kwargs):  # noqa: ARG001
+        raise subprocess.TimeoutExpired(
+            cmd=["adapter"], timeout=1, output=b"\xff\xfe", stderr=b"bad\xff"
+        )
+
+    monkeypatch.setattr(module.subprocess, "run", raise_timeout)
+    executor = (
+        module.HermesExecutor() if module_name.endswith("hermes") else module.OpenCodeExecutor()
+    )
+    result = executor.execute(order, context)
+    assert result.exit_code == 124
+    assert "\ufffd" in result.stdout
+
+
+def test_role_card_strips_crlf_frontmatter(tmp_path, monkeypatch):
+    """RUN-12: a Windows role card must not leak its YAML frontmatter."""
+    card = tmp_path / "role.md"
+    card.write_bytes(b"--- \r\nrole_id: X\r\ntitle: Test\r\n---\r\n## 1. Body\r\nbody\r\n")
+    monkeypatch.setattr(plugins_mod, "resolve_role_card", lambda role: card)  # noqa: ARG005
+    role, text = _role_card("X")
+    assert role == "X"
+    assert "role_id" not in text
+    assert "## 1. Body" in text

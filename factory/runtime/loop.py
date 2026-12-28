@@ -233,11 +233,9 @@ def _writable_entries(  # noqa: C901
     next_role = str(order.get("next_role") or "")
     if task is not None and not _is_verification_order(order):
         # Задача пишет только свой deliverable и свои Allowed Files: широкие
-        # реестровые деревья (product_src/product_tests) из order["artifacts"]
-        # для неё не открываются, иначе исполнитель задачи протащил бы в
-        # run_dir файлы вне Allowed Files и файлы чужих задач.  Явные файловые
-        # артефакты этапа всё ещё проходят через add() — включая отказ на
-        # пути верификатора, который остаётся последней линией защиты.
+        # реестровые деревья и явные файлы этапа из order["artifacts"] для неё
+        # не открываются, иначе исполнитель задачи протащил бы в run_dir
+        # файлы вне Allowed Files и файлы чужих задач (RUN-01).
         candidates = [f"tasks/{task['task_id']}/deliverable.md"]
         candidates.extend(str(item) for item in task.get("allowed_files") or [])
         for raw in dict.fromkeys(candidates):
@@ -248,18 +246,13 @@ def _writable_entries(  # noqa: C901
                 is_root=False,
                 kind="tree" if raw.endswith("/") or candidate.is_dir() else "file",
             )
-        for spec in order.get("artifacts") or []:
-            if spec.get("directory"):
-                continue
-            add_spec(spec, is_root=bool(spec.get("root")))
     else:
         # Этапный порядок монтирует только артефакты без владельца или с
-        # владельцем, который действует на этом шаге.  Корневые артефакты
-        # (skills-lock.json и т.п.) хост продвигает сам, поэтому их владелец
-        # не учитывается.
+        # владельцем, который действует на этом шаге; корневые артефакты
+        # (skills-lock.json и т.п.) подчиняются тому же правилу владельца.
         for spec in order.get("artifacts") or []:
             owner = str(spec.get("owner") or "")
-            if owner not in {"", next_role} and not spec.get("root"):
+            if owner not in {"", next_role}:
                 continue
             raw = str(spec.get("resolved_path") or spec.get("path") or "")
             if not raw:

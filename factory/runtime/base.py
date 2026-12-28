@@ -73,6 +73,13 @@ class RunContext:
     def stage(self) -> str:
         return str(self.order.get("stage") or "")
 
+    @property
+    def step_token(self) -> int | str:
+        """Step identity for pid/usage/prompt files: task-scoped when it has a task."""
+        marker = self.sequence or self.step
+        task_id = str((self.task or {}).get("task_id") or self.order.get("task_id") or "")
+        return f"{task_id}-{marker}" if task_id else marker
+
     def log_stem(self, suffix: str = "log") -> str:
         role = self.role or "role"
         stage = self.stage or "stage"

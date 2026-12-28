@@ -519,6 +519,7 @@ def sandbox_command(  # noqa: C901
     run_dir: Path,
     *,
     read_write: tuple[str, ...] = (),
+    read_only: Iterable[str] = (),
     staged: Iterable[tuple[str, str]] = (),
     enabled: bool = True,
     backend: str = BACKEND,
@@ -542,6 +543,10 @@ def sandbox_command(  # noqa: C901
     sandbox keeps the network because a model call needs it; the host replay of
     the verifier's checks does not, and a test that tries to reach a provider
     fails there instead of leaking a key to it.
+
+    `read_only` mounts extra files read-only at the same path (used for a
+    parallel worker's prompt file, which lives in the control run's `runtime/`
+    rather than inside its worktree).
 
     `credential_proxy` (PR-C2) is a started `factory.credential_proxy.CredentialProxy`.
     Its directory is bound read-only at `CREDENTIAL_PROXY_MOUNT`; for Hermes
@@ -660,6 +665,15 @@ def sandbox_command(  # noqa: C901
     # staging copy instead, so a rename stays inside the directory it was
     # given and the run root keeps its mode.
     args.extend(["--ro-bind", str(run), str(run)])
+    for item in read_only:
+        readonly = Path(item).expanduser()
+        if not readonly.is_absolute():
+            raise RuntimeFailure(f"read-only sandbox path must be absolute: {item}")
+        if readonly.is_symlink():
+            raise RuntimeFailure(f"refusing to mount a symlinked read-only path: {readonly}")
+        if not readonly.exists():
+            raise RuntimeFailure(f"read-only sandbox path does not exist: {readonly}")
+        args.extend(["--ro-bind", str(readonly), str(readonly)])
     if credential_proxy is not None:
         from ..credential_proxy import BRIDGE_MOUNT
 

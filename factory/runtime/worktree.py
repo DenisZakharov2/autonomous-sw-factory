@@ -538,7 +538,6 @@ def run_parallel_tasks(  # noqa: C901
                 mode=str(state["mode"]),
                 prompt=prompt,
                 allowed_paths=[str(item.get("path")) for item in order.get("pending_artifacts") or []],
-                runtime_dir=worktree / "runtime",
                 control_dir=run_dir,
                 sequence=int(state["event_count"]) + index + 1,
                 extra_read_write=tuple(writable),
@@ -604,7 +603,9 @@ def run_parallel_tasks(  # noqa: C901
     worker_drift = drift_before.drift(drift_after_workers)
     if worker_drift:
         workspace.cleanup()
-        raise RuntimeFailure("; ".join(worker_drift))
+        exc = RuntimeFailure("; ".join(worker_drift))
+        exc.outcomes = outcomes  # type: ignore[attr-defined]
+        raise exc
 
     try:
         # Все проверки (конфликты + Allowed Files) для ВСЕЙ пачки — до любой

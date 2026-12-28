@@ -194,6 +194,43 @@ def test_hermes_command_reads_usage_file(tmp_path, monkeypatch, context):
 
 
 @POSIX_SHELL
+def test_hermes_bool_usage_fields_are_not_token_counts(tmp_path, monkeypatch, context):
+    bin_dir = tmp_path / "bin"
+    usage = json.dumps(
+        {
+            "completed": True,
+            "total_tokens": 7,
+            "input_tokens": True,
+            "output_tokens": 7,
+            "cache_read_tokens": False,
+            "api_calls": True,
+            "estimated_cost_usd": True,
+            "model": "test-model",
+        }
+    )
+    _stub(
+        bin_dir,
+        "hermes",
+        "#!/bin/sh\n"
+        'prev=""\n'
+        'for a in "$@"; do\n'
+        f'  if [ "$prev" = "--usage-file" ]; then printf "%s" \'{usage}\' > "$a"; fi\n'
+        '  prev="$a"\n'
+        "done\n"
+        'echo "READY"\n',
+    )
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    result = HermesExecutor(timeout=30).execute(context.order, context)
+    assert result.exit_code == 0, result.stderr
+    assert result.usage["tokens_total"] == 7
+    assert result.usage["tokens_in"] is None
+    assert result.usage["tokens_out"] == 7
+    assert result.usage["cache_read"] is None
+    assert result.usage["api_calls"] is None
+    assert result.usage["usd"] is None
+
+
+@POSIX_SHELL
 def test_hermes_failed_turn_is_not_success(tmp_path, monkeypatch, context):
     bin_dir = tmp_path / "bin"
     usage = json.dumps({"failed": True, "completed": False})
@@ -286,6 +323,27 @@ def test_sandbox_binds_context_read_write_paths(tmp_path, context):
     # Only extra paths are mounted writable; the run root stays read-only.
     assert str(extra.resolve()) in binds
     assert str(context.run_dir.resolve()) not in binds
+
+
+@pytest.mark.skipif(not sandbox_usable(network=True), reason="bubblewrap sandbox is not usable in this environment")
+def test_sandbox_binds_prompt_file_read_only(tmp_path, context):
+    """RUN-05: a parallel worker's prompt lives outside its worktree."""
+    control_runtime = tmp_path / "control" / "runtime"
+    control_runtime.mkdir(parents=True)
+    prompt_file = control_runtime / "prompt.md"
+    prompt_file.write_text("prompt", encoding="utf-8")
+    cmd = HermesExecutor(sandbox=True).command(
+        "prompt",
+        context.run_dir,
+        tmp_path / "usage.json",
+        prompt_file=prompt_file,
+    )
+    ro_pairs = [
+        (cmd[index + 1], cmd[index + 2])
+        for index, item in enumerate(cmd)
+        if item == "--ro-bind"
+    ]
+    assert (str(prompt_file), str(prompt_file)) in ro_pairs
 
 
 class _FakeCredentialProxy:

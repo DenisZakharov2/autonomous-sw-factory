@@ -544,12 +544,17 @@ def test_a_verification_order_may_write_its_own_report(run_env):
         allow_verification=_is_verification_order(order),
     )
     assert [entry.target.name for entry in entries] == ["verification.md"]
-    # The same report path on a producer order is refused.
+    # A producer task order ignores the report spec; its Allowed Files are the
+    # only scope it can be given, and a witness path there is still refused.
     producer = dict(order, artifacts=[dict(order["artifacts"][0], report=None)])
+    producer_task = {
+        "task_id": "TASK-001",
+        "allowed_files": ["tasks/TASK-001/verification/verification.md"],
+    }
     with pytest.raises(RuntimeFailure, match="refusing to expose"):
         _writable_entries(
             producer,
             run_env / "run-01",
-            task,
+            producer_task,
             allow_verification=_is_verification_order(producer),
         )

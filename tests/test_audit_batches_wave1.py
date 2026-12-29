@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+from pathlib import Path
 
 import pytest
 
@@ -255,6 +256,30 @@ def test_b4_03_normalise_rejects_bad_prehashed_entries(tmp_path):
     assert entry == good
     with_old = _normalise_artifacts(run, [{**good, "old_sha256": "b" * 64}])[0]
     assert with_old["old_sha256"] == "b" * 64
+
+
+# -- B5-01: unreadable idea.md is a ConfigError ------------------------------
+
+
+def test_b5_01_load_case_maps_idea_read_errors_to_config(tmp_path, monkeypatch):
+    import shutil
+
+    from factory.config import ConfigError
+    from factory.eval import load_case
+
+    cases = Path(__file__).resolve().parent.parent / "eval" / "cases" / "nano-todo"
+    case_dir = tmp_path / "nano-todo"
+    shutil.copytree(cases, case_dir)
+    real_read_text = Path.read_text
+
+    def fake_read_text(self, *args, **kwargs):
+        if self == case_dir / "idea.md":
+            raise PermissionError("denied")
+        return real_read_text(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", fake_read_text)
+    with pytest.raises(ConfigError, match="cannot read idea.md"):
+        load_case(case_dir)
 
 
 # -- ENG-2A-09: approval-token run_id delimiter validation -------------------

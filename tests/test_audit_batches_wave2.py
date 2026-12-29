@@ -492,3 +492,59 @@ def test_executor_crash_evidence_omits_prompt_text(tmp_path, monkeypatch):
     assert payload["error"].startswith("RuntimeFailure: ")
     assert prompt not in json.dumps(payload, ensure_ascii=False)
     assert (runs / "run-01" / payload["prompt_path"]).is_file()
+
+
+# -- B6-M-05: negative usage numbers never reduce totals or bypass a budget --
+
+
+def test_usage_ledger_append_rejects_negative_numeric_fields(tmp_path):
+    import pytest
+
+    from factory.errors import FactoryError
+    from factory.runtime.usage import UsageLedger
+
+    ledger = UsageLedger(tmp_path / "usage.jsonl")
+    for field in (
+        "seconds", "tokens_total", "tokens_in", "tokens_out", "cache_read", "usd",
+    ):
+        with pytest.raises(FactoryError, match=field):
+            ledger.append({field: -1, "stage": "s1_spec"})
+    assert ledger.records() == []
+    ledger.append({"tokens_total": True, "usd": "not-a-number", "seconds": 1.0})
+    assert ledger.totals().seconds == 1.0
+
+
+def test_usage_ledger_totals_ignore_negative_and_non_finite_values(tmp_path):
+    import json
+
+    from factory.runtime.usage import UsageLedger
+
+    path = tmp_path / "usage.jsonl"
+    rows = [
+        {
+            "seconds": 10.0, "tokens_total": 100, "tokens_in": 60,
+            "tokens_out": 40, "cache_read": 5, "usd": 1.5, "stage": "s1_spec",
+        },
+        {
+            "seconds": -100.0, "tokens_total": -1000, "tokens_in": -500,
+            "tokens_out": -500, "cache_read": -5, "usd": -100.0, "stage": "s1_spec",
+        },
+        {
+            "seconds": float("nan"), "tokens_total": float("inf"),
+            "tokens_in": float("-inf"), "tokens_out": float("nan"),
+            "cache_read": float("-inf"), "usd": float("inf"), "stage": "s1_spec",
+        },
+    ]
+    path.write_text(
+        "".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8"
+    )
+    ledger = UsageLedger(path)
+    totals = ledger.totals()
+    assert totals.seconds == 10.0
+    assert totals.tokens == 100
+    assert totals.tokens_in == 60
+    assert totals.tokens_out == 40
+    assert totals.cache_read == 5
+    assert totals.usd == 1.5
+    assert "token budget exceeded" in (ledger.budget_violation({"tokens": 50}) or "")
+    assert "usd budget exceeded" in (ledger.budget_violation({"usd": 1.0}) or "")

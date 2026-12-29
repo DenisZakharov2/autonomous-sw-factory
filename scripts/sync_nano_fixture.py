@@ -79,14 +79,51 @@ def should_ignore(rel_path: str) -> bool:
 
 
 def collect_files(root: Path) -> dict[str, Path]:
-    """Collect all files under root, returning dict of rel_path -> absolute Path."""
+    """Collect regular files under root, skipping symlinks."""
     files = {}
     for p in root.rglob("*"):
-        if p.is_file():
-            rel = p.relative_to(root).as_posix()
-            if not should_ignore(rel):
-                files[rel] = p
+        if p.is_symlink() or not p.is_file():
+            continue
+        rel = p.relative_to(root).as_posix()
+        if not should_ignore(rel):
+            files[rel] = p
     return files
+
+
+def _contained_path(root: Path, rel: str) -> Path | None:
+    """A path under root that crosses no symlink; None otherwise."""
+    candidate = root / rel
+    current = root
+    for part in Path(rel).parts:
+        current = current / part
+        if current.is_symlink():
+            return None
+    try:
+        resolved = candidate.resolve()
+    except OSError:
+        return None
+    if not resolved.is_relative_to(root.resolve()):
+        return None
+    return resolved
+
+
+def _files_differ(e_path: Path, f_path: Path) -> tuple[bool, str]:
+    """(differs, label): parsed JSON equality when possible, bytes otherwise."""
+    if e_path.suffix == ".json":
+        try:
+            e_data = json.loads(e_path.read_text(encoding="utf-8"))
+            f_data = json.loads(f_path.read_text(encoding="utf-8"))
+            return e_data != f_data, "JSON content differs"
+        except (json.JSONDecodeError, UnicodeDecodeError, OSError):
+            pass
+        try:
+            return not filecmp.cmp(e_path, f_path, shallow=False), "Binary content differs"
+        except OSError:
+            return True, "Binary content differs"
+    try:
+        return not filecmp.cmp(e_path, f_path, shallow=False), "Content differs"
+    except OSError:
+        return True, "Content differs"
 
 
 def compare_files(examples_root: Path, fixture_root: Path, rel: str) -> list[str]:
@@ -103,18 +140,9 @@ def compare_files(examples_root: Path, fixture_root: Path, rel: str) -> list[str
         diffs.append(f"Only in examples: {rel}")
         return diffs
 
-    if e_path.suffix == ".json":
-        try:
-            e_data = json.loads(e_path.read_text(encoding="utf-8"))
-            f_data = json.loads(f_path.read_text(encoding="utf-8"))
-            if e_data != f_data:
-                diffs.append(f"JSON content differs: {rel}")
-        except json.JSONDecodeError:
-            if not filecmp.cmp(e_path, f_path, shallow=False):
-                diffs.append(f"Binary content differs: {rel}")
-    else:
-        if not filecmp.cmp(e_path, f_path, shallow=False):
-            diffs.append(f"Content differs: {rel}")
+    differs, label = _files_differ(e_path, f_path)
+    if differs:
+        diffs.append(f"{label}: {rel}")
 
     return diffs
 
@@ -174,8 +202,10 @@ def main() -> int:  # noqa: C901
                     if args.verbose:
                         print(f"Skipping generated artifact: {rel}")
                     continue
-                src = example_files[rel]
-                dst = FIXTURE / rel
+                src = _contained_path(EXAMPLES, rel)
+                dst = _contained_path(FIXTURE, rel)
+                if src is None or dst is None or not src.is_file():
+                    continue
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(src, dst)
                 print(f"Copied: {rel}")
@@ -184,22 +214,11 @@ def main() -> int:  # noqa: C901
                 # Update files that differ (but skip generated artifacts)
                 if is_generated_artifact(rel):
                     continue
-                e_path = example_files[rel]
-                f_path = fixture_files[rel]
-                # Compare content
-                differ = False
-                if e_path.suffix == ".json":
-                    try:
-                        e_data = json.loads(e_path.read_text(encoding="utf-8"))
-                        f_data = json.loads(f_path.read_text(encoding="utf-8"))
-                        if e_data != f_data:
-                            differ = True
-                    except json.JSONDecodeError:
-                        if not filecmp.cmp(e_path, f_path, shallow=False):
-                            differ = True
-                else:
-                    if not filecmp.cmp(e_path, f_path, shallow=False):
-                        differ = True
+                e_path = _contained_path(EXAMPLES, rel)
+                f_path = _contained_path(FIXTURE, rel)
+                if e_path is None or f_path is None or not f_path.is_file():
+                    continue
+                differ, _label = _files_differ(e_path, f_path)
                 if differ:
                     shutil.copy2(e_path, f_path)
                     print(f"Updated: {rel}")
@@ -207,7 +226,10 @@ def main() -> int:  # noqa: C901
             else:
                 # Extra file in the fixture (not in examples): delete it so
                 # --fix converges instead of leaving the drift in place.
-                fixture_files[rel].unlink(missing_ok=True)
+                target = _contained_path(FIXTURE, rel)
+                if target is None:
+                    continue
+                target.unlink(missing_ok=True)
                 print(f"Removed: {rel}")
                 removed += 1
         for directory in sorted(

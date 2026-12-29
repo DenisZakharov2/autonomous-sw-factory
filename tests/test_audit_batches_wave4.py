@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 
 TMP_HOME_ENV = "HOME"
+ROOT = Path(__file__).resolve().parent.parent
 
 
 def _cli(*args: str, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
@@ -21,7 +22,7 @@ def _cli(*args: str, env: dict[str, str] | None = None) -> subprocess.CompletedP
     process_env.update(env or {})
     return subprocess.run(
         [sys.executable, "-m", "factory.cli", *args],
-        cwd=Path(__file__).resolve().parent.parent,
+        cwd=ROOT,
         env=process_env,
         capture_output=True,
         text=True,
@@ -368,3 +369,79 @@ def test_doctor_reports_symlinked_repository_files(tmp_path, monkeypatch, capsys
     assert doctor_module.cmd_doctor(_doctor_namespace()) == 1
     errors = json.loads(capsys.readouterr().out)["errors"]
     assert any("VERSION must not be a symlink" in error for error in errors)
+
+
+# -- B8-L-17 / B8-L-18 / B8-N-07: fixture sync symlink and encoding guards ---
+
+
+def _run_sync(monkeypatch, examples: Path, fixture: Path, mode: str) -> int:
+    sys.path.insert(0, str(ROOT / "scripts"))
+    try:
+        import sync_nano_fixture as sync
+    finally:
+        sys.path.pop(0)
+    monkeypatch.setattr(sync, "EXAMPLES", examples)
+    monkeypatch.setattr(sync, "FIXTURE", fixture)
+    monkeypatch.setattr(sys, "argv", ["sync_nano_fixture.py", mode])
+    return sync.main()
+
+
+def test_sync_nano_fixture_ignores_symlinks(tmp_path, monkeypatch):
+    examples = tmp_path / "examples"
+    fixture = tmp_path / "fixture"
+    examples.mkdir()
+    fixture.mkdir()
+    (examples / "same.txt").write_text("same\n", encoding="utf-8")
+    (fixture / "same.txt").write_text("same\n", encoding="utf-8")
+    outside = tmp_path / "outside.txt"
+    outside.write_text("outside\n", encoding="utf-8")
+    try:
+        (examples / "link_from_examples.txt").symlink_to(outside)
+        (fixture / "link_in_fixture.txt").symlink_to(outside)
+    except OSError:
+        pytest.skip("symlinks unavailable")
+
+    assert _run_sync(monkeypatch, examples, fixture, "--check") == 0
+    assert _run_sync(monkeypatch, examples, fixture, "--fix") == 0
+    assert (fixture / "link_in_fixture.txt").is_symlink()
+    assert not (fixture / "link_from_examples.txt").exists()
+    assert outside.read_text(encoding="utf-8") == "outside\n"
+
+
+def test_sync_nano_fixture_fix_does_not_write_through_symlinked_directory(
+    tmp_path, monkeypatch
+):
+    examples = tmp_path / "examples"
+    fixture = tmp_path / "fixture"
+    examples.mkdir()
+    fixture.mkdir()
+    (examples / "same.txt").write_text("same\n", encoding="utf-8")
+    (fixture / "same.txt").write_text("same\n", encoding="utf-8")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (examples / "sub").mkdir()
+    (examples / "sub" / "new.txt").write_text("new\n", encoding="utf-8")
+    try:
+        (fixture / "sub").symlink_to(outside, target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("symlinks unavailable")
+
+    assert _run_sync(monkeypatch, examples, fixture, "--fix") == 0
+    assert not (outside / "new.txt").exists()
+
+
+def test_sync_nano_fixture_handles_non_utf8_json(tmp_path, monkeypatch):
+    examples = tmp_path / "examples"
+    fixture = tmp_path / "fixture"
+    examples.mkdir()
+    fixture.mkdir()
+    (examples / "data.json").write_bytes(b"\xff\xfe not utf-8")
+    (fixture / "data.json").write_bytes(b"\xff\xfe not utf-8")
+    (examples / "same.txt").write_text("same\n", encoding="utf-8")
+    (fixture / "same.txt").write_text("same\n", encoding="utf-8")
+
+    assert _run_sync(monkeypatch, examples, fixture, "--check") == 0
+    (fixture / "data.json").write_bytes(b"\xfe\xff other bytes")
+    assert _run_sync(monkeypatch, examples, fixture, "--check") == 1
+    assert _run_sync(monkeypatch, examples, fixture, "--fix") == 0
+    assert (fixture / "data.json").read_bytes() == b"\xff\xfe not utf-8"

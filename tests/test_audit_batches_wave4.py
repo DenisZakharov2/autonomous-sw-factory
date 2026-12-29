@@ -216,3 +216,43 @@ def test_host_header_parser_validates_ports():
         "localhost:-1", "localhost:8420x", "[::1]:", "[::1]:abc", "[::1]:0",
     ):
         assert parse(bad) is None, bad
+
+
+# -- B7-L-07: budget probe hides error details and narrows exceptions --------
+
+
+def test_budget_cli_hides_spend_errors_and_narrows_exceptions(tmp_path, monkeypatch, capsys):
+    import argparse
+    import json
+
+    import factory.reliability as reliability_module
+    from factory.cli.commands import budget as budget_module
+    from factory.engine import init_run
+    from factory.errors import FactoryError
+
+    init_run("run-01", "nano", root=tmp_path)
+    args = argparse.Namespace(run_id="run-01", runs_root=str(tmp_path))
+
+    def fail(error: BaseException):
+        def _boom(*_args, **_kwargs):
+            raise error
+        return _boom
+
+    for error in (
+        OSError(f"cannot read {tmp_path}/secret/ledger.jsonl"),
+        FactoryError(f"broken ledger at {tmp_path}/secret"),
+        ValueError(f"invalid value at {tmp_path}/secret"),
+    ):
+        monkeypatch.setattr(reliability_module, "budget_block", fail(error))
+        assert budget_module.cmd_budget(args) == 0
+        payload = json.loads(capsys.readouterr().out)
+        assert payload["spend"]["alert"] == "budget_unknown"
+        rendered = json.dumps(payload["spend"])
+        assert str(tmp_path) not in rendered
+        assert "secret" not in rendered
+
+    monkeypatch.setattr(
+        reliability_module, "budget_block", fail(RuntimeError("unexpected bug"))
+    )
+    with pytest.raises(RuntimeError, match="unexpected bug"):
+        budget_module.cmd_budget(args)

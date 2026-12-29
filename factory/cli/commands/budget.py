@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 
 from ...config import load_budget, load_pipeline
+from ...errors import FactoryError
 from ...paths import run_dir as safe_run_dir
 from ...state import autonomy_level_of, autonomy_multiplier, load_state
 from ..common import _print_json, _runs_root
@@ -45,7 +46,7 @@ def cmd_budget(args: argparse.Namespace) -> int:
 
         try:
             payload["spend"] = budget_block(args.run_id, root=_runs_root(args))
-        except Exception as exc:  # spend must never break the limits report
+        except (FactoryError, OSError, ValueError):  # spend must never break the limits report
             payload["spend"] = {
                 "tokens_spent": None,
                 "tokens_cap": None,
@@ -55,7 +56,7 @@ def cmd_budget(args: argparse.Namespace) -> int:
                 "minutes_cap": None,
                 "remaining_pct": None,
                 "alert": "budget_unknown",
-                "error": str(exc),
+                "error": "budget unavailable",
             }
     else:
         payload["mode_budgets"] = {

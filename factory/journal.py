@@ -15,7 +15,6 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import time
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -25,7 +24,12 @@ from typing import Any
 from .config import validate_against_schema
 from .errors import ConfigError, JournalError
 from .logging import get_logger
-from .paths import ensure_within, write_bytes_nofollow
+from .paths import (
+    acquire_windows_lock,
+    ensure_within,
+    release_windows_lock,
+    write_bytes_nofollow,
+)
 
 try:  # Linux/macOS
     import fcntl
@@ -103,21 +107,21 @@ def _locked(lock_path: Path) -> Iterator[None]:
         if fcntl is not None:
             fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
         else:  # Windows
-            handle.seek(0)
-            while True:
-                try:
-                    msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
-                    break
-                except OSError:
-                    time.sleep(0.05)
+            try:
+                acquire_windows_lock(handle)
+            except TimeoutError as exc:
+                raise JournalError(
+                    f"timed out waiting for journal lock {lock_path}: {exc}"
+                ) from exc
+            except OSError as exc:
+                raise JournalError(f"cannot lock journal {lock_path}: {exc}") from exc
         try:
             yield
         finally:
             if fcntl is not None:
                 fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
             else:  # Windows
-                handle.seek(0)
-                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+                release_windows_lock(handle)
 
 
 @contextmanager

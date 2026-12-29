@@ -15,9 +15,16 @@ import secrets
 import stat
 import tempfile
 import threading
+import time
 from pathlib import Path
+from typing import IO, Any
 
 from .errors import JournalError, RunError
+
+try:  # Windows
+    import msvcrt
+except ImportError:  # pragma: no cover - POSIX
+    msvcrt = None  # type: ignore[assignment]
 
 RUN_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
 TASK_ID_RE = re.compile(r"^TASK-[A-Z0-9][A-Z0-9-]{0,62}$")
@@ -296,3 +303,43 @@ def _read_utf8(path: Path) -> tuple[str | None, OSError | UnicodeDecodeError | N
         return Path(path).read_text(encoding="utf-8"), None
     except (OSError, UnicodeDecodeError) as exc:
         return None, exc
+
+
+WINDOWS_LOCK_TIMEOUT_S = 30.0
+WINDOWS_LOCK_POLL_S = 0.05
+
+
+def acquire_windows_lock(handle: IO[bytes], *, timeout_s: float | None = None) -> None:
+    """Lock one byte at offset 0 with msvcrt.locking, bounded by a deadline.
+
+    Only lock contention (EACCES / EDEADLK) is retried; any other OSError is
+    fatal and re-raised.  Raises TimeoutError when the deadline expires.
+    """
+    if msvcrt is None:  # pragma: no cover - Windows only
+        raise OSError(errno.ENOSYS, "msvcrt file locking is unavailable")
+    module: Any = msvcrt
+    if timeout_s is None:
+        timeout_s = WINDOWS_LOCK_TIMEOUT_S
+    deadline = time.monotonic() + timeout_s
+    handle.seek(0)
+    while True:
+        try:
+            module.locking(handle.fileno(), module.LK_NBLCK, 1)
+            return
+        except OSError as exc:
+            if exc.errno not in (errno.EACCES, errno.EDEADLK):
+                raise
+            if time.monotonic() >= deadline:
+                raise TimeoutError(
+                    f"timed out after {timeout_s:g}s waiting for file lock"
+                ) from exc
+            time.sleep(WINDOWS_LOCK_POLL_S)
+
+
+def release_windows_lock(handle: IO[bytes]) -> None:
+    """Release the one-byte lock taken by `acquire_windows_lock`."""
+    if msvcrt is None:  # pragma: no cover - Windows only
+        return
+    module: Any = msvcrt
+    handle.seek(0)
+    module.locking(handle.fileno(), module.LK_UNLCK, 1)

@@ -70,3 +70,102 @@ def test_cli_rejects_nonfinite_timeout_and_budget(tmp_path, capsys, monkeypatch)
         code = main([*argv, *extra])
         assert code == 1
         assert "finite number greater than 0" in capsys.readouterr().err
+
+
+# -- shared helper: bounded Windows file locking -----------------------------
+
+
+class _FakeWindowsLock:
+    LK_NBLCK = 1
+    LK_UNLCK = 2
+
+    def __init__(self, failures: list[int | None]) -> None:
+        self.failures = failures
+        self.calls: list[tuple[int, int]] = []
+
+    def locking(self, fd: int, mode: int, nbytes: int) -> None:  # noqa: ARG002
+        self.calls.append((fd, mode))
+        if mode == self.LK_NBLCK and self.failures:
+            code = self.failures.pop(0)
+            if code is not None:
+                raise OSError(code, "lock failed")
+
+
+class _FakeLockHandle:
+    def __init__(self) -> None:
+        self.offsets: list[int] = []
+
+    def seek(self, offset: int) -> None:
+        self.offsets.append(offset)
+
+    def fileno(self) -> int:
+        return 42
+
+
+def test_windows_lock_helper_retries_contention_and_distinguishes_fatal(monkeypatch):
+    import errno as errno_mod
+
+    from factory import paths
+
+    monkeypatch.setattr(paths.time, "sleep", lambda _s: None)
+    fake = _FakeWindowsLock([errno_mod.EACCES, errno_mod.EDEADLK, None])
+    monkeypatch.setattr(paths, "msvcrt", fake)
+    handle = _FakeLockHandle()
+    paths.acquire_windows_lock(handle, timeout_s=1.0)
+    paths.release_windows_lock(handle)
+    assert [mode for _fd, mode in fake.calls] == [1, 1, 1, 2]
+    assert handle.offsets and all(offset == 0 for offset in handle.offsets)
+
+    fatal = _FakeWindowsLock([errno_mod.EPERM])
+    monkeypatch.setattr(paths, "msvcrt", fatal)
+    with pytest.raises(OSError) as excinfo:
+        paths.acquire_windows_lock(_FakeLockHandle(), timeout_s=1.0)
+    assert excinfo.value.errno == errno_mod.EPERM
+    assert len(fatal.calls) == 1
+
+
+def test_windows_lock_helper_times_out_when_contention_persists(monkeypatch):
+    import errno as errno_mod
+
+    from factory import paths
+
+    monkeypatch.setattr(paths.time, "sleep", lambda _s: None)
+    ticks = iter([0.0, 1.0])
+    monkeypatch.setattr(paths.time, "monotonic", lambda: next(ticks))
+    monkeypatch.setattr(paths, "msvcrt", _FakeWindowsLock([errno_mod.EACCES, errno_mod.EACCES]))
+    with pytest.raises(TimeoutError, match="timed out"):
+        paths.acquire_windows_lock(_FakeLockHandle(), timeout_s=0.5)
+
+
+def test_lock_call_sites_map_windows_failures_to_their_error(tmp_path, monkeypatch):
+    import errno as errno_mod
+
+    import factory.checkpoint as checkpoint
+    import factory.engine.gates as gates
+    import factory.journal as journal
+    from factory import paths
+    from factory.errors import ConfigError, JournalError, RunError
+
+    monkeypatch.setattr(paths.time, "sleep", lambda _s: None)
+    monkeypatch.setattr(paths, "msvcrt", _FakeWindowsLock([errno_mod.EPERM]))
+    monkeypatch.setattr(journal, "fcntl", None)
+    monkeypatch.setattr(journal, "msvcrt", _FakeWindowsLock([errno_mod.EPERM]))
+    with pytest.raises(JournalError, match="cannot lock journal"), journal._locked(
+        tmp_path / "journal.lock"
+    ):
+        pass
+
+    monkeypatch.setattr(checkpoint, "fcntl", None)
+    monkeypatch.setattr(paths, "msvcrt", _FakeWindowsLock([errno_mod.EPERM]))
+    monkeypatch.setattr(checkpoint, "msvcrt", _FakeWindowsLock([errno_mod.EPERM]))
+    with pytest.raises(ConfigError, match="cannot lock checkpoint store"), checkpoint._store_lock(
+        tmp_path / "store.json"
+    ):
+        pass
+
+    monkeypatch.setenv("FACTORY_CHECKPOINT_DIR", str(tmp_path / "store"))
+    monkeypatch.setattr(gates, "fcntl", None)
+    monkeypatch.setattr(paths, "msvcrt", _FakeWindowsLock([errno_mod.EPERM]))
+    monkeypatch.setattr(gates, "msvcrt", _FakeWindowsLock([errno_mod.EPERM]))
+    with pytest.raises(RunError, match="cannot lock approval JTI lock"), gates._jti_store_lock():
+        pass

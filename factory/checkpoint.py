@@ -38,7 +38,13 @@ except ImportError:  # pragma: no cover - POSIX
 
 from .errors import ConfigError, JournalError, RunError
 from .journal import canonical_json, read_events, run_lock, verify_chain
-from .paths import ensure_within, validate_run_id, write_bytes_nofollow
+from .paths import (
+    acquire_windows_lock,
+    ensure_within,
+    release_windows_lock,
+    validate_run_id,
+    write_bytes_nofollow,
+)
 
 KEY_ENV = "FACTORY_JOURNAL_KEY"
 STORE_ENV = "FACTORY_CHECKPOINT_DIR"
@@ -157,23 +163,23 @@ def _store_lock(target: Path) -> Iterator[None]:
         if fcntl is not None:
             fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
         elif msvcrt is not None:
-            import time
-
-            handle.seek(0)
-            while True:
-                try:
-                    msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
-                    break
-                except OSError:
-                    time.sleep(0.05)
+            try:
+                acquire_windows_lock(handle)
+            except TimeoutError as exc:
+                raise ConfigError(
+                    f"timed out waiting for checkpoint store lock {lock_path}: {exc}"
+                ) from exc
+            except OSError as exc:
+                raise ConfigError(
+                    f"cannot lock checkpoint store {lock_path}: {exc}"
+                ) from exc
         try:
             yield
         finally:
             if fcntl is not None:
                 fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
             elif msvcrt is not None:
-                handle.seek(0)
-                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+                release_windows_lock(handle)
 
 
 def _refuse_store_inside_run(run_dir: Path, store: Path) -> None:

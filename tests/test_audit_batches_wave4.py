@@ -197,3 +197,22 @@ def test_xlsx_bytes_rejects_invalid_sheet_titles():
     for bad in ("x" * 32, "a/b", "a\\b", "a?b", "a*b", "a[b", "a]b", "a:b", ""):
         with pytest.raises(ValueError, match="sheet title"):
             export.xlsx_bytes({bad: (("value",), [])})
+
+
+# -- B8-L-13: Host header ports are validated fail-closed --------------------
+
+
+def test_host_header_parser_validates_ports():
+    from factory.ui.server import _hostname_from_host_header as parse
+
+    assert parse("localhost:8420") == "localhost"
+    assert parse("localhost:1") == "localhost"
+    assert parse("localhost:65535") == "localhost"
+    assert parse("127.0.0.1") == "127.0.0.1"
+    assert parse("[::1]") == "::1"
+    assert parse("[::1]:8420") == "::1"
+    for bad in (
+        "localhost:abc", "localhost:0", "localhost:65536", "localhost:",
+        "localhost:-1", "localhost:8420x", "[::1]:", "[::1]:abc", "[::1]:0",
+    ):
+        assert parse(bad) is None, bad

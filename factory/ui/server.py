@@ -114,6 +114,10 @@ def _normalize_hostname(hostname: str) -> str:
     return normalized.removesuffix(".")
 
 
+def _valid_port(text: str) -> bool:
+    return bool(text) and text.isascii() and text.isdigit() and 1 <= int(text) <= 65535
+
+
 def _hostname_from_host_header(host_header: str) -> str | None:
     """The hostname of a Host header value, or None when it is malformed."""
     raw = host_header.strip()
@@ -124,11 +128,14 @@ def _hostname_from_host_header(host_header: str) -> str | None:
         if end == -1:
             return None
         rest = raw[end + 1 :]
-        if rest and not rest.startswith(":"):
+        if rest and (not rest.startswith(":") or not _valid_port(rest[1:])):
             return None
         return _normalize_hostname(raw[1:end]) or None
     if raw.count(":") == 1:
-        raw = raw.split(":", 1)[0]
+        host, port = raw.split(":", 1)
+        if not _valid_port(port):
+            return None
+        raw = host
     # Zero colons: a plain hostname.  Two or more: an unbracketed IPv6
     # literal, which carries no port to strip.
     return _normalize_hostname(raw) or None

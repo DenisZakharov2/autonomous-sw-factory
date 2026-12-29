@@ -254,6 +254,11 @@ def approval_key_bytes() -> bytes | None:
     return raw
 
 
+def _check_token_run_id(run_id: str) -> None:
+    if any(char in run_id for char in ("|", "\r", "\n")):
+        raise RunError("approval token run_id must not contain '|', CR or LF")
+
+
 def make_approval_token(
     *,
     key: bytes,
@@ -272,6 +277,7 @@ def make_approval_token(
     """
     if action not in APPROVAL_ACTIONS:
         raise RunError(f"unknown approval action {action!r}")
+    _check_token_run_id(run_id)
     if not 1 <= int(ttl_s) <= MAX_APPROVAL_TTL_S:
         raise RunError(f"approval ttl must be 1..{MAX_APPROVAL_TTL_S} seconds")
     if "|" in subject or "|" in approver:
@@ -304,6 +310,7 @@ def _verify_approval_token(
     """
     if action not in APPROVAL_ACTIONS:
         raise RunError(f"unknown approval action {action!r}")
+    _check_token_run_id(run_id)
     key = approval_key_bytes()
     if key is None:
         raise RunError(

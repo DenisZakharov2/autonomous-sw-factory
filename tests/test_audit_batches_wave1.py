@@ -169,3 +169,27 @@ def test_lock_call_sites_map_windows_failures_to_their_error(tmp_path, monkeypat
     monkeypatch.setattr(gates, "msvcrt", _FakeWindowsLock([errno_mod.EPERM]))
     with pytest.raises(RunError, match="cannot lock approval JTI lock"), gates._jti_store_lock():
         pass
+
+
+# -- ENG-2A-09: approval-token run_id delimiter validation -------------------
+
+
+def test_eng_2a_09_approval_token_rejects_delimiters_in_run_id(monkeypatch):
+    from factory.engine.gates import _verify_approval_token, make_approval_token
+    from factory.errors import RunError
+
+    key = b"a" * 32
+    monkeypatch.setenv("FACTORY_APPROVAL_KEY", "a" * 32)
+    for run_id in ("a|b", "a\nb", "a\rb"):
+        with pytest.raises(RunError, match="run_id"):
+            make_approval_token(
+                key=key,
+                run_id=run_id,
+                subject="gate_s00",
+                approver="human:x",
+                action="approve",
+            )
+        with pytest.raises(RunError, match="run_id"):
+            _verify_approval_token(
+                run_id, "gate_s00", "human:x", "9999999999.abcdefgh.00", "approve"
+            )

@@ -450,3 +450,45 @@ def test_compare_totals_ignore_non_finite_ledger_numbers(tmp_path, monkeypatch):
     assert report["totals"]["tokens"]["left"] == 100
     assert report["totals"]["tokens"]["right"] is None
     assert report["totals"]["usd"]["right"] is None
+
+
+# -- B6-M-03: executor crash evidence keeps metadata, not the prompt --------
+
+
+def test_executor_crash_evidence_omits_prompt_text(tmp_path, monkeypatch):
+    import hashlib
+    import json
+
+    from factory.engine import init_run
+    from factory.runtime.base import RuntimeFailure
+    from factory.runtime.loop import run_loop
+
+    monkeypatch.setenv("FACTORY_ROOT", str(tmp_path))
+    runs = tmp_path / "runs"
+    runs.mkdir()
+    monkeypatch.setenv("FACTORY_RUNS_ROOT", str(runs))
+    monkeypatch.setenv("FACTORY_APPROVAL_KEY", "a" * 32)
+    init_run("run-01", "nano", root=runs)
+
+    captured: dict[str, str] = {}
+
+    class Boom:
+        name = "boom"
+
+        def execute(self, order, context):  # noqa: ARG002
+            captured["prompt"] = context.prompt
+            raise RuntimeFailure("x" * 2000)
+
+    result = run_loop("run-01", Boom(), max_steps=3, root=runs)
+    assert result.status == "executor_failed"
+    assert result.evidence_path
+    payload = json.loads(Path(result.evidence_path).read_text(encoding="utf-8"))
+    assert payload["status"] == "executor_crash"
+    assert "prompt" not in payload
+    prompt = captured["prompt"]
+    assert payload["prompt_sha256"] == hashlib.sha256(prompt.encode("utf-8")).hexdigest()
+    assert payload["prompt_chars"] == len(prompt)
+    assert len(payload["error"]) <= 500
+    assert payload["error"].startswith("RuntimeFailure: ")
+    assert prompt not in json.dumps(payload, ensure_ascii=False)
+    assert (runs / "run-01" / payload["prompt_path"]).is_file()

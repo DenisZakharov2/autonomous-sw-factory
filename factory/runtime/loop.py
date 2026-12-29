@@ -84,6 +84,13 @@ def _estimate_prompt_tokens(text: str) -> int:
     return int((ascii_chars / 4.0) + (non_ascii_chars / 1.8))
 
 
+def _relative_prompt_path(run_dir: Path, prompt_file: Path) -> str:
+    try:
+        return prompt_file.relative_to(run_dir).as_posix()
+    except ValueError:
+        return str(prompt_file)
+
+
 def _context_limit_tokens(role: str | None) -> int:
     """Context window limit in tokens from factory/models.yaml."""
     tier = "tier-2-balanced"
@@ -1038,7 +1045,8 @@ def _run_loop_impl(  # noqa: C901
             extra_staged=tuple((str(dest), str(src)) for dest, src in prepared.binds),
             staging_dir=staging,
         )
-        safe_write_text(context.path_in_runtime("prompt.md"), prompt)
+        prompt_file = context.path_in_runtime("prompt.md")
+        safe_write_text(prompt_file, prompt)
         started = time.monotonic()
         try:
             with record_span(
@@ -1065,7 +1073,15 @@ def _run_loop_impl(  # noqa: C901
             with contextlib.suppress(FactoryError):
                 cleanup_staging(prepared, run_dir=run_dir)
             path = evidence_store.write_step(
-                step, order, {"status": "executor_crash", "error": repr(exc), "prompt": prompt}
+                step,
+                order,
+                {
+                    "status": "executor_crash",
+                    "error": f"{type(exc).__name__}: {exc}"[:500],
+                    "prompt_sha256": hashlib.sha256(prompt.encode("utf-8")).hexdigest(),
+                    "prompt_chars": len(prompt),
+                    "prompt_path": _relative_prompt_path(run_dir, prompt_file),
+                },
             )
             stop = finish("executor_failed", STOP, f"{type(exc).__name__}: {exc}", stage_id)
             stop.evidence_path = str(path)

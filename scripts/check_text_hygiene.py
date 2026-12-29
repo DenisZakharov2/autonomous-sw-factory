@@ -162,7 +162,11 @@ def _link_errors(path: Path, root: Path, text: str, rel: str) -> list[str]:
                 resolved = (root / target.lstrip("/")).resolve()
             else:
                 resolved = (path.parent / target).resolve()
-            if not resolved.exists():
+            if not resolved.is_relative_to(root.resolve()):
+                errors.append(
+                    f"{rel}:{lineno}: markdown link escapes the repository: {target!r}"
+                )
+            elif not resolved.exists():
                 errors.append(
                     f"{rel}:{lineno}: broken relative markdown link {target!r}"
                 )
@@ -173,7 +177,7 @@ def check_versions(root: Path) -> list[str]:
     version_file = root / "VERSION"
     try:
         expected = version_file.read_text(encoding="utf-8").strip()
-    except OSError as exc:
+    except (OSError, UnicodeDecodeError) as exc:
         return [f"VERSION:1: {exc}"]
     if not re.fullmatch(r"\d+\.\d+\.\d+", expected):
         return [f"VERSION:1: invalid version {expected!r}"]
@@ -182,7 +186,7 @@ def check_versions(root: Path) -> list[str]:
         path = root / name
         try:
             text = path.read_text(encoding="utf-8")
-        except OSError as exc:
+        except (OSError, UnicodeDecodeError) as exc:
             errors.append(f"{name}:1: {exc}")
             continue
         found = False
@@ -235,7 +239,10 @@ def main(argv: list[str] | None = None) -> int:
             print(error)
         print(f"text hygiene: {len(errors)} issue(s) found", file=sys.stderr)
         return 1
-    version = (root / "VERSION").read_text(encoding="utf-8").strip()
+    try:
+        version = (root / "VERSION").read_text(encoding="utf-8").strip()
+    except (OSError, UnicodeDecodeError):
+        version = "unknown"
     print(
         f"text hygiene OK: {len(files)} markdown and {len(sources)} source file(s), "
         f"version {version} consistent"

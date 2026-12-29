@@ -115,3 +115,26 @@ def test_missing_version_declaration_is_reported(tmp_path):
     assert result.returncode == 1
     assert "PROJECT_STATUS.md:1:" in result.stdout
     assert "version declaration not found" in result.stdout
+
+
+def test_relative_link_escaping_the_repository_is_reported(tmp_path):
+    repo = tmp_path / "repo"
+    _make_repo(repo)
+    (tmp_path / "outside.md").write_text("outside\n", encoding="utf-8")
+    (repo / "docs").mkdir()
+    (repo / "docs" / "note.md").write_text(
+        "[Outside](../../outside.md)\n\n[Верх](../README.md)\n", encoding="utf-8"
+    )
+    result = _run(repo)
+    assert result.returncode == 1
+    assert "markdown link escapes the repository" in result.stdout
+    assert "outside.md" in result.stdout
+    assert "../README.md" not in result.stdout
+
+
+def test_non_utf8_version_file_is_reported_without_traceback(tmp_path):
+    _make_repo(tmp_path)
+    (tmp_path / "VERSION").write_bytes(b"\xff\xfe")
+    result = _run(tmp_path)
+    assert result.returncode == 1
+    assert "Traceback" not in result.stderr + result.stdout

@@ -162,3 +162,62 @@ def test_next_action_rejects_a_gate_with_no_approvers(nano_run, monkeypatch):
     monkeypatch.setattr("factory.engine.next.load_pipeline", lambda: pipeline)
     with pytest.raises((RunError, ConfigError), match="has no approvers configured"):
         next_action("run-01", root=run_dir.parent)
+
+
+# -- B3-07: config readers normalize OSError and UnicodeDecodeError ---------
+
+
+def test_config_unreadable_files_raise_config_error(tmp_path, monkeypatch):
+    import pytest
+
+    from factory.config import _read_yaml, load_json
+    from factory.errors import ConfigError
+
+    yaml_path = tmp_path / "pipeline.yaml"
+    yaml_path.write_text("stages: []\n", encoding="utf-8")
+    json_path = tmp_path / "data.json"
+    json_path.write_text("{}\n", encoding="utf-8")
+    original = Path.read_text
+
+    def deny(self, *args, **kwargs):
+        if self in {yaml_path, json_path}:
+            raise PermissionError("denied")
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", deny)
+    with pytest.raises(ConfigError, match="cannot read config file"):
+        _read_yaml(yaml_path)
+    for use_cache in (False, True):
+        with pytest.raises(ConfigError, match="cannot read config file"):
+            load_json(json_path, use_cache=use_cache)
+
+
+def test_config_non_utf8_files_raise_config_error(tmp_path):
+    import pytest
+
+    from factory.config import _read_yaml, load_json
+    from factory.errors import ConfigError
+
+    bad_yaml = tmp_path / "bad.yaml"
+    bad_yaml.write_bytes(b"\xff\xfe broken")
+    with pytest.raises(ConfigError, match="invalid UTF-8"):
+        _read_yaml(bad_yaml)
+    bad_json = tmp_path / "bad.json"
+    bad_json.write_bytes(b"\xff\xfe broken")
+    for use_cache in (False, True):
+        with pytest.raises(ConfigError, match="invalid UTF-8"):
+            load_json(bad_json, use_cache=use_cache)
+
+
+def test_config_missing_file_messages_are_preserved(tmp_path):
+    import pytest
+
+    from factory.config import _read_yaml, load_json
+    from factory.errors import ConfigError
+
+    with pytest.raises(ConfigError, match="missing config file"):
+        _read_yaml(tmp_path / "absent.yaml")
+    with pytest.raises(ConfigError, match="missing file"):
+        load_json(tmp_path / "absent.json", use_cache=False)
+    with pytest.raises(ConfigError):
+        load_json(tmp_path / "absent.json")

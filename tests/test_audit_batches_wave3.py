@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 import time
 from pathlib import Path
 
@@ -134,3 +135,79 @@ def test_empty_jti_store_without_expires_at_stays_valid(approval_dir):
 def approval_dir(tmp_path, monkeypatch):
     monkeypatch.setenv("FACTORY_APPROVAL_KEY", "a" * 32)
     return _jti_store(tmp_path, monkeypatch)
+
+
+# -- ENG-2A-13: init_run holds the init lock through full initialisation ------
+
+
+def test_concurrent_force_init_cannot_archive_a_half_initialised_run(
+    tmp_path, monkeypatch
+):
+    from factory.engine import lifecycle
+    from factory.journal import read_events, verify_chain
+    from factory.state import load_state
+
+    base = tmp_path / "runs"
+    base.mkdir()
+    entered = threading.Event()
+    release = threading.Event()
+    paused = {"done": False}
+    original = lifecycle.safe_write_text
+
+    def paused_write(path, text):
+        if not paused["done"]:
+            paused["done"] = True
+            entered.set()
+            assert release.wait(timeout=10)
+        return original(path, text)
+
+    monkeypatch.setattr(lifecycle, "safe_write_text", paused_write)
+    results: dict[str, tuple] = {}
+    errors: list[BaseException] = []
+
+    def run_init(tag: str) -> None:
+        try:
+            results[tag] = lifecycle.init_run(
+                "run-01", "nano", root=base, force=True
+            )
+        except BaseException as exc:  # noqa: BLE001 - collected for the assertion
+            errors.append(exc)
+
+    first = threading.Thread(target=run_init, args=("first",), daemon=True)
+    first.start()
+    assert entered.wait(timeout=10)
+    second = threading.Thread(target=run_init, args=("second",), daemon=True)
+    second.start()
+    second.join(timeout=1.0)
+    blocked = second.is_alive()
+    release.set()
+    first.join(timeout=20)
+    second.join(timeout=20)
+
+    assert not errors, errors
+    assert not first.is_alive() and not second.is_alive()
+    assert blocked, "second init_run archived a half-initialised run"
+    target = base / "run-01"
+    for sub in (
+        "backups", "artifacts", "artifacts/verification", "runtime/evidence",
+        "tasks", "product/src",
+    ):
+        assert (target / sub).is_dir(), sub
+    assert (target / "runtime" / "usage.jsonl").is_file()
+    assert (target / "state.json").is_file()
+    events = read_events(target / "blackbox.jsonl")
+    assert [event["event_type"] for event in events] == ["INIT"]
+    assert load_state(target)["event_count"] == 1
+    assert verify_chain(target / "blackbox.jsonl", target / "state.json") == []
+    assert results["second"][2]["event_type"] == "INIT"
+
+    archives = list((base / ".archive").iterdir())
+    assert len(archives) == 1
+    archived = archives[0]
+    assert (archived / "state.json").is_file()
+    assert (archived / "runtime" / "usage.jsonl").is_file()
+    archived_events = read_events(archived / "blackbox.jsonl")
+    assert [event["event_type"] for event in archived_events] == ["INIT"]
+    archived_state = json.loads((archived / "state.json").read_text(encoding="utf-8"))
+    assert archived_state["event_count"] == 1
+    assert archived_state["last_event_hash"] == archived_events[-1]["hash"]

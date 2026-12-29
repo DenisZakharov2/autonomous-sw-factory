@@ -469,8 +469,14 @@ def _run_root_acl_warnings() -> list[str]:  # noqa: C901
     if not base.is_dir():
         return []
     warnings: list[str] = []
-    for run in sorted(item for item in base.iterdir() if item.is_dir()):
-        mode = run.stat().st_mode & 0o777
+    entries = [
+        item for item in base.iterdir() if not item.is_symlink() and item.is_dir()
+    ]
+    for run in sorted(entries):
+        try:
+            mode = run.lstat().st_mode & 0o777
+        except OSError:
+            continue
         if mode & 0o002:
             warnings.append(
                 f"{run}: корень прогона доступен на запись всем "

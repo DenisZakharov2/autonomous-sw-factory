@@ -430,6 +430,41 @@ def test_b6_m_08_root_helper_rejects_symlink_and_oversized(tmp_path, monkeypatch
     assert any("too large" in error for error in errors), errors
 
 
+# -- B6-M-09: root ACL warnings skip symlinked runs --------------------------
+
+
+def test_b6_m_09_root_acl_warnings_ignores_symlinked_run(tmp_path, monkeypatch):
+    import factory.verify.core as verify_core
+
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    os.chmod(outside, 0o777)  # noqa: S103 - world-writable fixture for the ACL warning
+    runs = tmp_path / "runs"
+    runs.mkdir()
+    real = runs / "real"
+    real.mkdir()
+    os.chmod(real, 0o755)  # noqa: S103 - readable fixture directory
+    link = runs / "linked"
+    try:
+        link.symlink_to(outside, target_is_directory=True)
+    except OSError:
+        pytest.skip("symlinks unavailable")
+
+    monkeypatch.setenv("FACTORY_RUNS_ROOT", str(runs))
+    monkeypatch.setattr(verify_core.shutil, "which", lambda _name: "/usr/bin/getfacl")
+    seen: list[str] = []
+
+    def fake_run(argv, **_kwargs):
+        seen.append(argv[-1])
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    monkeypatch.setattr(verify_core.subprocess, "run", fake_run)
+    warnings = verify_core._run_root_acl_warnings()
+    assert not any(str(link) in warning for warning in warnings), warnings
+    assert str(link) not in seen
+    assert seen == [str(real)]
+
+
 # -- ENG-2A-09: approval-token run_id delimiter validation -------------------
 
 

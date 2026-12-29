@@ -285,3 +285,54 @@ def test_load_state_file_normalizes_unreadable_and_corrupt_state(tmp_path, monke
     path.write_text("{broken", encoding="utf-8")
     with pytest.raises(JournalError, match="invalid JSON"):
         _load_state_file(tmp_path)
+
+
+# -- B4-13: artifact text reads go through the shared UTF-8 helper ----------
+
+
+def test_validate_traceability_reports_non_utf8_spec_and_human(nano_run):
+    from factory.artifacts import validate_traceability
+
+    run_dir, _state, _event = nano_run
+    artifacts = run_dir / "artifacts"
+    artifacts.mkdir(parents=True, exist_ok=True)
+    spec = artifacts / "spec.md"
+    human = artifacts / "spec-human.md"
+    spec.write_bytes(b"\xff\xfe broken")
+    human.write_text("REQ-001\n", encoding="utf-8")
+    errors = validate_traceability(run_dir)
+    assert any("spec.md" in error and "cannot read" in error for error in errors)
+
+    spec.write_text("REQ-001\n", encoding="utf-8")
+    human.write_bytes(b"\xff\xfe broken")
+    errors = validate_traceability(run_dir)
+    assert any("spec-human.md" in error and "cannot read" in error for error in errors)
+
+
+def test_acceptance_status_reports_non_utf8_acceptance(tmp_path):
+    from factory.artifacts import acceptance_status
+
+    artifacts = tmp_path / "artifacts"
+    artifacts.mkdir()
+    (artifacts / "spec.md").write_text("REQ-001\n", encoding="utf-8")
+    (artifacts / "acceptance.md").write_bytes(b"\xff\xfe broken")
+    status = acceptance_status(tmp_path, "run-x")
+    assert status["all_met"] is False
+    assert status["criteria"] == []
+    assert any("acceptance.md" in blocker for blocker in status["remaining_blockers"])
+
+
+def test_validate_templates_reports_an_unreadable_template(monkeypatch):
+    from factory.artifacts import validate_templates
+
+    original = Path.read_text
+
+    def corrupt(self, *args, **kwargs):
+        if self.suffix == ".tmpl":
+            raise UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte")
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", corrupt)
+    errors = validate_templates()
+    assert errors
+    assert all("template" in error for error in errors)

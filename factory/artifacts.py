@@ -13,6 +13,7 @@ from typing import Any
 
 from .config import load_artifacts, load_json, project_root, validate_instance
 from .errors import ConfigError, FactoryError, RunError
+from .paths import _read_utf8
 
 REQ_RE = re.compile(r"\bREQ-[A-Z0-9][A-Z0-9-]*\b")
 PLACEHOLDER_RE = re.compile(r"\{\{[a-zA-Z0-9_.-]+\}\}")
@@ -664,8 +665,16 @@ def validate_traceability(run_dir: Path) -> list[str]:
     trace = run_dir / "artifacts" / "traceability.json"
     if not spec.exists() or not human.exists():
         return ["spec.md and spec-human.md are required for traceability"]
-    spec_reqs = extract_req_ids(spec.read_text(encoding="utf-8"))
-    human_reqs = extract_req_ids(human.read_text(encoding="utf-8"))
+    spec_text, spec_error = _read_utf8(spec)
+    human_text, human_error = _read_utf8(human)
+    if spec_text is None:
+        errors.append(f"cannot read spec.md: {spec_error}")
+    if human_text is None:
+        errors.append(f"cannot read spec-human.md: {human_error}")
+    if spec_text is None or human_text is None:
+        return errors
+    spec_reqs = extract_req_ids(spec_text)
+    human_reqs = extract_req_ids(human_text)
     if not spec_reqs:
         errors.append("spec.md contains no REQ-* identifiers")
     if spec_reqs != human_reqs:
@@ -918,7 +927,7 @@ def validate_acceptance(run_dir: Path) -> list[str]:
     return errors
 
 
-def acceptance_status(run_dir: Path, run_id: str) -> dict[str, Any]:
+def acceptance_status(run_dir: Path, run_id: str) -> dict[str, Any]:  # noqa: C901
     """Derived customer-acceptance progress from `acceptance.md` (read-only).
 
     `acceptance.md` stays the single source of truth — the JSON shape mirrors
@@ -935,8 +944,25 @@ def acceptance_status(run_dir: Path, run_id: str) -> dict[str, Any]:
             "remaining_blockers": ["acceptance.md is missing"],
         }
     spec = run_dir / "artifacts" / "spec.md"
-    reqs = extract_req_ids(spec.read_text(encoding="utf-8")) if spec.exists() else set()
-    text = acceptance.read_text(encoding="utf-8")
+    text, error = _read_utf8(acceptance)
+    if text is None:
+        return {
+            "run_id": run_id,
+            "criteria": [],
+            "all_met": False,
+            "remaining_blockers": [f"acceptance.md cannot be read: {error}"],
+        }
+    reqs: set[str] = set()
+    if spec.exists():
+        spec_text, spec_error = _read_utf8(spec)
+        if spec_text is None:
+            return {
+                "run_id": run_id,
+                "criteria": [],
+                "all_met": False,
+                "remaining_blockers": [f"spec.md cannot be read: {spec_error}"],
+            }
+        reqs = extract_req_ids(spec_text)
     criteria: list[dict[str, str]] = []
     blockers: list[str] = []
     if re.search(r"\[ТРЕБУЕТ ПРОВЕРКИ\]", text):
@@ -1120,7 +1146,10 @@ def validate_templates() -> list[str]:
             errors.append(f"{artifact_id}: missing template {template}")
             continue
         if spec.get("required_sections") and template.suffix == ".tmpl":
-            text = template.read_text(encoding="utf-8")
+            text, error = _read_utf8(template)
+            if text is None:
+                errors.append(f"{artifact_id}: cannot read template {template}: {error}")
+                continue
             missing = check_sections(text, list(spec["required_sections"]))
             if missing:
                 errors.append(f"{artifact_id}: template misses sections {missing}")

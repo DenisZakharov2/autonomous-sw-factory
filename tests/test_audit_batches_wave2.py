@@ -141,3 +141,24 @@ def test_task_deliverable_errors_resolves_root_artifacts(nano_run, tmp_path, mon
     (project / "skills-lock.json").write_text('{"skills": []}\n', encoding="utf-8")
     task = _task_fixture(run_dir, artifacts=["skills-lock.json"])
     assert _task_deliverable_errors(run_dir, task, load_artifacts()) == []
+
+
+# -- B3-01: a gate with an empty approver list is a config error ------------
+
+
+def test_next_action_rejects_a_gate_with_no_approvers(nano_run, monkeypatch):
+    import pytest
+
+    from factory.config import load_pipeline
+    from factory.engine.next import next_action
+    from factory.errors import ConfigError, RunError
+
+    run_dir, state, _event = nano_run
+    pipeline = load_pipeline()
+    stage_id = state["current_stage"]
+    for stage in pipeline["stages"]:
+        if stage["id"] == stage_id:
+            stage["gate"]["approvers"] = []
+    monkeypatch.setattr("factory.engine.next.load_pipeline", lambda: pipeline)
+    with pytest.raises((RunError, ConfigError), match="has no approvers configured"):
+        next_action("run-01", root=run_dir.parent)

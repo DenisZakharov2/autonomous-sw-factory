@@ -65,10 +65,11 @@ CSP_TEMPLATE = (
 )
 
 
-# Static assets are a closed set: the dashboard ships exactly these three
-# files, and /static/ serves nothing else.  The filename comes from the URL,
-# so anything outside the allowlist -- traversal segments, encoded dots,
-# absolute paths, plain source filenames -- is a 404, never a file read.
+# Static assets are a closed set: /static/ serves exactly these two files
+# (`app.js`, `styles.css`), while `index.html` is served at `/`.  The filename
+# comes from the URL, so anything outside the allowlist -- traversal segments,
+# encoded dots, absolute paths, plain source filenames -- is a 404, never a
+# file read.
 STATIC_FILES = frozenset({"app.js", "styles.css"})
 STATIC_CONTENT_TYPES = {
     "app.js": "application/javascript",

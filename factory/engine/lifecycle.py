@@ -58,9 +58,10 @@ def init_run(
     validate_autonomy_level(mode, autonomy_level)
     validated_paths = validate_artifact_paths(artifact_paths)
     base = runs_root(root)
-    # Проверка существования и архивация под блокировкой runs_root, чтобы два
-    # параллельных `init --force` в одну секунду не наложили архивы друг на
-    # друга (ENG-12).
+    # Проверка существования, архивация и вся инициализация идут под одной
+    # блокировкой runs_root: два параллельных `init --force` в одну секунду
+    # не наложат архивы и не заархивируют полуинициализированный каталог
+    # (ENG-12, ENG-2A-13).
     with _locked(base / ".init-lock"):
         if (base / run_id).is_symlink():
             raise RunError(f"refusing symlinked run directory: {base / run_id}")
@@ -72,50 +73,50 @@ def init_run(
                 raise RunError(f"run {run_id!r} already exists; use --force to archive it")
             _archive_existing(target)
         target.mkdir(parents=True, exist_ok=True)
-    subdirs = [
-        "backups", "artifacts", "artifacts/adr", "artifacts/screens", "artifacts/patches",
-        "artifacts/verification", "tasks", "runtime", "runtime/agent", "runtime/evidence",
-    ]
-    # Brownfield runs operate on an existing repository tree; never pollute it
-    # with empty greenfield `product/` scaffolding.
-    if mode != "brownfield":
-        subdirs.extend(["product/src", "product/docs", "product/tests", "product/migrations"])
-    for sub in subdirs:
-        (target / sub).mkdir(parents=True, exist_ok=True)
-    # Create usage.jsonl as a regular file so ro-bind works from the first step.
-    # Symlink-safe writes: a symlinked `usage.jsonl` must not be followed
-    # (ENG-12).
-    safe_write_text(target / "runtime" / "usage.jsonl", "")
-    if idea:
-        safe_write_text(target / "idea.md", idea.strip() + "\n")
-    model = _model_for("00-orchestrator", "tier-3-frontier")
-    with run_lock(target):
-        state = new_state(
-            run_id,
-            mode,
-            pipeline,
-            autonomy_level=autonomy_level,
-            artifact_paths=validated_paths or None,
-        )
-        event = record_event(
-            target,
-            state,
-            stage="init",
-            task_id=None,
-            role="00-orchestrator",
-            event_type="INIT",
-            why="Explicit human init command",
-            for_what=f"Create isolated run {run_id} in mode {mode}",
-            action=(
-                f"Initialised runs/{run_id}, state.json and blackbox.jsonl "
-                f"(autonomy_level={autonomy_level}, attempts x{AUTONOMY_MULTIPLIERS[autonomy_level]})"
-            ),
-            verdict_status="INIT_OK",
-            verified_by="00-orchestrator",
-            model_tier=model["tier"],
-            model_id=model["model_id"],
-            reasoning_effort=model["effort"],
-            evidence=["factory init"],
-        )
-        save_state(target, state)
-    return target, load_state(target), event
+        subdirs = [
+            "backups", "artifacts", "artifacts/adr", "artifacts/screens", "artifacts/patches",
+            "artifacts/verification", "tasks", "runtime", "runtime/agent", "runtime/evidence",
+        ]
+        # Brownfield runs operate on an existing repository tree; never pollute it
+        # with empty greenfield `product/` scaffolding.
+        if mode != "brownfield":
+            subdirs.extend(["product/src", "product/docs", "product/tests", "product/migrations"])
+        for sub in subdirs:
+            (target / sub).mkdir(parents=True, exist_ok=True)
+        # Create usage.jsonl as a regular file so ro-bind works from the first step.
+        # Symlink-safe writes: a symlinked `usage.jsonl` must not be followed
+        # (ENG-12).
+        safe_write_text(target / "runtime" / "usage.jsonl", "")
+        if idea:
+            safe_write_text(target / "idea.md", idea.strip() + "\n")
+        model = _model_for("00-orchestrator", "tier-3-frontier")
+        with run_lock(target):
+            state = new_state(
+                run_id,
+                mode,
+                pipeline,
+                autonomy_level=autonomy_level,
+                artifact_paths=validated_paths or None,
+            )
+            event = record_event(
+                target,
+                state,
+                stage="init",
+                task_id=None,
+                role="00-orchestrator",
+                event_type="INIT",
+                why="Explicit human init command",
+                for_what=f"Create isolated run {run_id} in mode {mode}",
+                action=(
+                    f"Initialised runs/{run_id}, state.json and blackbox.jsonl "
+                    f"(autonomy_level={autonomy_level}, attempts x{AUTONOMY_MULTIPLIERS[autonomy_level]})"
+                ),
+                verdict_status="INIT_OK",
+                verified_by="00-orchestrator",
+                model_tier=model["tier"],
+                model_id=model["model_id"],
+                reasoning_effort=model["effort"],
+                evidence=["factory init"],
+            )
+            save_state(target, state)
+        return target, load_state(target), event

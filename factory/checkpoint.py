@@ -252,8 +252,11 @@ def sign_run(
             document["checkpoints"] = list(previous_checkpoints)
         document["checkpoints"].append(entry)
         _write_atomic(target, document, 0o600)
+        # The run copy is part of the same checkpoint document: writing it
+        # outside the lock lets two concurrent signs interleave the store and
+        # the copy and fake a `run_copy_edited` tamper (B3-35).
+        _write_atomic(run_copy, document, 0o644)
 
-    _write_atomic(run_copy, document, 0o644)
     return {"store": str(target), "run_copy": str(run_copy), **entry}
 
 

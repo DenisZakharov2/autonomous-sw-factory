@@ -142,6 +142,10 @@ def main() -> int:  # noqa: C901
 
     for rel in sorted(all_rels):
         if rel in example_files and rel in fixture_files:
+            # --fix never updates generated artifacts, so --check must not
+            # report their drift either (B8-M-04).
+            if is_generated_artifact(rel):
+                continue
             diffs.extend(compare_files(EXAMPLES, FIXTURE, rel))
         elif rel in example_files:
             if not is_generated_artifact(rel):

@@ -29,6 +29,7 @@ from ..config import is_human_approver, load_budget, load_pipeline, load_run_art
 from ..errors import RunError, VerificationError
 from ..journal import read_events, record_event, run_lock, utc_now
 from ..paths import (
+    _read_utf8,
     acquire_windows_lock,
     release_windows_lock,
     validate_task_id,
@@ -103,9 +104,14 @@ def _read_jti_store() -> dict[str, int]:
         )
     if not path.exists():
         return {}
+    text, read_error = _read_utf8(path)
+    if text is None:
+        raise RunError(
+            f"approval token store is unavailable: cannot read {path}: {read_error}"
+        ) from read_error
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (json.JSONDecodeError, OSError) as exc:
+        data = json.loads(text)
+    except json.JSONDecodeError as exc:
         raise RunError(
             f"approval token store is unavailable: cannot read {path}: {exc}"
         ) from exc
@@ -117,16 +123,25 @@ def _read_jti_store() -> dict[str, int]:
     raw_expiry = data.get("expires_at") if isinstance(data, dict) else None
     expiry = raw_expiry if isinstance(raw_expiry, dict) else {}
     now = int(time.time())
+    legacy_deadline: int | None = None
     active: dict[str, int] = {}
     for jti in spent:
         exp = expiry.get(jti)
         if isinstance(exp, int) and not isinstance(exp, bool):
             if exp > now:
                 active[jti] = exp
-        else:
-            # Legacy stores have no expiry metadata; keep their entries for
-            # one bounded token-lifetime window rather than forever.
-            active[jti] = now + MAX_APPROVAL_TTL_S
+            continue
+        # Legacy/malformed entries get one bounded window measured from the
+        # store's last write (its mtime), not a fresh 24h on every read.
+        if legacy_deadline is None:
+            try:
+                legacy_deadline = int(path.stat().st_mtime) + MAX_APPROVAL_TTL_S
+            except OSError as exc:
+                raise RunError(
+                    f"approval token store is unavailable: cannot read {path}: {exc}"
+                ) from exc
+        if legacy_deadline > now:
+            active[jti] = legacy_deadline
     return active
 
 

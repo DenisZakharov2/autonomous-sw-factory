@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -321,6 +322,68 @@ def test_b5_07_normalize_issue_validates_extra_allowed_files():
             normalize_issue(raw, "12-fullstack-developer", [unsafe])
     normalized = normalize_issue(raw, "12-fullstack-developer", ["app/tests"])
     assert normalized["task"]["allowed_files"] == ["app/src", "app/tests"]
+
+
+# -- B5-16: retrieval containment and guarded index load ---------------------
+
+
+def test_b5_16_tracked_files_rejects_symlink_parent_outside_root(tmp_path, monkeypatch):
+    from factory import retrieval
+
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "secret.md").write_text("secret\n", encoding="utf-8")
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    real = repo / "real.md"
+    real.write_text("real\n", encoding="utf-8")
+    (repo / "linked").symlink_to(outside, target_is_directory=True)
+    completed = subprocess.CompletedProcess(
+        ["git", "ls-files"], 0, stdout="real.md\nlinked/secret.md\n", stderr=""
+    )
+    monkeypatch.setattr(retrieval.subprocess, "run", lambda *_a, **_k: completed)
+    assert retrieval._tracked_files(repo) == [real]
+
+
+def test_b5_16_retrieve_ignores_symlinked_and_corrupt_index(tmp_path):
+    from factory import retrieval
+
+    index_dir = tmp_path / "index"
+    index_dir.mkdir()
+    outside = tmp_path / "outside.json"
+    outside.write_text(
+        json.dumps(
+            {
+                "root": str(tmp_path),
+                "chunks": [
+                    {
+                        "path": "doc.md",
+                        "start_line": 1,
+                        "end_line": 1,
+                        "text": "factory token",
+                        "tokens": ["factory", "token"],
+                    }
+                ],
+                "df": {"factory": 1, "token": 1},
+                "avgdl": 2.0,
+                "doc_lens": [2],
+            }
+        ),
+        encoding="utf-8",
+    )
+    index = index_dir / "index.json"
+    index.symlink_to(outside)
+    assert retrieval.retrieve("factory", index_dir=index_dir) == []
+
+    index.unlink()
+    index.write_bytes(b"\xff\xfe broken")
+    assert retrieval.retrieve("factory", index_dir=index_dir) == []
+
+    index.write_text("{not json", encoding="utf-8")
+    assert retrieval.retrieve("factory", index_dir=index_dir) == []
+
+    index.write_text(json.dumps(["not", "an", "object"]), encoding="utf-8")
+    assert retrieval.retrieve("factory", index_dir=index_dir) == []
 
 
 # -- ENG-2A-09: approval-token run_id delimiter validation -------------------

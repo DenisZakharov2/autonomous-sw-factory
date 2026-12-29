@@ -33,9 +33,9 @@ from .errors import ConfigError, FactoryError
 from .journal import read_events
 from .metrics import compute_metrics
 from .observability import SpanRecorder
+from .paths import _read_utf8, safe_write_text, validate_run_id
 from .paths import run_dir as safe_run_dir
 from .paths import runs_root as default_runs_root
-from .paths import safe_write_text, validate_run_id
 from .runtime.base import Executor
 from .runtime.isolation import executor_user_scope
 from .runtime.loop import run_loop
@@ -149,7 +149,9 @@ def _case_seed(case_dir: Path) -> dict[str, Any] | None:
     return {"dir": seed_dir, "manifest": manifest, "archive": archive}
 
 
-def _seed_member_errors(members: list[tarfile.TarInfo], seed: dict[str, Any]) -> list[str]:
+def _seed_member_errors(  # noqa: C901
+    members: list[tarfile.TarInfo], seed: dict[str, Any]
+) -> list[str]:
     errors: list[str] = []
     if not members:
         return [f"seed archive is empty: {seed['archive']}"]
@@ -165,8 +167,16 @@ def _seed_member_errors(members: list[tarfile.TarInfo], seed: dict[str, Any]) ->
     names = {_normalised_member(member.name).as_posix() for member in members}
     if seed["manifest"].get("require_git") and ".git/HEAD" not in names:
         errors.append("seed archive has no .git/HEAD, so the restore drill has no history")
+    seen_names: set[str] = set()
     for member in members:
         path = _normalised_member(member.name)
+        normalized_name = path.as_posix()
+        if member.size < 0:
+            errors.append(f"seed archive member has a negative size: {member.name}")
+        if normalized_name in seen_names:
+            errors.append(f"seed archive has a duplicate member: {member.name}")
+        else:
+            seen_names.add(normalized_name)
         if "\\" in member.name:
             errors.append(f"seed archive member uses a backslash: {member.name}")
         if path.is_absolute() or ".." in path.parts:
@@ -315,10 +325,14 @@ def load_case(case_dir: Path) -> dict[str, Any]:
     idea_file = case_dir / "idea.md"
     if not idea_file.is_file():
         raise ConfigError(f"missing idea.md in {case_dir}")
-    try:
-        idea = idea_file.read_text(encoding="utf-8").strip()
-    except UnicodeDecodeError as exc:
-        raise ConfigError(f"idea.md is not valid UTF-8 in {case_dir}: {exc}") from exc
+    idea_text, idea_error = _read_utf8(idea_file)
+    if idea_text is None:
+        if isinstance(idea_error, UnicodeDecodeError):
+            raise ConfigError(
+                f"idea.md is not valid UTF-8 in {case_dir}: {idea_error}"
+            ) from idea_error
+        raise ConfigError(f"cannot read idea.md in {case_dir}: {idea_error}") from idea_error
+    idea = idea_text.strip()
     if not idea:
         raise ConfigError(f"idea.md is empty in {case_dir}")
     expected_file = case_dir / "expected.json"

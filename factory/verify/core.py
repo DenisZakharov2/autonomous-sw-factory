@@ -1,8 +1,11 @@
 """Core verification orchestration (extracted from factory/verify.py)."""
 from __future__ import annotations
 
+import errno
 import hashlib
+import os
 import shutil
+import stat
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -349,6 +352,29 @@ def _pkg_attr(name: str, fallback):
     return getattr(mod, name, fallback) if mod is not None else fallback
 
 
+def _read_root_helper(path: Path, limit: int) -> bytes:
+    """Read the installed helper through one no-follow descriptor, size-capped."""
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        descriptor = os.open(path, flags)
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            raise ValueError(f"root-helper must not be a symlink: {path}") from exc
+        raise
+    with os.fdopen(descriptor, "rb") as stream:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode):
+            raise ValueError(f"root-helper must be a regular file: {path}")
+        if info.st_size > limit:
+            raise ValueError(
+                f"root-helper is too large ({info.st_size} bytes; limit is {limit})"
+            )
+        data = stream.read(limit + 1)
+    if len(data) > limit:
+        raise ValueError(f"root-helper is too large (limit is {limit} bytes)")
+    return data
+
+
 def _executor_boundary_errors() -> list[str]:
     """Привилегированная граница: старое polkit-правило = root без пароля.
 
@@ -374,7 +400,7 @@ def _executor_boundary_errors() -> list[str]:
         if HELPER_PATH.is_file():
             try:
                 expected = render_helper_script().encode("utf-8")
-                actual = HELPER_PATH.read_bytes()
+                actual = _read_root_helper(HELPER_PATH, ROOT_HELPER_LIMIT)
                 if hashlib.sha256(expected).hexdigest() != hashlib.sha256(actual).hexdigest():
                     return [
                         f"root-helper hash mismatch: {HELPER_PATH} differs from factory source. "
@@ -443,8 +469,14 @@ def _run_root_acl_warnings() -> list[str]:  # noqa: C901
     if not base.is_dir():
         return []
     warnings: list[str] = []
-    for run in sorted(item for item in base.iterdir() if item.is_dir()):
-        mode = run.stat().st_mode & 0o777
+    entries = [
+        item for item in base.iterdir() if not item.is_symlink() and item.is_dir()
+    ]
+    for run in sorted(entries):
+        try:
+            mode = run.lstat().st_mode & 0o777
+        except OSError:
+            continue
         if mode & 0o002:
             warnings.append(
                 f"{run}: корень прогона доступен на запись всем "
@@ -491,6 +523,7 @@ def _run_root_acl_warnings() -> list[str]:  # noqa: C901
 
 ROLE_CARD_LIMIT = 4500
 TEMPLATE_LIMIT = 2200
+ROOT_HELPER_LIMIT = 1024 * 1024
 
 
 def _check_resource_limits() -> list[str]:

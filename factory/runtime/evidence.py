@@ -8,6 +8,7 @@ pollutes the hashes the journal covers.
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -16,6 +17,8 @@ from ..journal import read_events, sha256_file, utc_now
 from ..paths import write_bytes_nofollow
 from ..state import load_state
 from ..verify import verify_run
+
+STAGE_NAME_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
 
 
 class EvidenceStore:
@@ -43,20 +46,28 @@ class EvidenceStore:
                     return len([p for p in self.directory.iterdir() if p.is_file()])
                 return 0
 
+    def _stage_name(self, order: dict[str, Any]) -> str:
+        stage = str(order.get("stage") or "stage")
+        if ".." in stage or not STAGE_NAME_RE.fullmatch(stage):
+            raise JournalError(f"unsafe stage name for evidence file: {stage!r}")
+        return stage
+
     def _write(self, name: str, payload: dict[str, Any]) -> Path:
         self.directory.mkdir(parents=True, exist_ok=True)
         path = self.directory / name
+        if path.resolve().parent != self.directory.resolve():
+            raise JournalError(f"evidence path escapes {self.directory}: {name!r}")
         content = (json.dumps({"timestamp_utc": utc_now(), **payload}, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
         write_bytes_nofollow(path, content, append=False)
         return path
 
     def write_step(self, step: int, order: dict[str, Any], payload: dict[str, Any]) -> Path:
-        stage = str(order.get("stage") or "stage")
+        stage = self._stage_name(order)
         name = f"step-{self._sequence():04d}-{stage}-{step:02d}.json"
         return self._write(name, {"step": step, "order": order, **payload})
 
     def write_human_stop(self, order: dict[str, Any], payload: dict[str, Any]) -> Path:
-        stage = str(order.get("stage") or "stage")
+        stage = self._stage_name(order)
         name = f"human-{self._sequence():04d}-{stage}.json"
         return self._write(name, {"order": order, **payload})
 

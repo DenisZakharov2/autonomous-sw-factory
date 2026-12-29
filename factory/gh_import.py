@@ -98,8 +98,14 @@ def normalize_issue(
         elif entry not in allowed:
             allowed.append(entry)
     for extra in extra_allowed_files or []:
-        if extra not in allowed:
-            allowed.append(extra)
+        entry = str(extra)
+        reason = unsafe_producer_path(entry)
+        if reason is not None:
+            raise ValueError(
+                f"extra allowed file {entry!r} is not producer-writable: {reason}"
+            )
+        if entry not in allowed:
+            allowed.append(entry)
     task = {
         "task_id": task_id,
         "stage": "s4_build",
@@ -149,6 +155,12 @@ def import_issues(  # noqa: C901
     """Import normalized issues as pending s4_build tasks; idempotent."""
     if not isinstance(issues, list):
         raise RunError("issues must be a list (gh --json array or {\"issues\": [...]})")
+    for entry in extra_allowed_files or []:
+        reason = unsafe_producer_path(str(entry))
+        if reason is not None:
+            raise RunError(
+                f"extra allowed file {entry!r} is not producer-writable: {reason}"
+            )
     run_dir = safe_run_dir(run_id, root)
     with run_lock(run_dir):
         state = load_state(run_dir)

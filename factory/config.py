@@ -15,6 +15,7 @@ from jsonschema import exceptions as jsonschema_exceptions
 from jsonschema.validators import validator_for
 
 from .errors import ConfigError
+from .paths import _read_utf8
 
 PACKAGE_ROOT = Path(__file__).resolve().parent
 SCHEMA_DIR = PACKAGE_ROOT / "schemas"
@@ -644,13 +645,21 @@ def load_run_artifacts(
     resolved_state = state
     if resolved_state is None:
         state_file = Path(run_dir) / "state.json"
-        if state_file.is_file() and not state_file.is_symlink():
+        if state_file.is_symlink():
+            raise ConfigError(f"run state must not be a symlink: {state_file}")
+        if state_file.is_file():
+            text, error = _read_utf8(state_file)
+            if text is None:
+                raise ConfigError(f"cannot read run state {state_file}: {error}") from error
             try:
-                raw = json.loads(state_file.read_text(encoding="utf-8"))
-                if isinstance(raw, dict):
-                    resolved_state = raw
-            except (OSError, UnicodeDecodeError, json.JSONDecodeError):
-                resolved_state = None
+                raw = json.loads(text)
+            except json.JSONDecodeError as exc:
+                raise ConfigError(f"invalid JSON in {state_file}: {exc}") from exc
+            if not isinstance(raw, dict):
+                raise ConfigError(
+                    f"run state {state_file} must contain a JSON object"
+                )
+            resolved_state = raw
     if not isinstance(resolved_state, dict):
         return load_artifacts()
     mode = str(resolved_state.get("mode") or "") or None

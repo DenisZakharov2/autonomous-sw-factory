@@ -21,7 +21,7 @@ from typing import Any
 
 from .config import PACKAGE_ROOT
 from .journal import _locked
-from .paths import write_bytes_nofollow
+from .paths import _read_utf8, write_bytes_nofollow
 
 INDEX_DIR = Path.home() / ".cache" / "factory" / "index"
 INDEX_VERSION = 1
@@ -73,11 +73,18 @@ def _tracked_files(root: Path) -> list[Path]:
     except (subprocess.CalledProcessError, FileNotFoundError, OSError):
         return []
     files: list[Path] = []
+    root_resolved = root.resolve()
     for line in out.stdout.splitlines():
         if not line.strip():
             continue
         p = root / line
         if p.is_symlink() or not p.is_file():
+            continue
+        try:
+            resolved = p.resolve()
+        except OSError:
+            continue
+        if not resolved.is_relative_to(root_resolved):
             continue
         if p.suffix.lower() not in INDEXED_EXTENSIONS:
             continue
@@ -193,7 +200,19 @@ def build_index(root: Path | None = None, index_dir: Path | None = None) -> dict
 
 def _load(index_dir: Path | None = None) -> dict[str, Any]:
     index_dir = index_dir or INDEX_DIR
-    return json.loads((index_dir / "index.json").read_text(encoding="utf-8"))
+    path = index_dir / "index.json"
+    if path.is_symlink():
+        raise ValueError(f"index file must not be a symlink: {path}")
+    text, error = _read_utf8(path)
+    if text is None:
+        raise ValueError(f"cannot read index {path}: {error}")
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"invalid JSON in index {path}: {exc}") from exc
+    if not isinstance(data, dict) or not isinstance(data.get("chunks"), list):
+        raise ValueError(f"index {path} has an unexpected shape")
+    return data
 
 
 def _bm25_scores(
@@ -237,7 +256,13 @@ def retrieve(
         # No index yet is a normal state: retrieval is optional context, so
         # callers get an empty result instead of a FileNotFoundError.
         return []
-    data = _load(target_dir)
+    try:
+        data = _load(target_dir)
+    except (OSError, ValueError):
+        # A corrupt or symlinked cache is treated like a missing one:
+        # retrieval is optional context and must not crash a run;
+        # `factory index --rebuild` is the explicit repair.
+        return []
     expected_root = (Path(root) if root is not None else PACKAGE_ROOT.parent).resolve()
     recorded = data.get("root")
     try:
@@ -246,7 +271,10 @@ def retrieve(
         recorded_root = None
     if recorded_root != expected_root and (index_dir is None or root is not None):
         build_index(expected_root, index_dir=index_dir)
-        data = _load(index_dir)
+        try:
+            data = _load(index_dir)
+        except (OSError, ValueError):
+            return []
     chunks = data["chunks"]
     df = data.get("df", {})
     avgdl = data.get("avgdl", 0.0)

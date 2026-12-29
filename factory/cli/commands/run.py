@@ -8,7 +8,13 @@ from ...engine import init_run
 from ...errors import FactoryError
 from ...paths import run_dir as safe_run_dir
 from ...state import load_state
-from ..common import _build_executor, _print_json, _runs_root, add_executor_arguments
+from ..common import (
+    _build_executor,
+    _print_json,
+    _require_positive_finite,
+    _runs_root,
+    add_executor_arguments,
+)
 
 
 def cmd_run(args: argparse.Namespace) -> int:  # noqa: C901
@@ -17,8 +23,8 @@ def cmd_run(args: argparse.Namespace) -> int:  # noqa: C901
 
     if args.max_steps <= 0:
         raise FactoryError("--max-steps must be greater than 0")
-    if getattr(args, "timeout", 1.0) is not None and args.timeout <= 0:
-        raise FactoryError("--timeout must be greater than 0")
+    if getattr(args, "timeout", None) is not None:
+        _require_positive_finite("--timeout", args.timeout)
     if args.parallel_tasks < 0:
         raise FactoryError("--parallel-tasks must be 0 or greater")
     for flag, value in (
@@ -26,8 +32,8 @@ def cmd_run(args: argparse.Namespace) -> int:  # noqa: C901
         ("--budget-minutes", args.budget_minutes),
         ("--budget-usd", args.budget_usd),
     ):
-        if value is not None and value <= 0:
-            raise FactoryError(f"{flag} must be greater than 0")
+        if value is not None:
+            _require_positive_finite(flag, value)
 
     span_recorder = (
         SpanRecorder(args.spans_path) if getattr(args, "spans_path", None) else None

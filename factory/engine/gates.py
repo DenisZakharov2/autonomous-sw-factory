@@ -28,8 +28,13 @@ from ..checkpoint import store_dir as checkpoint_store_dir
 from ..config import is_human_approver, load_budget, load_pipeline, load_run_artifacts
 from ..errors import RunError, VerificationError
 from ..journal import read_events, record_event, run_lock, utc_now
+from ..paths import (
+    acquire_windows_lock,
+    release_windows_lock,
+    validate_task_id,
+    write_bytes_nofollow,
+)
 from ..paths import run_dir as safe_run_dir
-from ..paths import validate_task_id, write_bytes_nofollow
 from ..pipeline import effective_roles
 from ..policies import evaluate_policies
 from ..state import (
@@ -177,21 +182,23 @@ def _jti_store_lock() -> Iterator[None]:
         if fcntl is not None:
             fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
         else:  # Windows
-            handle.seek(0)
-            while True:
-                try:
-                    msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
-                    break
-                except OSError:
-                    time.sleep(0.05)
+            try:
+                acquire_windows_lock(handle)
+            except TimeoutError as exc:
+                raise RunError(
+                    f"timed out waiting for approval JTI lock {lock_path}: {exc}"
+                ) from exc
+            except OSError as exc:
+                raise RunError(
+                    f"cannot lock approval JTI lock {lock_path}: {exc}"
+                ) from exc
         try:
             yield
         finally:
             if fcntl is not None:
                 fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
             else:  # Windows
-                handle.seek(0)
-                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+                release_windows_lock(handle)
 
 
 def _is_jti_spent(jti: str) -> bool:
@@ -247,6 +254,11 @@ def approval_key_bytes() -> bytes | None:
     return raw
 
 
+def _check_token_run_id(run_id: str) -> None:
+    if any(char in run_id for char in ("|", "\r", "\n")):
+        raise RunError("approval token run_id must not contain '|', CR or LF")
+
+
 def make_approval_token(
     *,
     key: bytes,
@@ -265,6 +277,7 @@ def make_approval_token(
     """
     if action not in APPROVAL_ACTIONS:
         raise RunError(f"unknown approval action {action!r}")
+    _check_token_run_id(run_id)
     if not 1 <= int(ttl_s) <= MAX_APPROVAL_TTL_S:
         raise RunError(f"approval ttl must be 1..{MAX_APPROVAL_TTL_S} seconds")
     if "|" in subject or "|" in approver:
@@ -297,6 +310,7 @@ def _verify_approval_token(
     """
     if action not in APPROVAL_ACTIONS:
         raise RunError(f"unknown approval action {action!r}")
+    _check_token_run_id(run_id)
     key = approval_key_bytes()
     if key is None:
         raise RunError(

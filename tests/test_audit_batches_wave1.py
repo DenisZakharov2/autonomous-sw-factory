@@ -228,6 +228,35 @@ def test_b3_25_task_exists_handles_symlinked_and_corrupt_state(tmp_path):
     assert _task_exists(run_dir, "TASK-001") is True
 
 
+# -- B4-03: pre-hashed journal artifact entries are validated inline ---------
+
+
+def test_b4_03_normalise_rejects_bad_prehashed_entries(tmp_path):
+    from factory.errors import JournalError
+    from factory.journal import _normalise_artifacts
+
+    run = tmp_path / "run"
+    run.mkdir()
+    good = {"path": "artifacts/spec.md", "sha256": "a" * 64, "bytes": 7}
+    bad_cases = [
+        {**good, "path": "artifacts\\spec.md"},
+        {**good, "sha256": "xyz"},
+        {**good, "sha256": "A" * 64},
+        {**good, "bytes": -1},
+        {**good, "bytes": True},
+        {**good, "bytes": "7"},
+        {**good, "old_sha256": "bad"},
+        {**good, "old_sha256": "B" * 64},
+    ]
+    for bad in bad_cases:
+        with pytest.raises(JournalError):
+            _normalise_artifacts(run, [bad])
+    entry = _normalise_artifacts(run, [good])[0]
+    assert entry == good
+    with_old = _normalise_artifacts(run, [{**good, "old_sha256": "b" * 64}])[0]
+    assert with_old["old_sha256"] == "b" * 64
+
+
 # -- ENG-2A-09: approval-token run_id delimiter validation -------------------
 
 

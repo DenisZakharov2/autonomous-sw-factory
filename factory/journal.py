@@ -15,6 +15,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -41,6 +42,7 @@ except ImportError:  # pragma: no cover - POSIX
     msvcrt = None  # type: ignore[assignment]
 
 GENESIS_PREV_HASH = "0" * 64
+SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 VERIFIER_ROLE = "02-independent-verifier"
 EVENT_TYPES = {
     "INIT", "STAGE_RESET", "TASK_ADD", "TASK_CLAIM", "TASK_DONE", "TASK_RESET",
@@ -223,13 +225,37 @@ def _normalise_artifacts(run_dir: Path, artifacts: Iterable[str | dict[str, Any]
                 # (which already resolved root artifacts): validate the path
                 # lexically instead of resolving it against run_dir, or a stray
                 # symlink there would break a root artifact record.
+                if "\\" in path:
+                    raise JournalError(
+                        f"artifact path must not contain a backslash: {path!r}"
+                    )
                 if candidate.is_absolute():
                     raise JournalError(f"artifact path must not be absolute: {path!r}")
                 if ".." in candidate.parts:
                     raise JournalError(f"artifact path must not contain '..': {path!r}")
-                entry = {"path": path, "sha256": str(item["sha256"]), "bytes": int(item["bytes"])}
-                if item.get("old_sha256"):
-                    entry["old_sha256"] = str(item["old_sha256"])
+                digest = item["sha256"]
+                if not isinstance(digest, str) or not SHA256_RE.fullmatch(digest):
+                    raise JournalError(
+                        f"artifact sha256 must be 64 lowercase hex characters: {digest!r}"
+                    )
+                raw_bytes = item["bytes"]
+                if (
+                    isinstance(raw_bytes, bool)
+                    or not isinstance(raw_bytes, int)
+                    or raw_bytes < 0
+                ):
+                    raise JournalError(
+                        f"artifact bytes must be a non-negative integer: {raw_bytes!r}"
+                    )
+                entry = {"path": path, "sha256": digest, "bytes": raw_bytes}
+                if "old_sha256" in item:
+                    old_digest = item["old_sha256"]
+                    if not isinstance(old_digest, str) or not SHA256_RE.fullmatch(old_digest):
+                        raise JournalError(
+                            "artifact old_sha256 must be 64 lowercase hex characters: "
+                            f"{old_digest!r}"
+                        )
+                    entry["old_sha256"] = old_digest
                 result.append(entry)
                 continue
             candidate = Path(path)

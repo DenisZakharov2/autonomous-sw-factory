@@ -8,6 +8,7 @@ import time
 from pathlib import Path
 
 import pytest
+from conftest import write_task_verification
 
 from factory.engine import gate_approve, make_approval_token, submit_work
 from factory.engine import gates as gates_mod
@@ -305,3 +306,65 @@ def test_blocked_task_work_order_uses_the_loaded_state_snapshot(
     assert order["recovery"]["current_attempt"] == 3
     assert order["recovery"]["autonomy_level"] == "strict"
     assert isinstance(order["recovery"]["max_attempts"], int)
+
+
+# -- ENG-2B-08: task_reject checks FAIL report freshness ----------------------
+
+DELIVERABLE = (
+    "## 1. Что сделано\n\nСделано.\n"
+    "## 2. REQ\n\nREQ-001.\n"
+    "## 3. Проверка\n\npytest.\n"
+    "## 4. Diff\n\nНовый файл.\n"
+)
+
+
+@pytest.fixture()
+def task_run(tmp_path):
+    from factory.engine import import_plan, init_run
+
+    run_dir, _, _ = init_run("run-01", "nano", root=tmp_path)
+    _advance_to_build(run_dir)
+    _write(run_dir, "artifacts/plan.md", PLAN)
+    _write(run_dir, "product/tests/test_cli.py", "def test_ok():\n    assert True\n")
+    import_plan("run-01", root=tmp_path)
+    return run_dir
+
+
+def _submit_task(run: Path, body: str) -> None:
+    from factory.engine import task_claim, task_submit
+
+    _write(run, "product/src/todo.py", body)
+    _write(run, "tasks/TASK-001/deliverable.md", DELIVERABLE)
+    if load_state(run)["tasks"]["TASK-001"]["status"] == "pending":
+        task_claim("run-01", "TASK-001", "12-fullstack-developer", root=run.parent)
+    task_submit(
+        "run-01",
+        "TASK-001",
+        "12-fullstack-developer",
+        ["product/src/todo.py", "tasks/TASK-001/deliverable.md"],
+        root=run.parent,
+    )
+
+
+def test_stale_fail_report_cannot_reject_changed_task_bytes(task_run):
+    from factory.engine import task_reject
+    from factory.errors import VerificationError
+
+    run = task_run
+    _submit_task(run, "TASKS = []\n")
+    write_task_verification(run, "TASK-001", verdict="FAIL", reason="no tests")
+    event = task_reject("run-01", "TASK-001", "no tests", root=run.parent)
+    assert event["event_type"] == "REWORK"
+    assert load_state(run)["tasks"]["TASK-001"]["status"] == "pending"
+
+    _submit_task(run, "TASKS = []\n\n\ndef add(title):\n    return title\n")
+    events_before = read_events(run / "blackbox.jsonl")
+    with pytest.raises(VerificationError, match="predates the last submission"):
+        task_reject("run-01", "TASK-001", "still no tests", root=run.parent)
+    assert load_state(run)["tasks"]["TASK-001"]["status"] == "review"
+    assert read_events(run / "blackbox.jsonl") == events_before
+
+    write_task_verification(run, "TASK-001", verdict="FAIL", reason="re-checked after the fix")
+    event = task_reject("run-01", "TASK-001", "still no tests", root=run.parent)
+    assert event["event_type"] == "REWORK"
+    assert load_state(run)["tasks"]["TASK-001"]["status"] == "pending"

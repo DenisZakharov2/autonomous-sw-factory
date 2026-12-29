@@ -178,6 +178,12 @@ def task_reject(run_id: str, task_id: str, reason: str, *, root: str | Path | No
                 run_dir, registry, stage_id="s4_build", task_id=task_id
             )
             if not report_errors and verdict == "FAIL":
+                if not _verdict_is_fresh(
+                    run_dir, stage_id="s4_build", task_id=task_id, report_path=report_path
+                ):
+                    raise VerificationError(
+                        "FAIL report predates the last submission; re-verify before rejecting"
+                    )
                 _task_entries(run_dir, task)
                 _record_verification_locked(
                     run_dir, state, registry, stage_id="s4_build", task_id=task_id,

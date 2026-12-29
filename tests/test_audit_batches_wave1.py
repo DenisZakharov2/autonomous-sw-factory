@@ -309,6 +309,20 @@ def test_b5_02_seed_member_errors_rejects_negative_size_and_duplicates(tmp_path)
     assert any("negative size" in error for error in errors), errors
 
 
+# -- B5-07: operator extra allowed files pass unsafe_producer_path ----------
+
+
+def test_b5_07_normalize_issue_validates_extra_allowed_files():
+    from factory.gh_import import normalize_issue
+
+    raw = {"number": 21, "title": "x", "body": "", "labels": ["path:app/src"]}
+    for unsafe in ("artifacts/verification/x", "state.json", "runtime/x"):
+        with pytest.raises(ValueError, match="not producer-writable"):
+            normalize_issue(raw, "12-fullstack-developer", [unsafe])
+    normalized = normalize_issue(raw, "12-fullstack-developer", ["app/tests"])
+    assert normalized["task"]["allowed_files"] == ["app/src", "app/tests"]
+
+
 # -- ENG-2A-09: approval-token run_id delimiter validation -------------------
 
 

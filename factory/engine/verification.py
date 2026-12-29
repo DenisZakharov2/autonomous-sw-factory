@@ -92,6 +92,10 @@ def verification_report(
     errors = validate_markdown(path, list(spec.get("required_sections") or []))
     errors.extend(validate_verification_report(path, require_deterministic_check=task_id is None))
     verdict, verdict_errors = verification_verdict(text)
+    for error in verdict_errors:
+        message = f"{path}: {error}"
+        if message not in errors:
+            errors.append(message)
     return path, errors, verdict, verification_reason(text)
 
 

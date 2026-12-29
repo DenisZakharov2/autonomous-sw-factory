@@ -6,7 +6,12 @@ from pathlib import Path
 from conftest import verification_report_text
 
 from factory.config import load_artifacts
-from factory.engine.verification import verification_report
+from factory.engine.verification import _task_deliverable_errors, verification_report
+
+DELIVERABLE = (
+    "## 1. Что сделано\n\nСделано.\n## 2. REQ\n\nREQ-001.\n"
+    "## 3. Проверка\n\npytest.\n## 4. Diff\n\nНовый файл.\n"
+)
 
 
 def _stage_report(run_dir: Path, stage_id: str = "s4_build", *, verdict: str = "PASS") -> Path:
@@ -63,3 +68,76 @@ def test_verification_report_does_not_duplicate_verdict_errors(nano_run):
     )
     assert verdict == "PASS"
     assert errors == []
+
+
+# -- ENG-2B-12: task deliverable and artifacts use recorded-path containment -
+
+
+def _task_fixture(run_dir: Path, artifacts: list[str] | None = None) -> dict[str, object]:
+    deliverable = run_dir / "tasks" / "TASK-001" / "deliverable.md"
+    deliverable.parent.mkdir(parents=True, exist_ok=True)
+    deliverable.write_text(DELIVERABLE, encoding="utf-8")
+    product = run_dir / "product" / "src" / "todo.py"
+    product.parent.mkdir(parents=True, exist_ok=True)
+    product.write_text("TASKS = []\n", encoding="utf-8")
+    return {
+        "task_id": "TASK-001",
+        "stage": "s4_build",
+        "artifacts": artifacts or ["product/src/todo.py"],
+    }
+
+
+def test_task_deliverable_errors_accepts_a_normal_task(nano_run):
+    run_dir, _state, _event = nano_run
+    task = _task_fixture(run_dir)
+    assert _task_deliverable_errors(run_dir, task, load_artifacts()) == []
+
+
+def test_task_deliverable_errors_reports_non_utf8_deliverable(nano_run):
+    run_dir, _state, _event = nano_run
+    task = _task_fixture(run_dir)
+    (run_dir / "tasks" / "TASK-001" / "deliverable.md").write_bytes(b"\xff\xfe broken")
+    errors = _task_deliverable_errors(run_dir, task, load_artifacts())
+    assert errors
+    assert any("cannot read artifact" in error for error in errors)
+
+
+def test_task_deliverable_errors_reports_a_symlinked_deliverable(nano_run):
+    run_dir, _state, _event = nano_run
+    task = _task_fixture(run_dir)
+    deliverable = run_dir / "tasks" / "TASK-001" / "deliverable.md"
+    deliverable.unlink()
+    outside = run_dir.parent / "outside-deliverable.md"
+    outside.write_text(DELIVERABLE, encoding="utf-8")
+    deliverable.symlink_to(outside)
+    errors = _task_deliverable_errors(run_dir, task, load_artifacts())
+    assert any("symlink" in error for error in errors)
+
+
+def test_task_deliverable_errors_reports_a_symlinked_task_artifact(nano_run):
+    run_dir, _state, _event = nano_run
+    task = _task_fixture(run_dir, artifacts=["product/src/link.py"])
+    outside = run_dir.parent / "outside.py"
+    outside.write_text("x\n", encoding="utf-8")
+    (run_dir / "product" / "src" / "link.py").symlink_to(outside)
+    errors = _task_deliverable_errors(run_dir, task, load_artifacts())
+    assert any("symlink" in error for error in errors)
+
+
+def test_task_deliverable_errors_rejects_an_escaping_task_artifact(nano_run):
+    run_dir, _state, _event = nano_run
+    outside = run_dir.parent / "outside.txt"
+    outside.write_text("x\n", encoding="utf-8")
+    task = _task_fixture(run_dir, artifacts=["../outside.txt"])
+    errors = _task_deliverable_errors(run_dir, task, load_artifacts())
+    assert any("invalid task artifact" in error for error in errors)
+
+
+def test_task_deliverable_errors_resolves_root_artifacts(nano_run, tmp_path, monkeypatch):
+    run_dir, _state, _event = nano_run
+    project = tmp_path / "project"
+    project.mkdir()
+    monkeypatch.setenv("FACTORY_ROOT", str(project))
+    (project / "skills-lock.json").write_text('{"skills": []}\n', encoding="utf-8")
+    task = _task_fixture(run_dir, artifacts=["skills-lock.json"])
+    assert _task_deliverable_errors(run_dir, task, load_artifacts()) == []

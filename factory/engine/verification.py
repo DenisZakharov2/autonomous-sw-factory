@@ -17,7 +17,7 @@ from ..artifacts import (
     verification_verdict,
 )
 from ..config import load_pipeline, load_run_artifacts
-from ..errors import ConfigError, RunError, VerificationError
+from ..errors import ConfigError, FactoryError, RunError, VerificationError
 from ..journal import (
     in_verdict_scope,
     read_events,
@@ -674,13 +674,25 @@ def _task_deliverable_errors(
     spec = dict(registry["artifacts"]["deliverable"])
     spec["id"] = "deliverable"
     spec["stage"] = "s4_build"
-    errors.extend(
-        validate_artifact(
-            run_dir, spec, {str(task["task_id"]): task}, stage_id="s4_build"
+    try:
+        errors.extend(
+            validate_artifact(
+                run_dir, spec, {str(task["task_id"]): task}, stage_id="s4_build"
+            )
         )
-    )
+    except (FactoryError, OSError) as exc:
+        errors.append(f"invalid deliverable for {task['task_id']}: {exc}")
+    root_paths = [
+        str(item["path"])
+        for item in registry.get("artifacts", {}).values()
+        if item.get("root")
+    ]
     for path in task.get("artifacts") or []:
-        candidate = run_dir / str(path)
+        try:
+            candidate = resolve_recorded_path(run_dir, str(path), root_paths=root_paths)
+        except (FactoryError, OSError) as exc:
+            errors.append(f"invalid task artifact: {path}: {exc}")
+            continue
         if not candidate.exists():
             errors.append(f"missing task artifact: {path}")
     return errors

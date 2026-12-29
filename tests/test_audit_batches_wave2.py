@@ -221,3 +221,67 @@ def test_config_missing_file_messages_are_preserved(tmp_path):
         load_json(tmp_path / "absent.json", use_cache=False)
     with pytest.raises(ConfigError):
         load_json(tmp_path / "absent.json")
+
+
+# -- B4-02: journal readers normalize read and decode errors -----------------
+
+
+def test_read_events_normalizes_permission_error(tmp_path, monkeypatch):
+    import pytest
+
+    from factory.errors import JournalError
+    from factory.journal import read_events
+
+    log_path = tmp_path / "blackbox.jsonl"
+    log_path.write_text("{}\n", encoding="utf-8")
+    original = Path.read_text
+
+    def deny(self, *args, **kwargs):
+        if self == log_path:
+            raise PermissionError("denied")
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", deny)
+    with pytest.raises(JournalError, match="cannot read journal"):
+        read_events(log_path)
+
+
+def test_read_events_reports_invalid_utf8(tmp_path):
+    import pytest
+
+    from factory.errors import JournalError
+    from factory.journal import read_events
+
+    log_path = tmp_path / "blackbox.jsonl"
+    log_path.write_bytes(b"\xff\xfe broken\n")
+    with pytest.raises(JournalError, match="not valid UTF-8"):
+        read_events(log_path)
+
+
+def test_load_state_file_normalizes_unreadable_and_corrupt_state(tmp_path, monkeypatch):
+    import pytest
+
+    from factory.errors import JournalError
+    from factory.journal import _load_state_file
+
+    path = tmp_path / "state.json"
+    path.write_text("{}\n", encoding="utf-8")
+    original = Path.read_text
+
+    def deny(self, *args, **kwargs):
+        if self == path:
+            raise PermissionError("denied")
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", deny)
+    with pytest.raises(JournalError, match="state.json: cannot read"):
+        _load_state_file(tmp_path)
+    monkeypatch.setattr(Path, "read_text", original)
+
+    path.write_bytes(b"\xff\xfe broken")
+    with pytest.raises(JournalError, match="state.json"):
+        _load_state_file(tmp_path)
+
+    path.write_text("{broken", encoding="utf-8")
+    with pytest.raises(JournalError, match="invalid JSON"):
+        _load_state_file(tmp_path)

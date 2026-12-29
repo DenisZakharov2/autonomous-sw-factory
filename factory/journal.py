@@ -26,6 +26,7 @@ from .config import validate_against_schema
 from .errors import ConfigError, JournalError
 from .logging import get_logger
 from .paths import (
+    _read_utf8,
     acquire_windows_lock,
     ensure_within,
     release_windows_lock,
@@ -144,10 +145,11 @@ def run_lock(run_dir: Path) -> Iterator[None]:
 def read_events(log_path: Path) -> list[dict[str, Any]]:
     if not log_path.exists():
         return []
-    try:
-        text = log_path.read_text(encoding="utf-8")
-    except UnicodeDecodeError as exc:
-        raise JournalError(f"{log_path}: journal is not valid UTF-8: {exc}") from exc
+    text, error = _read_utf8(log_path)
+    if text is None:
+        if isinstance(error, UnicodeDecodeError):
+            raise JournalError(f"{log_path}: journal is not valid UTF-8: {error}") from error
+        raise JournalError(f"{log_path}: cannot read journal: {error}") from error
     events: list[dict[str, Any]] = []
     for number, line in enumerate(text.splitlines(), 1):
         if not line.strip():
@@ -369,8 +371,13 @@ def _load_state_file(run_dir: Path) -> dict[str, Any] | None:
     path = run_dir / "state.json"
     if not path.exists():
         return None
+    text, error = _read_utf8(path)
+    if text is None:
+        if isinstance(error, UnicodeDecodeError):
+            raise JournalError(f"state.json: invalid UTF-8: {error}") from error
+        raise JournalError(f"state.json: cannot read: {error}") from error
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(text)
     except json.JSONDecodeError as exc:
         raise JournalError(f"state.json: invalid JSON: {exc}") from exc
     return data if isinstance(data, dict) else None

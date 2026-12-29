@@ -18,6 +18,8 @@ APPROVAL_SUBJECT = {
 
 
 def cmd_approval_token(args: argparse.Namespace) -> int:
+    if args.ttl <= 0:
+        raise FactoryError("--ttl must be a positive integer")
     key = approval_key_bytes()
     if key is None:
         raise FactoryError(
@@ -51,7 +53,12 @@ def cmd_approval_token(args: argparse.Namespace) -> int:
 
 
 def register(sub: argparse._SubParsersAction) -> None:
-    parser = sub.add_parser("approval-token", help="mint a short-lived HMAC for one human decision")
+    parser = sub.add_parser(
+        "approval-token",
+        help="mint a short-lived HMAC for one human decision",
+        description="Mint a short-lived HMAC for one human decision. The printed "
+        "token is a bearer credential — do not log it or store it in tickets.",
+    )
     parser.add_argument("--run-id", required=True)
     parser.add_argument("--approver", required=True, help="human:<id>")
     parser.add_argument(

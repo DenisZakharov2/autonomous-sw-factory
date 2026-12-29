@@ -83,3 +83,27 @@ def test_search_lessons_returns_nothing_for_non_positive_k(tmp_path):
     assert search_lessons("alpha", root=tmp_path / "runs", index_path=index, k=5)
     assert search_lessons("alpha", root=tmp_path / "runs", index_path=index, k=0) == []
     assert search_lessons("alpha", root=tmp_path / "runs", index_path=index, k=-3) == []
+
+
+# -- B7-L-12: approval-token validates --ttl and warns about the bearer token -
+
+
+def test_approval_token_rejects_non_positive_ttl(tmp_path):
+    env = {"FACTORY_APPROVAL_KEY": "a" * 32}
+    for value in ("0", "-1"):
+        result = _cli(
+            "approval-token", "--run-id", "demo-01", "--gate", "gate_s00",
+            "--approver", "human:reviewer", "--action", "approve",
+            "--ttl", value, env=env,
+        )
+        assert result.returncode == 1, (value, result.stderr)
+        assert "--ttl" in result.stderr
+        assert result.stdout.strip() == ""
+        assert "Traceback" not in result.stderr
+
+
+def test_approval_token_help_warns_about_the_bearer_token():
+    result = _cli("approval-token", "--help")
+    assert result.returncode == 0, result.stderr
+    assert "bearer" in result.stdout.lower()
+    assert "do not log" in result.stdout.lower()

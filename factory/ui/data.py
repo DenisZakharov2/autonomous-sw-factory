@@ -426,25 +426,6 @@ def _timeseries(run_path: Path, metrics: list[str], bucket: str) -> dict[str, An
     return _cached(key, signature, produce)
 
 
-def _usage_up_to_stage(usage_records: list[dict[str, Any]], stage: str | None, field: str) -> int | float | None:
-    """Sum usage field for all records up to and including the given stage (cumulative)."""
-    if not stage:
-        return None
-    pipeline = _pipeline()
-    stage_order = {s["id"]: s["order"] for s in pipeline["stages"]}
-    target_order = stage_order.get(stage, 0)
-    total = 0
-    has_value = False
-    for record in usage_records:
-        rec_stage = record.get("stage")
-        if rec_stage and stage_order.get(rec_stage, 0) <= target_order:
-            val = _number(record.get(field))
-            if val is not None:
-                total += val
-                has_value = True
-    return total if has_value else None
-
-
 def _usage_for_stage(usage_records: list[dict[str, Any]], stage: str | None, field: str) -> int | float | None:
     """Sum usage field for records exactly at the given stage."""
     if not stage:

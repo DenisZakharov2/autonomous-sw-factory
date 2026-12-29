@@ -336,3 +336,69 @@ def test_validate_templates_reports_an_unreadable_template(monkeypatch):
     errors = validate_templates()
     assert errors
     assert all("template" in error for error in errors)
+
+
+# -- B4-14: traceability JSON reads return structured validation errors ------
+
+
+def test_validate_traceability_reports_unreadable_traceability_json(
+    nano_run, monkeypatch
+):
+    from factory.artifacts import validate_traceability
+
+    run_dir, _state, _event = nano_run
+    artifacts = run_dir / "artifacts"
+    artifacts.mkdir(parents=True, exist_ok=True)
+    (artifacts / "spec.md").write_text("REQ-001\n", encoding="utf-8")
+    (artifacts / "spec-human.md").write_text("REQ-001\n", encoding="utf-8")
+    trace = artifacts / "traceability.json"
+    trace.write_bytes(b"\xff\xfe broken")
+    errors = validate_traceability(run_dir)
+    assert any("traceability.json" in error and "cannot read" in error for error in errors)
+
+    trace.write_text("{broken", encoding="utf-8")
+    errors = validate_traceability(run_dir)
+    assert any("traceability.json" in error for error in errors)
+
+    original = Path.read_text
+
+    def deny(self, *args, **kwargs):
+        if self == trace:
+            raise PermissionError("denied")
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", deny)
+    errors = validate_traceability(run_dir)
+    assert any("traceability.json" in error and "cannot read" in error for error in errors)
+
+
+def test_validate_plan_reports_unreadable_traceability_json(nano_run, monkeypatch):
+    from factory.artifacts import validate_plan
+
+    run_dir, _state, _event = nano_run
+    artifacts = run_dir / "artifacts"
+    artifacts.mkdir(parents=True, exist_ok=True)
+    (artifacts / "spec.md").write_text("REQ-001\n", encoding="utf-8")
+    (artifacts / "plan.md").write_text(
+        "## 1. Задачи\n| TASK-001 | 12-fullstack-developer | REQ-001 | - | a.py | true |\n",
+        encoding="utf-8",
+    )
+    trace = artifacts / "traceability.json"
+    trace.write_bytes(b"\xff\xfe broken")
+    errors = validate_plan(run_dir)
+    assert any("traceability.json" in error and "cannot read" in error for error in errors)
+
+    trace.write_text("{broken", encoding="utf-8")
+    errors = validate_plan(run_dir)
+    assert any("traceability.json" in error and "not valid JSON" in error for error in errors)
+
+    original = Path.read_text
+
+    def deny(self, *args, **kwargs):
+        if self == trace:
+            raise PermissionError("denied")
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", deny)
+    errors = validate_plan(run_dir)
+    assert any("traceability.json" in error and "cannot read" in error for error in errors)

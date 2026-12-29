@@ -682,11 +682,19 @@ def validate_traceability(run_dir: Path) -> list[str]:
     if not trace.exists():
         errors.append("traceability.json is missing")
         return errors
+    text, trace_error = _read_utf8(trace)
+    if text is None:
+        errors.append(f"cannot read traceability.json: {trace_error}")
+        return errors
     try:
-        data = json.loads(trace.read_text(encoding="utf-8"))
+        data = json.loads(text)
+    except json.JSONDecodeError as exc:
+        errors.append(f"traceability.json is not valid JSON: {exc}")
+        return errors
+    try:
         schema = load_json(Path(__file__).resolve().parent / "schemas" / "traceability.schema.json")
         validate_instance(data, schema, str(trace))
-    except (json.JSONDecodeError, ConfigError) as exc:
+    except ConfigError as exc:
         errors.append(str(exc))
         return errors
     keys = set(data.get("requirements", {}))
@@ -836,7 +844,7 @@ def _declared_test_writable_errors(
     return errors
 
 
-def validate_plan(run_dir: Path) -> list[str]:
+def validate_plan(run_dir: Path) -> list[str]:  # noqa: C901
     plan = run_dir / "artifacts" / "plan.md"
     spec = run_dir / "artifacts" / "spec.md"
     if not plan.exists():
@@ -873,14 +881,21 @@ def validate_plan(run_dir: Path) -> list[str]:
         # task ids are a guess.  Once the plan names the real tasks, a link to
         # a task that the plan never defines is a defect the last gate would
         # otherwise discover only after the whole build was paid for.
-        try:
-            data = json.loads(trace.read_text(encoding="utf-8"))
-        except json.JSONDecodeError as exc:
-            errors.append(f"traceability.json is not valid JSON: {exc}")
+        trace_text, trace_error = _read_utf8(trace)
+        if trace_text is None:
+            errors.append(f"cannot read traceability.json: {trace_error}")
         else:
-            requirements = data.get("requirements", {})
-            errors.extend(_trace_link_errors(run_dir, requirements))
-            errors.extend(_declared_test_writable_errors(run_dir, requirements))
+            try:
+                data = json.loads(trace_text)
+            except json.JSONDecodeError as exc:
+                errors.append(f"traceability.json is not valid JSON: {exc}")
+            else:
+                if not isinstance(data, dict):
+                    errors.append("traceability.json must contain a JSON object")
+                else:
+                    requirements = data.get("requirements", {})
+                    errors.extend(_trace_link_errors(run_dir, requirements))
+                    errors.extend(_declared_test_writable_errors(run_dir, requirements))
     return errors
 
 

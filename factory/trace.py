@@ -18,6 +18,7 @@ from typing import Any
 from .artifacts import _acceptance_rows, _row_has_req, artifact_path, extract_req_ids, plan_rows
 from .config import load_json, load_run_artifacts, validate_instance
 from .errors import ConfigError, RunError
+from .paths import _read_utf8
 
 RS_FN_RE = re.compile(
     r"^[ \t]*(?:pub(?:\([^)]*\))?[ \t]+)?(?:async[ \t]+)?fn[ \t]+([A-Za-z_]\w*)[ \t]*[<(]",
@@ -86,13 +87,19 @@ def _task_exists(run_dir: Path, task_id: str) -> bool:
     if any(cells[0] == task_id for cells in plan_rows(run_dir)):
         return True
     state = run_dir / "state.json"
-    if state.exists():
-        try:
-            data = json.loads(state.read_text(encoding="utf-8"))
-        except json.JSONDecodeError:
-            return False
-        return task_id in (data.get("tasks") or {})
-    return False
+    if state.is_symlink() or not state.exists():
+        return False
+    text, _error = _read_utf8(state)
+    if text is None:
+        return False
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError:
+        return False
+    if not isinstance(data, dict):
+        return False
+    tasks = data.get("tasks")
+    return isinstance(tasks, dict) and task_id in tasks
 
 
 def _reference_path(run_dir: Path, file_part: str) -> Path | None:

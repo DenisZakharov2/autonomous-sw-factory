@@ -1,6 +1,7 @@
 """Audit batches 1-8, wave 1 regressions: trust boundary / symlinks / containment."""
 from __future__ import annotations
 
+import json
 import os
 
 import pytest
@@ -197,6 +198,34 @@ def test_b3_08_corrupt_or_symlinked_state_is_not_silently_ignored(tmp_path):
 
     state_file.unlink()
     assert load_run_artifacts(run_dir) == load_artifacts()
+
+
+# -- B3-25: trace _task_exists must not follow or crash on a broken state ----
+
+
+def test_b3_25_task_exists_handles_symlinked_and_corrupt_state(tmp_path):
+    from factory.trace import _task_exists
+
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    real_state = tmp_path / "state.json"
+    real_state.write_text(json.dumps({"tasks": {"TASK-001": {}}}), encoding="utf-8")
+    state_file = run_dir / "state.json"
+    state_file.symlink_to(real_state)
+    assert _task_exists(run_dir, "TASK-001") is False
+
+    state_file.unlink()
+    state_file.write_bytes(b"\xff\xfe broken")
+    assert _task_exists(run_dir, "TASK-001") is False
+
+    state_file.write_text("{not json", encoding="utf-8")
+    assert _task_exists(run_dir, "TASK-001") is False
+
+    state_file.write_text("[]", encoding="utf-8")
+    assert _task_exists(run_dir, "TASK-001") is False
+
+    state_file.write_text(json.dumps({"tasks": {"TASK-001": {}}}), encoding="utf-8")
+    assert _task_exists(run_dir, "TASK-001") is True
 
 
 # -- ENG-2A-09: approval-token run_id delimiter validation -------------------

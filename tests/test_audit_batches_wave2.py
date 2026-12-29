@@ -402,3 +402,51 @@ def test_validate_plan_reports_unreadable_traceability_json(nano_run, monkeypatc
     monkeypatch.setattr(Path, "read_text", deny)
     errors = validate_plan(run_dir)
     assert any("traceability.json" in error and "cannot read" in error for error in errors)
+
+
+# -- B5-12: compare filters non-finite ledger numbers ------------------------
+
+
+def test_compare_totals_ignore_non_finite_ledger_numbers(tmp_path, monkeypatch):
+    import json
+
+    from factory.compare import _billable, _totals, compare_runs
+    from factory.engine import init_run
+
+    finite = {
+        "seconds": 1.5, "tokens_total": 100, "tokens_in": 40,
+        "tokens_out": 60, "usd": 0.5, "api_calls": 2,
+    }
+    bad = {
+        "seconds": float("nan"), "tokens_total": float("inf"),
+        "tokens_in": float("-inf"), "tokens_out": float("nan"),
+        "usd": float("inf"), "api_calls": float("nan"),
+    }
+    totals = _totals([finite, bad], [])
+    assert totals["seconds"] == 1.5
+    assert totals["tokens"] is None
+    assert totals["tokens_billable"] is None
+    assert totals["usd"] is None
+    assert totals["api_calls"] is None
+    assert _totals([finite], [])["tokens"] == 100
+    assert _billable(bad) is None
+    assert _billable(finite) == 100
+    json.dumps(totals, allow_nan=False)
+
+    monkeypatch.setenv("FACTORY_ROOT", str(tmp_path))
+    runs = tmp_path / "runs"
+    init_run("left", "nano", root=runs)
+    init_run("right", "nano", root=runs)
+    for run_id, rows in (("left", [finite]), ("right", [finite, bad])):
+        usage = runs / run_id / "runtime" / "usage.jsonl"
+        usage.parent.mkdir(parents=True, exist_ok=True)
+        usage.write_text(
+            "".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8"
+        )
+    report = compare_runs("left", "right", root=runs)
+    json.dumps(report, allow_nan=False)
+    assert report["totals"]["seconds"]["left"] == 1.5
+    assert report["totals"]["seconds"]["right"] == 1.5
+    assert report["totals"]["tokens"]["left"] == 100
+    assert report["totals"]["tokens"]["right"] is None
+    assert report["totals"]["usd"]["right"] is None

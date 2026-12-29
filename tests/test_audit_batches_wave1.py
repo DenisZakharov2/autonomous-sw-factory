@@ -406,6 +406,30 @@ def test_b6_m_06_evidence_store_rejects_traversal_stage(tmp_path):
     assert path.name.endswith("-s4_build-01.json")
 
 
+# -- B6-M-08: root-helper hash read is no-follow and size-capped ------------
+
+
+def test_b6_m_08_root_helper_rejects_symlink_and_oversized(tmp_path, monkeypatch):
+    import factory.verify.core as verify_core
+    from factory.runtime import isolation, root_helper
+
+    monkeypatch.setattr(root_helper, "render_helper_script", lambda: "echo hi\n")
+    monkeypatch.setattr(isolation, "LEGACY_POLKIT_RULE", tmp_path / "absent.rules")
+    target = tmp_path / "helper-real"
+    target.write_text("echo hi\n", encoding="utf-8")
+    link = tmp_path / "factory-root-helper"
+    link.symlink_to(target)
+    monkeypatch.setattr(isolation, "HELPER_PATH", link)
+    errors = verify_core._executor_boundary_errors()
+    assert any("symlink" in error for error in errors), errors
+
+    big = tmp_path / "factory-root-helper-big"
+    big.write_bytes(b"x" * (verify_core.ROOT_HELPER_LIMIT + 1))
+    monkeypatch.setattr(isolation, "HELPER_PATH", big)
+    errors = verify_core._executor_boundary_errors()
+    assert any("too large" in error for error in errors), errors
+
+
 # -- ENG-2A-09: approval-token run_id delimiter validation -------------------
 
 

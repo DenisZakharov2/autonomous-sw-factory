@@ -64,15 +64,28 @@ SKIP_TOP_LEVEL = {
     "backups",
 }
 SKIP_ANYWHERE = set(IGNORED_DIR_NAMES)
+GIT_TIMEOUT_S = 60
+
+
+def _run_git(
+    repo: Path, *args: str, text: bool = True
+) -> subprocess.CompletedProcess[Any]:
+    try:
+        return subprocess.run(
+            ["git", "-C", str(repo), *args],  # noqa: S607
+            capture_output=True,
+            text=text,
+            check=False,
+            timeout=GIT_TIMEOUT_S,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeFailure(
+            f"git {' '.join(args)} timed out after {GIT_TIMEOUT_S}s in {repo}"
+        ) from exc
 
 
 def _git(repo: Path, *args: str) -> str:
-    completed = subprocess.run(
-        ["git", "-C", str(repo), *args],  # noqa: S607
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    completed = _run_git(repo, *args)
     if completed.returncode != 0:
         raise RuntimeFailure(
             f"git {' '.join(args)} failed in {repo}: {completed.stderr.strip()[-800:]}"
@@ -291,11 +304,7 @@ class WorktreeWorkspace:
         return path
 
     def base_bytes(self, relative: str) -> bytes | None:
-        completed = subprocess.run(
-            ["git", "-C", str(self.seed), "show", f"{self.commit}:{relative}"],  # noqa: S607
-            capture_output=True,
-            check=False,
-        )
+        completed = _run_git(self.seed, "show", f"{self.commit}:{relative}", text=False)
         if completed.returncode != 0:
             return None
         return completed.stdout
@@ -418,16 +427,8 @@ class WorktreeWorkspace:
     def cleanup(self) -> None:
         if self.seed.is_dir():
             for path in list(self._created):
-                subprocess.run(
-                    ["git", "-C", str(self.seed), "worktree", "remove", "--force", str(path)],  # noqa: S607
-                    capture_output=True,
-                    check=False,
-                )
-            subprocess.run(
-                ["git", "-C", str(self.seed), "worktree", "prune"],  # noqa: S607
-                capture_output=True,
-                check=False,
-            )
+                _run_git(self.seed, "worktree", "remove", "--force", str(path))
+            _run_git(self.seed, "worktree", "prune")
         for path in (self.trees, self.base):
             if path.exists():
                 _force_rmtree(path)

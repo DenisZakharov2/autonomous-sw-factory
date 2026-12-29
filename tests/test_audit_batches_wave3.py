@@ -428,3 +428,39 @@ def test_concurrent_sign_run_keeps_run_copy_in_sync_with_the_store(
     assert not state.get("run_copy_edited")
     document = json.loads(expected_copy.read_text(encoding="utf-8"))
     assert len(document["checkpoints"]) == 2
+
+
+# -- B6-M-04: git invocations are bounded by a timeout ------------------------
+
+
+def test_git_calls_turn_timeouts_into_runtime_failure(tmp_path, monkeypatch):
+    import subprocess
+
+    from factory.runtime import worktree as worktree_mod
+    from factory.runtime.base import RuntimeFailure
+    from factory.runtime.worktree import WorktreeWorkspace, _git
+
+    timeout = getattr(worktree_mod, "GIT_TIMEOUT_S", None)
+    assert isinstance(timeout, (int, float)) and timeout > 0
+    calls: list[object] = []
+
+    def explode(cmd, **kwargs):
+        calls.append(kwargs.get("timeout"))
+        raise subprocess.TimeoutExpired(cmd, kwargs.get("timeout") or 1)
+
+    monkeypatch.setattr(worktree_mod.subprocess, "run", explode)
+
+    with pytest.raises(RuntimeFailure, match="timed out"):
+        _git(tmp_path, "status")
+
+    workspace = WorktreeWorkspace(tmp_path)
+    workspace.seed.mkdir(parents=True)
+    workspace.commit = "abc"
+    with pytest.raises(RuntimeFailure, match="timed out"):
+        workspace.base_bytes("product/src/todo.py")
+
+    workspace._created.append(tmp_path / "tree")
+    with pytest.raises(RuntimeFailure, match="timed out"):
+        workspace.cleanup()
+
+    assert calls and all(value == timeout for value in calls)

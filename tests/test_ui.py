@@ -175,7 +175,7 @@ def test_run_payload_reliability_probe_failure_degrades_to_nulls(tmp_path, monke
     data.clear_cache()
 
     def boom(*args, **kwargs):
-        raise RuntimeError("probe exploded")
+        raise ValueError("probe exploded")
 
     monkeypatch.setattr(data, "reliability_check", boom)
     payload = data.run_payload("run-01", root=root)
@@ -183,6 +183,20 @@ def test_run_payload_reliability_probe_failure_degrades_to_nulls(tmp_path, monke
     assert payload["budget_summary"] is None
     assert "probe exploded" in payload["reliability_error"]
     assert (run_dir / "state.json").is_file()
+
+
+def test_run_payload_reliability_unexpected_exception_is_not_masked(tmp_path, monkeypatch):
+    root = tmp_path / "runs"
+    root.mkdir()
+    init_run("run-01", "nano", root=root)
+    data.clear_cache()
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("probe bug")
+
+    monkeypatch.setattr(data, "reliability_check", boom)
+    with pytest.raises(RuntimeError, match="probe bug"):
+        data.run_payload("run-01", root=root)
 
 
 def test_run_payload_reliability_sees_state_tampering(tmp_path):
@@ -390,7 +404,7 @@ def test_intact_chain_is_ok_and_is_cached(served):
 # -- panels ---------------------------------------------------------------
 def test_now_panel_maps_the_expected_action():
     payload = data.run_payload("nano-todo", root=EXAMPLE)
-    assert payload["now"]["expected"] == "активной стадии нет"
+    assert payload["now"]["expected"] == "no active stage"
     assert payload["now"]["last_event"]["event_type"] == "GATE_DECISION"
 
 

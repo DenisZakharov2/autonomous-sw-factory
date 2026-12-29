@@ -1,10 +1,10 @@
 # PROJECT_STATUS — снимок состояния проекта
 
-**Дата снимка:** 2026-12-28  \
-**Версия:** 1.3.4 (ветка `main`, закрыты 48 находок полного code review v1.3.3 волнами 1–5)  \
-**Коммит `main`:** push в `main` (волны 1–5, v1.3.4)  \
+**Дата снимка:** 2026-12-29  \
+**Версия:** 1.3.4 (ветка `main`, закрыты 49 Medium-находок аудита волнами 1–3: PR1–3)  \
+**Коммит `main`:** `d1bbb97` (PR3 #54; волны 1–3 аудита Medium)  \
 **Последний релиз:** [v1.3.4](https://github.com/DenisZakharov2/autonomous-sw-factory/releases/tag/v1.3.4)  \
-**Состояние репозитория:** v1.3.4 — 48 находок code review v1.3.3 закрыты волнами 1–5; регрессии в `tests/test_audit_v133.py` (волна 1) и `tests/test_audit_wave2.py` … `tests/test_audit_wave5.py`.
+**Состояние репозитория:** v1.3.4 — 49 Medium-находок аудита закрыты волнами 1–3 (PR #52, #53, #54); регрессии в `tests/test_audit_batches_wave1.py` … `tests/test_audit_batches_wave3.py`.
 
 > Это снимок «как есть» на указанную дату. Плановый документ — `HANDOFF.md`, история изменений — `CHANGELOG.md`.
 
@@ -18,7 +18,7 @@
 - **Multi-approver gates завершён (v1.0.31):** `approvers[]`, `required_approvals`, частичные аппрувы, JTI, reset с сохранением attempts.
 - **Rework-цикл исправлен (v1.0.32):** повторные reject'ы при доработке снова считаются, fresh PASS открывает новый цикл аппрува, старые аппрувы не переносятся; 4 упавших теста 1.0.31 починены без ослабления инвариантов.
 - **Backup/Restore завершён (v1.0.33):** подписанные бандлы, `factory backup`/`factory restore`, 11 тестов, `docs/backup-restore.md`.
-- **Текущая версия репозитория:** `v1.3.4` (закрыты 48 находок полного code review v1.3.3 — волны 1–5; ранее v1.3.3 — пост-аудит исправления POST-01..POST-04; v1.3.2 — закрыты 31 пункт независимого code review v1.3.0 — волны 1–4; v1.3.1 — остаточные пункты ENG-03, ENG-08, RUN-01, RUN-05, RUN-06, RUN-09, RUN-12; v1.3.0 — закрытие 78 находок). Подробности — в `CHANGELOG.md`.
+- **Текущая версия репозитория:** `v1.3.4` (закрыты 48 находок полного code review v1.3.3 — волны 1–5; ранее v1.3.3 — пост-аудит исправления POST-01..POST-04; v1.3.2 — закрыты 31 пункт независимого code review v1.3.0 — волны 1–4; v1.3.1 — остаточные пункты ENG-03, ENG-08, RUN-01, RUN-05, RUN-06, RUN-09, RUN-12; v1.3.0 — закрытие 78 находок). После релиза v1.3.4 в `main` влиты PR #52–#54 (волны 1–3 аудита Medium: 49 находок закрыты; регрессии `tests/test_audit_batches_wave1.py` … `wave3.py`). Подробности — в `CHANGELOG.md`.
 - **Эргономика для ИИ-агентов (v1.2.0):** опциональный read-only MCP-сервер `factory/mcp_server.py` (stdio, только stdlib) с инструментами `factory_doctor`, `factory_status`, `factory_next`, `factory_verify`, `factory_reliability_check` и без мутирующих операций; единый конверт `{ok, errors, warnings, details}` для `doctor`, `quarantine scan`, `quarantine verify-lock`, `lock check`; CI-проверка текстовой и версионной гигиены.
 - **Пост-фикс аудит v1.2.0 (v1.2.1):** `runs_root` в MCP ограничен `--runs-root` сервера и не принимает симлинки; невалидный тип `arguments` возвращает `-32602`; неожиданные исключения санитизируются; строка stdin ограничена 1 MiB; в схемах `additionalProperties: false`; `check_text_hygiene` ловит битые относительные Markdown-ссылки.
 - **Независимый code review батчей 1–5 (v1.3.0):** закрыты 78 находок (SEC-01..SEC-13, ENG-01..ENG-16, RUN-01..RUN-16, STA-01..STA-18, OPS-01..OPS-15); повторная сверка по коду в v1.3.1 закрыла остаточные пункты ENG-03, ENG-08, RUN-01, RUN-05, RUN-06, RUN-09, RUN-12; регрессионные тесты — `tests/test_audit_phase1.py`, `tests/test_audit_batch4.py`, `tests/test_audit_batch5.py`. Повторный независимый code review v1.3.0 (39 находок, волны 1–4) закрыт в v1.3.2 — 31 пункт, 34 регрессионных теста в `tests/test_audit_v131.py`.
@@ -96,14 +96,14 @@
 
 | Проверка | Результат |
 |---|---|
-| Локальный pytest | **849 passed, 1 skipped, 0 failed** (собрано 850; скип — probe-зависимый тест границы в окружении без рабочего `--unshare-net`), 2026-12-18 |
+| Локальный pytest | **1403 passed, 4 skipped, 0 failed** (собрано 1407), 2026-12-29 |
 | Pytest из распакованного sdist | не перепроверялся после v1.0.33 |
-| Ruff | `ruff check factory/ tests/` — чисто |
+| Ruff | `ruff check factory/ tests/ scripts/` — чисто |
+| Mypy | `mypy` — чисто |
 | Doctor | в CI — `DOCTOR OK`; локально — только `root-helper hash mismatch` (установлен helper прошлой версии, требуется переустановка `factory setup-executor` с `sudo`) |
-| CI на PR #10 | run [47379334769](https://github.com/DenisZakharov2/autonomous-sw-factory/actions/runs/47379334769) — success, 13/13 |
-| CI на `main` | run [47380964842](https://github.com/DenisZakharov2/autonomous-sw-factory/actions/runs/47380964842) — success, 13/13 |
+| CI на `main` | run [52566613600](https://github.com/DenisZakharov2/autonomous-sw-factory/actions/runs/52566613600) (PR #54, `d1bbb97`) — success |
 | Открытые PR | 0 |
-| Рабочее дерево | чистое; `main` синхронизирован с `origin/main` |
+| Рабочее дерево | чистое; `main` синхронизирован с `origin/main` (`d1bbb97`) |
 
 ---
 
@@ -186,10 +186,10 @@ gh run list --branch main --limit 1
 
 - рабочее дерево чистое;
 - открытых PR нет;
-- 806 тестов проходят (29 replay-тестов скипаются без рабочего bwrap `--unshare-net`);
+- 1403 теста проходят, 4 скипаются (собрано 1407);
 - `ruff` чист;
-- `DOCTOR OK`;
-- последний CI-run на `main` — success.
+- `DOCTOR OK` (в CI; локально возможен только `root-helper hash mismatch`);
+- последний CI-run на `main` — success (`52566613600`).
 
 ---
 

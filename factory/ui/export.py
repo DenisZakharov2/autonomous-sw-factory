@@ -135,12 +135,32 @@ def csv_bytes(fields: Sequence[str], rows: Iterable[dict[str, Any]]) -> bytes:
     return ("\ufeff" + buffer.getvalue()).encode("utf-8")
 
 
+_FILENAME_FORBIDDEN = ('"', "\r", "\n", "/", "\\")
+
+
+def _check_filename_part(value: str, label: str) -> str:
+    if any(char in value for char in _FILENAME_FORBIDDEN) or ".." in value:
+        raise ValueError(f"{label} contains characters unsafe for a download filename")
+    return value
+
+
+def content_disposition(filename: str) -> str:
+    """Validate a download filename and build a safe Content-Disposition value."""
+    _check_filename_part(filename, "filename")
+    return f'attachment; filename="{filename}"'
+
+
 def csv_filename(dataset: str, run_id: str | None = None) -> str:
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d")
-    return f"{run_id}-{dataset}-{stamp}.csv" if run_id else f"{dataset}-{stamp}.csv"
+    _check_filename_part(dataset, "dataset")
+    if run_id:
+        _check_filename_part(run_id, "run_id")
+        return f"{run_id}-{dataset}-{stamp}.csv"
+    return f"{dataset}-{stamp}.csv"
 
 
 def xlsx_filename(run_id: str) -> str:
+    _check_filename_part(run_id, "run_id")
     return f"{run_id}-{datetime.now(timezone.utc).strftime('%Y%m%d')}.xlsx"
 
 
@@ -204,6 +224,8 @@ def journal_table(run_path: Path, limit: int | None = None,
     """
     from .data import _matches  # lazy to avoid a circular import at module load
 
+    if limit is not None and limit < 0:
+        raise ValueError("limit must be non-negative")
     rows = []
     for event in read_events(run_path / "blackbox.jsonl"):
         if filters and not _matches(event, filters):
@@ -228,6 +250,20 @@ def journal_table(run_path: Path, limit: int | None = None,
     return JOURNAL_FIELDS, rows[-limit:] if limit else rows
 
 
+_SHEET_TITLE_FORBIDDEN = set("\\/?*[]:")
+_SHEET_TITLE_MAX = 31
+
+
+def _check_sheet_title(title: str) -> None:
+    """Excel rejects titles over 31 chars or containing \\ / ? * [ ] :."""
+    if (
+        not title
+        or len(title) > _SHEET_TITLE_MAX
+        or any(char in _SHEET_TITLE_FORBIDDEN for char in title)
+    ):
+        raise ValueError(f"invalid Excel sheet title: {title!r}")
+
+
 def _openpyxl() -> tuple[Any, Any]:
     # Lazy on purpose: the CI `build` job installs the sdist with bare pytest,
     # so a module-level import would break every platform there.
@@ -242,6 +278,8 @@ def _openpyxl() -> tuple[Any, Any]:
 
 
 def xlsx_bytes(sheets: dict[str, Table]) -> bytes:
+    for title in sheets:
+        _check_sheet_title(title)
     openpyxl, font = _openpyxl()
     book = openpyxl.Workbook()
     book.remove(book.active)

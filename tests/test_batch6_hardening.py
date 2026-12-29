@@ -855,13 +855,50 @@ def test_ui_timeseries_event_matches_reference_and_errors_are_sanitized(
     ui_data.clear_cache()
     result = ui_data._timeseries(run_dir, metrics, "event")
     events = read_events(run_dir / "blackbox.jsonl")
+    from factory.config import load_pipeline
+
+    stage_order = {stage["id"]: int(stage["order"]) for stage in load_pipeline()["stages"]}
+    fields = {
+        "tokens": "tokens_total",
+        "seconds": "seconds",
+        "usd": "usd",
+        "api_calls": "api_calls",
+    }
+
+    def cumulative(stage: str | None, field: str):
+        if stage not in stage_order:
+            return None
+        target = stage_order[stage]
+        running = None
+        for order in sorted(stage_order.values()):
+            if order > target:
+                break
+            stage_total = None
+            for record in records:
+                if (
+                    record.get("stage") in stage_order
+                    and stage_order[record["stage"]] == order
+                    and field in record
+                ):
+                    stage_total = (
+                        record[field]
+                        if stage_total is None
+                        else stage_total + record[field]
+                    )
+            if stage_total is not None:
+                running = stage_total if running is None else running + stage_total
+        return running
+
     expected = []
     for event in events:
         stage = event.get("stage")
         for metric in metrics:
-            field = {"tokens": "tokens_total", "seconds": "seconds", "usd": "usd", "api_calls": "api_calls"}[metric]
-            value = ui_data._usage_up_to_stage(records, stage, field)
-            expected.append({"t": event.get("timestamp_utc"), "stage": stage, "metric": metric, "value": value})
+            expected.append({
+                "t": event.get("timestamp_utc"),
+                "stage": stage,
+                "metric": metric,
+                "value": cumulative(stage, fields[metric]),
+            })
     assert result["points"] == expected
 
     with pytest.raises(ui_data.RunNotFound) as caught:

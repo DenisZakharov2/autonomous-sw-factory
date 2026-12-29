@@ -531,7 +531,7 @@
     },
     {
       "name": "index",
-      "help": "RAG-индекс репозитория фабрики",
+      "help": "RAG index of the factory repository",
       "options": [
         "--help",
         "--k",

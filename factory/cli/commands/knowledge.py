@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 
+from ...errors import FactoryError
 from ...knowledge import build_knowledge_index, search_lessons
 from ..common import _print_json, _runs_root
 
@@ -13,13 +14,15 @@ def cmd_knowledge(args: argparse.Namespace) -> int:
         _print_json(info)
         return 0
     if args.knowledge_command == "search":
+        if args.k <= 0:
+            raise FactoryError("--k must be a positive integer")
         results = search_lessons(
             args.query, root=_runs_root(args), index_path=args.index_path, k=args.k
         )
         if args.json:
             _print_json(results)
         elif not results:
-            print("ничего не найдено")
+            print("nothing found")
         else:
             for row in results:
                 print(f"{row['path']} [{row['section']}] score={row['score']:.3f}")

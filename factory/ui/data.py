@@ -426,25 +426,6 @@ def _timeseries(run_path: Path, metrics: list[str], bucket: str) -> dict[str, An
     return _cached(key, signature, produce)
 
 
-def _usage_up_to_stage(usage_records: list[dict[str, Any]], stage: str | None, field: str) -> int | float | None:
-    """Sum usage field for all records up to and including the given stage (cumulative)."""
-    if not stage:
-        return None
-    pipeline = _pipeline()
-    stage_order = {s["id"]: s["order"] for s in pipeline["stages"]}
-    target_order = stage_order.get(stage, 0)
-    total = 0
-    has_value = False
-    for record in usage_records:
-        rec_stage = record.get("stage")
-        if rec_stage and stage_order.get(rec_stage, 0) <= target_order:
-            val = _number(record.get(field))
-            if val is not None:
-                total += val
-                has_value = True
-    return total if has_value else None
-
-
 def _usage_for_stage(usage_records: list[dict[str, Any]], stage: str | None, field: str) -> int | float | None:
     """Sum usage field for records exactly at the given stage."""
     if not stage:
@@ -547,20 +528,20 @@ def _seconds_since(stamp: str | None) -> float | None:
 
 def _expected_action(stage_status: str | None, gate_status: str | None) -> str:
     if gate_status == "needs_human":
-        return "ждёт человека"
+        return "waiting for human"
     if stage_status == "escalated":
-        return "нужен человек"
+        return "human needed"
     if stage_status == "blocked":
-        return "вето"
+        return "vetoed"
     if stage_status == "review":
-        return "ждёт независимого верификатора"
+        return "waiting for independent verifier"
     if stage_status == "pending":
-        return "ждёт исполнителя"
+        return "waiting for executor"
     if stage_status == "in_progress":
-        return "исполнитель работает"
+        return "executor working"
     if stage_status == "accepted":
-        return "стадия закрыта"
-    return "активной стадии нет"
+        return "stage closed"
+    return "no active stage"
 
 
 def _usage(run_path: Path, group_by: str) -> dict[str, Any]:
@@ -597,6 +578,20 @@ def _status(run_id: str, run_path: Path) -> dict[str, Any]:
     return _cached(f"status:{run_path}", _stamp(run_path / "state.json"), produce)
 
 
+def _has_symlink_component(path: Path, base: Path) -> bool:
+    """True when a component below ``base`` (or the path itself) is a symlink."""
+    try:
+        relative = path.relative_to(base)
+    except ValueError:
+        return True
+    current = base
+    for part in relative.parts:
+        current = current / part
+        if current.is_symlink():
+            return True
+    return False
+
+
 def _tests_stamp(run_path: Path) -> tuple[int, int] | None:  # noqa: C901
     from ..config import load_run_artifacts
     from ..runtime.staging import IGNORED_DIR_NAMES, IGNORED_FILE_SUFFIXES
@@ -605,36 +600,56 @@ def _tests_stamp(run_path: Path) -> tuple[int, int] | None:  # noqa: C901
         artifacts = load_run_artifacts(run_path).get("artifacts") or {}
     except (OSError, FactoryError):
         return None
+    run_resolved = run_path.resolve()
+
+    def accept(candidate: Path) -> Path | None:
+        if candidate.is_symlink() or not candidate.is_dir():
+            return None
+        if _has_symlink_component(candidate, run_path):
+            return None
+        try:
+            resolved = candidate.resolve()
+        except OSError:
+            return None
+        if not resolved.is_relative_to(run_resolved):
+            return None
+        return resolved
+
     roots: list[Path] = []
     for key in ("product_tests", "product_src"):
         raw = str((artifacts.get(key) or {}).get("path") or "").rstrip("/")
         if raw and "{" not in raw:
-            candidate = run_path / raw
-            if candidate.is_symlink() or not candidate.is_dir():
-                continue
-            if candidate not in roots:
+            candidate = accept(run_path / raw)
+            if candidate is not None and candidate not in roots:
                 roots.append(candidate)
     if not roots:
-        fallback = run_path / "product" / "tests"
-        if not fallback.is_symlink() and fallback.is_dir():
+        fallback = accept(run_path / "product" / "tests")
+        if fallback is not None:
             roots.append(fallback)
     newest = 0
     size = 0
-    try:
-        for root in roots:
+    for root in roots:
+        try:
             for path in root.rglob("*"):
-                if path.is_symlink():
+                try:
+                    if path.is_symlink():
+                        continue
+                    relative = path.relative_to(root)
+                    if any(part in IGNORED_DIR_NAMES for part in relative.parts):
+                        continue
+                    if path.suffix in IGNORED_FILE_SUFFIXES or not path.is_file():
+                        continue
+                    if _has_symlink_component(path, root):
+                        continue
+                    if not path.resolve().is_relative_to(root):
+                        continue
+                    stamp = path.stat()
+                except OSError:
                     continue
-                relative = path.relative_to(root)
-                if any(part in IGNORED_DIR_NAMES for part in relative.parts):
-                    continue
-                if path.suffix in IGNORED_FILE_SUFFIXES or not path.is_file():
-                    continue
-                stamp = path.stat()
                 newest = max(newest, stamp.st_mtime_ns)
                 size += stamp.st_size
-    except OSError:
-        return None
+        except OSError:
+            continue
     return (newest, size)
 
 
@@ -1048,7 +1063,7 @@ def _read_artifact(run_path: Path, name: str) -> list[str] | None:
         lines = lines[:ARTIFACT_DIFF_MAX_LINES]
         truncated = True
     if truncated:
-        lines.append("… (файл усечён)")
+        lines.append("… (file truncated)")
     return lines
 
 
@@ -1157,7 +1172,7 @@ def _reliability(run_path: Path) -> dict[str, Any]:
                 "budget_summary": budget_block(run_path.name, root=run_path.parent),
                 "reliability_error": None,
             }
-        except Exception as exc:
+        except (FactoryError, OSError, ValueError) as exc:
             return {
                 "reliability": None,
                 "budget_summary": None,

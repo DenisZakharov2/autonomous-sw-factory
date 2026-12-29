@@ -65,10 +65,11 @@ CSP_TEMPLATE = (
 )
 
 
-# Static assets are a closed set: the dashboard ships exactly these three
-# files, and /static/ serves nothing else.  The filename comes from the URL,
-# so anything outside the allowlist -- traversal segments, encoded dots,
-# absolute paths, plain source filenames -- is a 404, never a file read.
+# Static assets are a closed set: /static/ serves exactly these two files
+# (`app.js`, `styles.css`), while `index.html` is served at `/`.  The filename
+# comes from the URL, so anything outside the allowlist -- traversal segments,
+# encoded dots, absolute paths, plain source filenames -- is a 404, never a
+# file read.
 STATIC_FILES = frozenset({"app.js", "styles.css"})
 STATIC_CONTENT_TYPES = {
     "app.js": "application/javascript",
@@ -114,6 +115,10 @@ def _normalize_hostname(hostname: str) -> str:
     return normalized.removesuffix(".")
 
 
+def _valid_port(text: str) -> bool:
+    return bool(text) and text.isascii() and text.isdigit() and 1 <= int(text) <= 65535
+
+
 def _hostname_from_host_header(host_header: str) -> str | None:
     """The hostname of a Host header value, or None when it is malformed."""
     raw = host_header.strip()
@@ -124,11 +129,14 @@ def _hostname_from_host_header(host_header: str) -> str | None:
         if end == -1:
             return None
         rest = raw[end + 1 :]
-        if rest and not rest.startswith(":"):
+        if rest and (not rest.startswith(":") or not _valid_port(rest[1:])):
             return None
         return _normalize_hostname(raw[1:end]) or None
     if raw.count(":") == 1:
-        raw = raw.split(":", 1)[0]
+        host, port = raw.split(":", 1)
+        if not _valid_port(port):
+            return None
+        raw = host
     # Zero colons: a plain hostname.  Two or more: an unbracketed IPv6
     # literal, which carries no port to strip.
     return _normalize_hostname(raw) or None
@@ -762,12 +770,19 @@ class DashboardHandler(BaseHTTPRequestHandler):
         filename: str,
         content_type: str = "text/csv; charset=utf-8",
     ) -> None:
+        try:
+            disposition = export.content_disposition(filename)
+        except ValueError:
+            return self._json(
+                HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "invalid download filename"}
+            )
         self._send(
             HTTPStatus.OK,
             body,
             content_type=content_type,
-            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+            headers={"Content-Disposition": disposition},
         )
+        return None
 
     def _export_runs(self) -> None:
         try:

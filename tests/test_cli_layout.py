@@ -164,6 +164,15 @@ def test_the_old_import_surface_still_works():
         assert hasattr(cli, name), name
 
 
+def test_every_command_handler_is_reexported():
+    import factory.cli as cli
+
+    for module in COMMANDS:
+        handler = f"cmd_{module.__name__.rsplit('.', 1)[-1]}"
+        assert handler in cli.__all__, handler
+        assert getattr(cli, handler) is getattr(module, handler)
+
+
 def test_quickstart_non_interactive_creates_run(tmp_path, monkeypatch, capsys):
     from factory.cli.commands.quickstart import cmd_quickstart
 

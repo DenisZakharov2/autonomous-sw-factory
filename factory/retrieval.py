@@ -1,11 +1,11 @@
-"""RAG-индекс репозитория фабрики для контекста ролей.
+"""RAG index of the factory repository for role context.
 
-Индексирует отслеживаемые файлы репозитория (.py, .md, .yaml, .toml) и
-отдаёт релевантные чанки по текстовому запросу. BM25 над стандартной
-библиотекой — без внешних зависимостей и без доступа к сети.
+Indexes tracked repository files (.py, .md, .yaml, .toml) and returns
+relevant chunks for a text query. BM25 on the standard library — no
+external dependencies and no network access.
 
-Индекс хранится вне репозитория (в ~/.cache/factory/index), чтобы не
-засорять git и не пересекаться с runs/ и examples/.
+The index lives outside the repository (~/.cache/factory/index) so it does
+not pollute git or collide with runs/ and examples/.
 """
 
 from __future__ import annotations
@@ -56,12 +56,12 @@ class Chunk:
 
 
 def _tokenize(text: str) -> list[str]:
-    """Разбивает текст на токены: буквы (в т.ч. кириллица), цифры, подчёркивание."""
+    """Split text into tokens: letters (including Cyrillic), digits, underscore."""
     return re.findall(r"[a-zа-яё0-9_]+", text.lower())
 
 
 def _tracked_files(root: Path) -> list[Path]:
-    """Список tracked файлов через git ls-files (репозиторий локальный)."""
+    """Tracked files from `git ls-files` (the repository is local)."""
     try:
         out = subprocess.run(
             ["git", "ls-files"],  # noqa: S607
@@ -131,12 +131,12 @@ def _window(items: list[tuple[int, str]]) -> tuple[int, int, str]:
 
 
 def _chunk_text(text: str, size: int = CHUNK_CHARS, overlap: int = CHUNK_OVERLAP) -> list[str]:
-    """Режет текст на чанки по размеру с наложением, не разрывая строк."""
+    """Split text into overlapping size-bounded chunks without breaking lines."""
     return [piece for _, _, piece in _chunk_windows(text, size=size, overlap=overlap)]
 
 
 def build_index(root: Path | None = None, index_dir: Path | None = None) -> dict[str, Any]:
-    """Строит BM25-индекс tracked-файлов репозитория."""
+    """Build the BM25 index of the repository's tracked files."""
     root = root or PACKAGE_ROOT.parent
     index_dir = index_dir or INDEX_DIR
     index_dir.mkdir(parents=True, exist_ok=True)
@@ -226,7 +226,7 @@ def _bm25_scores(
 ) -> list[float]:
     N = len(chunks)
     scores = [0.0] * N
-    # Per-chunk term frequencies для O(1) lookup вместо O(T) на .count()
+    # Per-chunk term frequencies for O(1) lookup instead of O(T) .count() calls
     chunk_tfs = [Counter(ch["tokens"]) for ch in chunks]
     for qt in query_tokens:
         nqi = df.get(qt, 0)
@@ -250,7 +250,9 @@ def retrieve(
     k: int = TOP_K_DEFAULT,
     root: Path | None = None,
 ) -> list[dict[str, Any]]:
-    """Возвращает до k релевантных чанков с путями, строками и скором."""
+    """Return up to k relevant chunks with paths, line ranges and score."""
+    if k <= 0:
+        return []
     target_dir = Path(index_dir) if index_dir is not None else INDEX_DIR
     if not (target_dir / "index.json").is_file():
         # No index yet is a normal state: retrieval is optional context, so

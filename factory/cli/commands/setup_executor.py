@@ -7,7 +7,7 @@ from ..common import _print_json
 
 
 def cmd_setup_executor(args: argparse.Namespace) -> int:
-    """Одноразовая настройка отдельного Unix-пользователя исполнителя."""
+    """One-time setup of the separate Unix executor account."""
     import os
 
     from ...errors import FactoryError
@@ -26,7 +26,7 @@ def cmd_setup_executor(args: argparse.Namespace) -> int:
     if args.json:
         _print_json(result)
     else:
-        print(f"SETUP OK: пользователь {result['user']} (uid {result['uid']})")
+        print(f"SETUP OK: user {result['user']} (uid {result['uid']})")
         for action in result["actions"]:
             print(f"- {action}")
     return 0

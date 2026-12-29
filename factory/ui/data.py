@@ -547,20 +547,20 @@ def _seconds_since(stamp: str | None) -> float | None:
 
 def _expected_action(stage_status: str | None, gate_status: str | None) -> str:
     if gate_status == "needs_human":
-        return "ждёт человека"
+        return "waiting for human"
     if stage_status == "escalated":
-        return "нужен человек"
+        return "human needed"
     if stage_status == "blocked":
-        return "вето"
+        return "vetoed"
     if stage_status == "review":
-        return "ждёт независимого верификатора"
+        return "waiting for independent verifier"
     if stage_status == "pending":
-        return "ждёт исполнителя"
+        return "waiting for executor"
     if stage_status == "in_progress":
-        return "исполнитель работает"
+        return "executor working"
     if stage_status == "accepted":
-        return "стадия закрыта"
-    return "активной стадии нет"
+        return "stage closed"
+    return "no active stage"
 
 
 def _usage(run_path: Path, group_by: str) -> dict[str, Any]:
@@ -1082,7 +1082,7 @@ def _read_artifact(run_path: Path, name: str) -> list[str] | None:
         lines = lines[:ARTIFACT_DIFF_MAX_LINES]
         truncated = True
     if truncated:
-        lines.append("… (файл усечён)")
+        lines.append("… (file truncated)")
     return lines
 
 

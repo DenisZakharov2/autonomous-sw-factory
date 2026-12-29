@@ -22,7 +22,7 @@ def cmd_knowledge(args: argparse.Namespace) -> int:
         if args.json:
             _print_json(results)
         elif not results:
-            print("ничего не найдено")
+            print("nothing found")
         else:
             for row in results:
                 print(f"{row['path']} [{row['section']}] score={row['score']:.3f}")

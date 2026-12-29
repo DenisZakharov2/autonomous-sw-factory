@@ -445,3 +445,27 @@ def test_sync_nano_fixture_handles_non_utf8_json(tmp_path, monkeypatch):
     assert _run_sync(monkeypatch, examples, fixture, "--check") == 1
     assert _run_sync(monkeypatch, examples, fixture, "--fix") == 0
     assert (fixture / "data.json").read_bytes() == b"\xff\xfe not utf-8"
+
+
+# -- B5-N-19 / B7-N-03..05 / B8-N-02: English modules carry no Russian prose --
+
+
+def test_english_modules_contain_no_russian_prose():
+    import re
+
+    cyrillic = re.compile(r"[А-Яа-яЁё]")
+    modules = (
+        "factory/retrieval.py",
+        "factory/cli/commands/index.py",
+        "factory/cli/commands/knowledge.py",
+        "factory/cli/commands/setup_executor.py",
+        "factory/ui/data.py",
+    )
+    for name in modules:
+        text = (ROOT / name).read_text(encoding="utf-8")
+        hits = [line for line in text.splitlines() if cyrillic.search(line)]
+        hits = [
+            line for line in hits
+            if not (name == "factory/retrieval.py" and 'r"[a-zа-яё0-9_]+"' in line)
+        ]
+        assert hits == [], (name, hits)

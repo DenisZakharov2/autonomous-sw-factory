@@ -404,7 +404,7 @@ def test_intact_chain_is_ok_and_is_cached(served):
 # -- panels ---------------------------------------------------------------
 def test_now_panel_maps_the_expected_action():
     payload = data.run_payload("nano-todo", root=EXAMPLE)
-    assert payload["now"]["expected"] == "активной стадии нет"
+    assert payload["now"]["expected"] == "no active stage"
     assert payload["now"]["last_event"]["event_type"] == "GATE_DECISION"
 
 

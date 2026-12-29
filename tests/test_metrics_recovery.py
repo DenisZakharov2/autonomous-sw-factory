@@ -99,3 +99,21 @@ def test_recovery_success_rate_full_recovery(nano_run):
     task_accept("run-01", "TASK-001", root=run.parent)
 
     assert compute_metrics(run)["recovery_success_rate"] == 1.0
+
+
+def test_recovery_success_rate_discards_recovery_after_a_later_rework(nano_run):
+    run, _state, _event = nano_run
+    _plan_and_advance(run)
+
+    _submit(run, "TASK-001")
+    task_reject("run-01", "TASK-001", "test missing", root=run.parent)
+    _submit(run, "TASK-001")
+    write_task_verification(run, "TASK-001")
+    task_accept("run-01", "TASK-001", root=run.parent)
+
+    state = load_state(run)
+    state["tasks"]["TASK-001"]["status"] = "review"
+    save_state(run, state)
+    task_reject("run-01", "TASK-001", "regression found", root=run.parent)
+
+    assert compute_metrics(run)["recovery_success_rate"] == 0.0

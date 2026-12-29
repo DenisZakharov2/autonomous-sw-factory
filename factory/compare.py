@@ -6,6 +6,7 @@ nobody can tell which stage paid for the change.
 """
 from __future__ import annotations
 
+import math
 from pathlib import Path
 from typing import Any
 
@@ -20,17 +21,27 @@ CONTROL_FILES = {"state.json", "blackbox.jsonl", "blackbox.lock", "checkpoint.js
 EXCLUDED_PREFIXES = ("runtime/",)
 
 
+def _number(value: Any) -> int | float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
+    return value
+
+
 def _billable(row: dict[str, Any]) -> int | None:
-    tokens_in, tokens_out = row.get("tokens_in"), row.get("tokens_out")
+    tokens_in = _number(row.get("tokens_in"))
+    tokens_out = _number(row.get("tokens_out"))
     if tokens_in is None or tokens_out is None:
         return None
     return int(tokens_in) + int(tokens_out)
 
 
-def _add_optional(total: float | None, value: float | None) -> float | None:
-    if value is None or total is None:
+def _add_optional(total: float | None, value: Any) -> float | None:
+    number = _number(value)
+    if number is None or total is None:
         return None
-    return total + value
+    return total + number
 
 
 def _totals(rows: list[dict[str, Any]], events: list[dict[str, Any]]) -> dict[str, Any]:
@@ -51,7 +62,7 @@ def _totals(rows: list[dict[str, Any]], events: list[dict[str, Any]]) -> dict[st
             "events": len(events),
             "rework_events": len(rework),
         }
-    seconds = sum(float(row.get("seconds") or 0.0) for row in rows)
+    seconds = sum(float(_number(row.get("seconds")) or 0.0) for row in rows)
     tokens: float | None = 0
     usd: float | None = 0.0
     api_calls: float | None = 0
@@ -86,7 +97,7 @@ def _stage_usage(rows: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
             stage, {"steps": 0, "seconds": 0.0, "tokens_billable": 0, "usd": 0.0}
         )
         bucket["steps"] += 1
-        bucket["seconds"] += float(row.get("seconds") or 0.0)
+        bucket["seconds"] += float(_number(row.get("seconds")) or 0.0)
         value = _billable(row)
         bucket["tokens_billable"] = (
             None

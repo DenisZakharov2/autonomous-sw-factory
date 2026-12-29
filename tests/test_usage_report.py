@@ -178,3 +178,37 @@ def test_text_omits_the_usd_note_when_a_price_is_measured(tmp_path):
     text = format_usage(report)
     assert "0.25" in text
     assert "usd не измерен" not in text
+
+
+def test_usage_non_finite_numbers_are_treated_as_missing(tmp_path):
+    rows = [
+        {
+            "stage": "s4_build", "task_id": None, "role": "12-fullstack-developer",
+            "api_calls": float("nan"), "prompt_chars": float("inf"),
+            "tokens_in": float("nan"), "cache_read": float("-inf"),
+            "tokens_out": float("inf"), "tokens_total": float("nan"),
+            "seconds": float("nan"), "usd": float("inf"),
+        },
+        {
+            "stage": "s4_build", "task_id": None, "role": "12-fullstack-developer",
+            "api_calls": 2, "prompt_chars": 100, "tokens_in": 10,
+            "cache_read": 20, "tokens_out": 5, "tokens_total": 35,
+            "seconds": 1.5, "usd": 0.25,
+        },
+    ]
+    _write_run(tmp_path, "demo", rows, broken=False)
+    report, warning = build_usage_report("demo", root=tmp_path)
+    assert warning is None
+    totals = report["totals"]
+    assert totals["steps"] == 2
+    assert totals["api_calls"] == 2
+    assert totals["prompt_chars"] == 100
+    assert totals["tokens_in"] == 10
+    assert totals["cache_read"] == 20
+    assert totals["tokens_out"] == 5
+    assert totals["tokens"] == 35
+    assert totals["tokens_billable"] == 15
+    assert totals["seconds"] == 1.5
+    assert totals["usd"] == 0.25
+    assert totals["incomplete"] is True
+    json.dumps(report, allow_nan=False)

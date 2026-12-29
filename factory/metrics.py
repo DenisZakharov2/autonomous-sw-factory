@@ -122,16 +122,19 @@ def compute_metrics(run_dir: Path) -> dict[str, Any]:
     # recovery_success_rate: tasks that were rejected at least once (REWORK
     # events) and later accepted (TASK_DONE). Task-scoped: gate rejections are
     # stage rework, not task recovery. Uses the events already loaded above.
-    rejected_tasks = {
-        event["task_id"]
-        for event in events
-        if event.get("event_type") == "REWORK" and event.get("task_id")
-    }
-    recovered_tasks = {
-        event["task_id"]
-        for event in events
-        if event.get("event_type") == "TASK_DONE" and event.get("task_id") in rejected_tasks
-    }
+    # Chronological: a later REWORK makes the task unrecovered again.
+    rejected_tasks: set[str] = set()
+    recovered_tasks: set[str] = set()
+    for event in events:
+        task_id = event.get("task_id")
+        if not task_id:
+            continue
+        event_type = event.get("event_type")
+        if event_type == "REWORK":
+            rejected_tasks.add(str(task_id))
+            recovered_tasks.discard(str(task_id))
+        elif event_type == "TASK_DONE" and str(task_id) in rejected_tasks:
+            recovered_tasks.add(str(task_id))
     recovery_success_rate = (
         len(recovered_tasks) / len(rejected_tasks) if rejected_tasks else None
     )

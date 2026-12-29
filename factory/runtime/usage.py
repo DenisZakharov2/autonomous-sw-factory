@@ -7,17 +7,54 @@ dimension it cannot measure.
 """
 from __future__ import annotations
 
-import contextlib
 import json
+import math
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from ..errors import FactoryError
 from ..journal import _locked, utc_now
 from ..logging import get_logger
 from ..paths import write_bytes_nofollow
 
 log = get_logger("factory.runtime.usage")
+
+USAGE_NUMERIC_FIELDS = (
+    "seconds",
+    "tokens_total",
+    "tokens_in",
+    "tokens_out",
+    "cache_read",
+    "usd",
+)
+
+
+def _non_negative_number(value: Any) -> float | int | None:
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        if isinstance(value, float) and not math.isfinite(value):
+            return None
+        return value if value >= 0 else None
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if not math.isfinite(number) or number < 0:
+        return None
+    return number
+
+
+def _validate_record(record: dict[str, Any]) -> None:
+    for field in USAGE_NUMERIC_FIELDS:
+        value = record.get(field)
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            continue
+        if (isinstance(value, float) and not math.isfinite(value)) or value < 0:
+            raise FactoryError(
+                f"usage {field} must be a finite non-negative number, got {value!r}"
+            )
 
 
 @dataclass(frozen=True)
@@ -62,6 +99,7 @@ class UsageLedger:
         self.path = path
 
     def append(self, record: dict[str, Any]) -> dict[str, Any]:
+        _validate_record(record)
         entry = {"timestamp_utc": utc_now(), **record}
         self.path.parent.mkdir(parents=True, exist_ok=True)
         line = json.dumps(entry, ensure_ascii=False, sort_keys=True) + "\n"
@@ -108,34 +146,26 @@ class UsageLedger:
         cache_read = 0
         known_cache = False
         for row in rows:
-            with contextlib.suppress(TypeError, ValueError):
-                seconds += float(row.get("seconds") or 0.0)
-            value = row.get("tokens_total")
-            if value is not None and not isinstance(value, bool):
-                try:
-                    total_tokens += int(value)
-                    known_tokens = True
-                except (TypeError, ValueError):
-                    pass
-            cost = row.get("usd")
-            if cost is not None and not isinstance(cost, bool):
-                try:
-                    usd += float(cost)
-                    known_usd = True
-                except (TypeError, ValueError):
-                    pass
+            seconds_value = _non_negative_number(row.get("seconds"))
+            if seconds_value is not None:
+                seconds += float(seconds_value)
+            tokens_value = _non_negative_number(row.get("tokens_total"))
+            if tokens_value is not None:
+                total_tokens += int(tokens_value)
+                known_tokens = True
+            usd_value = _non_negative_number(row.get("usd"))
+            if usd_value is not None:
+                usd += float(usd_value)
+                known_usd = True
             for name, target in (
                 ("tokens_in", "in"),
                 ("tokens_out", "out"),
                 ("cache_read", "cache"),
             ):
-                value = row.get(name)
-                if value is None or isinstance(value, bool):
+                value = _non_negative_number(row.get(name))
+                if value is None:
                     continue
-                try:
-                    number = int(value)
-                except (TypeError, ValueError):
-                    continue
+                number = int(value)
                 if target == "in":
                     tokens_in += number
                     known_in = True

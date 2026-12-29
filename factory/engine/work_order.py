@@ -282,6 +282,8 @@ def _stage_work_order(
     approvers = [
         str(a) for a in stage["gate"].get("approvers", [stage["gate"].get("approver", "human")])
     ]
+    if not approvers:
+        raise RunError(f"gate {stage['gate']['id']} has no approvers configured")
     has_human = any(is_human_approver(a) for a in approvers)
     has_role = any(not is_human_approver(a) for a in approvers)
     approver = "human" if has_human else approvers[0]

@@ -99,6 +99,16 @@ _JSON_CACHE: OrderedDict[_FILE_KEY, Any] = OrderedDict()
 _CONFIG_CACHE_LIMIT = 32
 
 
+def _config_read_error(
+    path: Path, error: OSError | UnicodeDecodeError | None, *, missing: str
+) -> ConfigError:
+    if isinstance(error, FileNotFoundError):
+        return ConfigError(f"{missing}{path}")
+    if isinstance(error, UnicodeDecodeError):
+        return ConfigError(f"invalid UTF-8 in {path}: {error}")
+    return ConfigError(f"cannot read config file {path}: {error}")
+
+
 def _read_yaml(path: Path) -> dict[str, Any]:
     if not path.exists():
         raise ConfigError(f"missing config file: {path}")
@@ -107,10 +117,11 @@ def _read_yaml(path: Path) -> dict[str, Any]:
         cached = _YAML_CACHE.get(key)
         if cached is not None:
             return copy.deepcopy(cached)
+    text, error = _read_utf8(path)
+    if text is None:
+        raise _config_read_error(path, error, missing="missing config file: ") from error
     try:
-        data = yaml.safe_load(path.read_text(encoding="utf-8"))
-    except UnicodeDecodeError as exc:
-        raise ConfigError(f"invalid UTF-8 in {path}: {exc}") from exc
+        data = yaml.safe_load(text)
     except yaml.YAMLError as exc:
         raise ConfigError(f"invalid YAML in {path}: {exc}") from exc
     if not isinstance(data, dict):
@@ -122,29 +133,25 @@ def _read_yaml(path: Path) -> dict[str, Any]:
     return data
 
 
+def _load_json_text(path: Path) -> Any:
+    text, error = _read_utf8(path)
+    if text is None:
+        raise _config_read_error(path, error, missing="missing file: ") from error
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise ConfigError(f"invalid JSON in {path}: {exc}") from exc
+
+
 def load_json(path: Path, *, use_cache: bool = True) -> Any:
     if not use_cache:
-        try:
-            return json.loads(path.read_text(encoding="utf-8"))
-        except FileNotFoundError as exc:
-            raise ConfigError(f"missing file: {path}") from exc
-        except UnicodeDecodeError as exc:
-            raise ConfigError(f"invalid UTF-8 in {path}: {exc}") from exc
-        except json.JSONDecodeError as exc:
-            raise ConfigError(f"invalid JSON in {path}: {exc}") from exc
+        return _load_json_text(path)
     key = _file_key(path)
     with _CACHE_LOCK:
         cached = _JSON_CACHE.get(key)
         if cached is not None:
             return copy.deepcopy(cached)
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except FileNotFoundError as exc:
-        raise ConfigError(f"missing file: {path}") from exc
-    except UnicodeDecodeError as exc:
-        raise ConfigError(f"invalid UTF-8 in {path}: {exc}") from exc
-    except json.JSONDecodeError as exc:
-        raise ConfigError(f"invalid JSON in {path}: {exc}") from exc
+    data = _load_json_text(path)
     with _CACHE_LOCK:
         _JSON_CACHE[key] = copy.deepcopy(data)
         while len(_JSON_CACHE) > _CONFIG_CACHE_LIMIT:

@@ -310,3 +310,61 @@ def test_tests_stamp_survives_one_unreadable_file(tmp_path, monkeypatch):
     monkeypatch.setattr(Path, "stat", stat)
     stamp = data._tests_stamp(run)
     assert stamp == (good.stat().st_mtime_ns, good.stat().st_size)
+
+
+# -- B7-L-02: doctor reports unreadable and symlinked repository files -------
+
+
+def _doctor_repo(tmp_path):
+    package = tmp_path / "repo" / "factory"
+    package.mkdir(parents=True)
+    repo = package.parent
+    (repo / "VERSION").write_text("0.0.1", encoding="utf-8")
+    (repo / "pyproject.toml").write_text('[project]\nname = "x"\n', encoding="utf-8")
+    (repo / "LICENSE").write_text(
+        "Permission is hereby granted, free of charge\n", encoding="utf-8"
+    )
+    return package, repo
+
+
+def _doctor_namespace():
+    import argparse
+
+    return argparse.Namespace(json=True)
+
+
+def test_doctor_reports_non_utf8_repository_files(tmp_path, monkeypatch, capsys):
+    import json
+
+    from factory.cli.commands import doctor as doctor_module
+
+    package, repo = _doctor_repo(tmp_path)
+    (repo / "LICENSE").write_bytes(b"\xff\xfe not utf-8")
+    monkeypatch.setattr(doctor_module, "PACKAGE_ROOT", package)
+    monkeypatch.setattr(doctor_module, "project_root", lambda: repo)
+    monkeypatch.setattr(doctor_module, "doctor_report", lambda: {"errors": [], "warnings": []})
+
+    assert doctor_module.cmd_doctor(_doctor_namespace()) == 1
+    errors = json.loads(capsys.readouterr().out)["errors"]
+    assert any("cannot read LICENSE" in error for error in errors)
+
+
+def test_doctor_reports_symlinked_repository_files(tmp_path, monkeypatch, capsys):
+    import json
+
+    from factory.cli.commands import doctor as doctor_module
+
+    package, repo = _doctor_repo(tmp_path)
+    try:
+        (repo / "real_version").write_text("0.0.1", encoding="utf-8")
+        (repo / "VERSION").unlink()
+        (repo / "VERSION").symlink_to(repo / "real_version")
+    except OSError:
+        pytest.skip("symlinks unavailable")
+    monkeypatch.setattr(doctor_module, "PACKAGE_ROOT", package)
+    monkeypatch.setattr(doctor_module, "project_root", lambda: repo)
+    monkeypatch.setattr(doctor_module, "doctor_report", lambda: {"errors": [], "warnings": []})
+
+    assert doctor_module.cmd_doctor(_doctor_namespace()) == 1
+    errors = json.loads(capsys.readouterr().out)["errors"]
+    assert any("VERSION must not be a symlink" in error for error in errors)

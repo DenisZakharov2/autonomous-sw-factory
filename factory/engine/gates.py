@@ -558,7 +558,7 @@ def gate_approve(  # noqa: C901
                 verify_event = latest
             evidence = list(evidence) + [f"VERIFY {verify_event['event_id']}"]
         evidence = list(evidence) + policy_result.evidence
-        
+
         # Multi-approver logic
         gate = stage_gate(state, stage)
 
@@ -587,7 +587,7 @@ def gate_approve(  # noqa: C901
         # and leaves state and journal untouched.
         if jti is not None:
             _spend_jti(jti)
-        
+
         required = gate["required_approvals"]
         if len(gate["approvals"]) >= required:
             # All required approvals reached - approve the gate
@@ -596,14 +596,14 @@ def gate_approve(  # noqa: C901
             gate["decided_at"] = utc_now()
             gate["evidence"] = evidence
             state["stage_status"][stage["id"]] = "accepted"
-            
+
             # Handle special stages
             if stage["id"] == "s1_spec":
                 state["human_spec_approved"] = True
             if stage["id"] == "s_in":
                 state["restore_drill_passed"] = True
             set_current_stage(state, pipeline)
-            
+
             model = _model_for("00-orchestrator" if is_human_approver(approver) else approver, "tier-3-frontier")
             role = "00-orchestrator" if is_human_approver(approver) else approver
             event = record_event(
@@ -731,7 +731,7 @@ def gate_reject(  # noqa: RET503
             "at": utc_now(),
             "jti": jti,
         })
-        
+
         # Reject immediately - overrides any partial approvals
         gate["approvals"] = []
         gate["status"] = "rejected"
@@ -740,7 +740,7 @@ def gate_reject(  # noqa: RET503
         gate["evidence"] = evidence
         state["stage_status"][stage["id"]] = "in_progress"
         gate["attempts"] += 1
-        
+
         budget = load_budget()
         # The autonomy level widens the rework loop before escalation; it
         # never touches approvers, required approvals or human gates.

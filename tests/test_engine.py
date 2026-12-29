@@ -316,12 +316,12 @@ def test_gate_reject_and_reset_cycle(nano_run):
     )
     gate_reject("run-01", gate_id="gate_s00", approver="human:reviewer",
                 evidence=["reject 1"], root=run.parent, approval_token=token1)
-    
+
     state = load_state(run)
     assert state["stage_status"]["s00_intake"] == "in_progress"
     assert state["gate_status"]["gate_s00"]["status"] == "rejected"
     assert state["gate_status"]["gate_s00"]["attempts"] == 1
-    
+
     # Reset the gate: attempts are zeroed (the journal keeps the history).
     from factory.engine import stage_reset
     token2 = make_approval_token(
@@ -333,11 +333,11 @@ def test_gate_reject_and_reset_cycle(nano_run):
     )
     stage_reset("run-01", stage_id="s00_intake", approver="human:reviewer",
                 reason="retry", root=run.parent, approval_token=token2)
-    
+
     state = load_state(run)
     assert state["gate_status"]["gate_s00"]["status"] == "pending"
     assert state["gate_status"]["gate_s00"]["attempts"] == 0
-    
+
     # Re-submit, then reject again after reset.
     _file(run, "artifacts/interview-brief.md",
            "## 1. Цель (JTBD)\n\nХранить задачи.\n## 2. Out-of-Scope\n\nНет.\n"
@@ -356,11 +356,11 @@ def test_gate_reject_and_reset_cycle(nano_run):
     )
     gate_reject("run-01", gate_id="gate_s00", approver="human:reviewer",
                 evidence=["reject 2"], root=run.parent, approval_token=token3)
-    
+
     state = load_state(run)
     assert state["gate_status"]["gate_s00"]["status"] == "rejected"
     assert state["gate_status"]["gate_s00"]["attempts"] == 1
-    
+
     # Reset again
     token4 = make_approval_token(
         key=b"a" * 32,
@@ -371,11 +371,11 @@ def test_gate_reject_and_reset_cycle(nano_run):
     )
     stage_reset("run-01", stage_id="s00_intake", approver="human:reviewer",
                 reason="retry again", root=run.parent, approval_token=token4)
-    
+
     state = load_state(run)
     assert state["gate_status"]["gate_s00"]["status"] == "pending"
     assert state["gate_status"]["gate_s00"]["attempts"] == 0
-    
+
     # Third rejection
     _file(run, "artifacts/interview-brief.md",
            "## 1. Цель (JTBD)\n\nХранить задачи.\n## 2. Out-of-Scope\n\nНет.\n"
@@ -394,11 +394,11 @@ def test_gate_reject_and_reset_cycle(nano_run):
     )
     gate_reject("run-01", gate_id="gate_s00", approver="human:reviewer",
                 evidence=["reject 3"], root=run.parent, approval_token=token5)
-    
+
     state = load_state(run)
     assert state["gate_status"]["gate_s00"]["status"] == "rejected"
     assert state["gate_status"]["gate_s00"]["attempts"] == 1
-    
+
     # Verify multiple reject/reset cycles work
     del os.environ["FACTORY_APPROVAL_KEY"]
 

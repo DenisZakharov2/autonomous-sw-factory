@@ -386,6 +386,26 @@ def test_b5_16_retrieve_ignores_symlinked_and_corrupt_index(tmp_path):
     assert retrieval.retrieve("factory", index_dir=index_dir) == []
 
 
+# -- B6-M-06: evidence filenames reject a traversal stage --------------------
+
+
+def test_b6_m_06_evidence_store_rejects_traversal_stage(tmp_path):
+    from factory.errors import JournalError
+    from factory.runtime.evidence import EvidenceStore
+
+    store = EvidenceStore(tmp_path / "run")
+    for bad in ("../escape", "a/b", "..", "a..b", "bad stage", "x\\y"):
+        with pytest.raises(JournalError, match="unsafe stage"):
+            store.write_step(1, {"stage": bad}, {})
+        with pytest.raises(JournalError, match="unsafe stage"):
+            store.write_human_stop({"stage": bad}, {})
+    assert not store.directory.exists()
+
+    path = store.write_step(1, {"stage": "s4_build"}, {"status": "ok"})
+    assert path.parent == store.directory
+    assert path.name.endswith("-s4_build-01.json")
+
+
 # -- ENG-2A-09: approval-token run_id delimiter validation -------------------
 
 

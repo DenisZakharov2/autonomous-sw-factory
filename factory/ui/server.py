@@ -366,7 +366,14 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "internal error", "run_id": run_id}
             )
         # An unchanged run costs one small read and three stats, not a payload.
-        etag = data.revision(run_id, self.runs_dir, filters=filters, limit=limit)
+        try:
+            etag = data.revision(run_id, self.runs_dir, filters=filters, limit=limit)
+        except data.RunNotFound as exc:
+            return self._json(HTTPStatus.NOT_FOUND, {"error": str(exc), "run_id": run_id})
+        except FactoryError:
+            return self._json(
+                HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "internal error", "run_id": run_id}
+            )
         if etag and self._not_modified(etag):
             return self._not_modified_response(etag)
         try:
@@ -559,13 +566,18 @@ class DashboardHandler(BaseHTTPRequestHandler):
             return self._json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
         except FactoryError:
             return self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "internal error"})
-        etag = compare_revision(run_a, run_b, self.runs_dir)
+        try:
+            etag = compare_revision(run_a, run_b, self.runs_dir)
+        except RunNotFound as exc:
+            return self._json(HTTPStatus.NOT_FOUND, {"error": str(exc)})
+        except FactoryError:
+            return self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "internal error"})
         if etag and self._not_modified(etag):
             return self._not_modified_response(etag)
         self._json(HTTPStatus.OK, payload, etag=etag)
         return None
 
-    def _compare_timeseries(self, query: dict[str, list[str]]) -> None:
+    def _compare_timeseries(self, query: dict[str, list[str]]) -> None:  # noqa: C901
         run_a = (query.get("a") or [""])[0].strip()
         run_b = (query.get("b") or [""])[0].strip()
         if not run_a or not run_b:
@@ -587,7 +599,12 @@ class DashboardHandler(BaseHTTPRequestHandler):
             data.run_path(run_b, self.runs_dir)
         except data.RunNotFound as exc:
             return self._json(HTTPStatus.NOT_FOUND, {"error": str(exc)})
-        etag = data.compare_timeseries_revision(run_a, run_b, self.runs_dir, metrics, bucket)
+        try:
+            etag = data.compare_timeseries_revision(run_a, run_b, self.runs_dir, metrics, bucket)
+        except data.RunNotFound as exc:
+            return self._json(HTTPStatus.NOT_FOUND, {"error": str(exc)})
+        except FactoryError:
+            return self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "internal error"})
         if etag and self._not_modified(etag):
             return self._not_modified_response(etag)
         try:
@@ -598,13 +615,18 @@ class DashboardHandler(BaseHTTPRequestHandler):
             return self._json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
         except FactoryError:
             return self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "internal error"})
-        etag = data.compare_timeseries_revision(run_a, run_b, self.runs_dir, metrics, bucket)
+        try:
+            etag = data.compare_timeseries_revision(run_a, run_b, self.runs_dir, metrics, bucket)
+        except data.RunNotFound as exc:
+            return self._json(HTTPStatus.NOT_FOUND, {"error": str(exc)})
+        except FactoryError:
+            return self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "internal error"})
         if etag and self._not_modified(etag):
             return self._not_modified_response(etag)
         self._json(HTTPStatus.OK, payload, etag=etag)
         return None
 
-    def _compare_artifact(self, query: dict[str, list[str]]) -> None:
+    def _compare_artifact(self, query: dict[str, list[str]]) -> None:  # noqa: C901
         run_a = (query.get("a") or [""])[0].strip()
         run_b = (query.get("b") or [""])[0].strip()
         name = (query.get("name") or ["spec"])[0].strip()
@@ -639,7 +661,12 @@ class DashboardHandler(BaseHTTPRequestHandler):
             return self._json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
         except FactoryError:
             return self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "internal error"})
-        etag = compare_artifact_revision(run_a, run_b, self.runs_dir, name)
+        try:
+            etag = compare_artifact_revision(run_a, run_b, self.runs_dir, name)
+        except RunNotFound as exc:
+            return self._json(HTTPStatus.NOT_FOUND, {"error": str(exc)})
+        except FactoryError:
+            return self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "internal error"})
         if etag and self._not_modified(etag):
             return self._not_modified_response(etag)
         self._json(HTTPStatus.OK, payload, etag=etag)
@@ -697,7 +724,14 @@ class DashboardHandler(BaseHTTPRequestHandler):
             return self._json(HTTPStatus.NOT_FOUND, {"error": str(exc), "run_id": run_id})
 
         # ETag based on journal stamp + bucket + requested metrics
-        etag = data.timeseries_revision(run_id, self.runs_dir, bucket, metrics)
+        try:
+            etag = data.timeseries_revision(run_id, self.runs_dir, bucket, metrics)
+        except data.RunNotFound as exc:
+            return self._json(HTTPStatus.NOT_FOUND, {"error": str(exc), "run_id": run_id})
+        except FactoryError:
+            return self._json(
+                HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "internal error", "run_id": run_id}
+            )
         if etag and self._not_modified(etag):
             return self._not_modified_response(etag)
 
@@ -708,7 +742,14 @@ class DashboardHandler(BaseHTTPRequestHandler):
         except FactoryError:
             return self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "internal error", "run_id": run_id})
 
-        etag = data.timeseries_revision(run_id, self.runs_dir, bucket, metrics)
+        try:
+            etag = data.timeseries_revision(run_id, self.runs_dir, bucket, metrics)
+        except data.RunNotFound as exc:
+            return self._json(HTTPStatus.NOT_FOUND, {"error": str(exc), "run_id": run_id})
+        except FactoryError:
+            return self._json(
+                HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "internal error", "run_id": run_id}
+            )
         if etag and self._not_modified(etag):
             return self._not_modified_response(etag)
         self._json(HTTPStatus.OK, payload, etag=etag)

@@ -490,3 +490,139 @@ def test_evidence_fallback_sequence_does_not_overwrite_existing_files(nano_run):
     human_path = store.write_human_stop(order, {"ok": True})
     assert human_path.name == "human-0003-s00_intake.json"
     assert json.loads(old_human.read_text(encoding="utf-8")) == {"marker": "old-human"}
+
+
+# -- B8-M-03: UI revision helpers fail as JSON 500/404 ------------------------
+
+
+@pytest.fixture()
+def ui_served(tmp_path):
+    from factory.engine import init_run
+    from factory.ui import data as ui_data
+    from factory.ui.server import make_server
+
+    init_run("run-01", "nano", root=tmp_path)
+    init_run("run-02", "nano", root=tmp_path)
+    ui_data.clear_cache()
+    httpd = make_server(runs_dir=tmp_path, port=0)
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{httpd.server_address[1]}", tmp_path
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+        ui_data.clear_cache()
+
+
+def _http_get(base: str, path: str) -> tuple[int, bytes]:
+    import urllib.error
+    import urllib.request
+
+    request = urllib.request.Request(base + path)  # noqa: S310
+    try:
+        with urllib.request.urlopen(request, timeout=30) as response:  # noqa: S310
+            return response.status, response.read()
+    except urllib.error.HTTPError as exc:
+        return exc.code, exc.read()
+
+
+def test_ui_revision_failures_return_json_500(ui_served, monkeypatch):
+    from factory.errors import FactoryError
+    from factory.ui import data as ui_data
+    from factory.ui import server as ui_server
+
+    base, _root = ui_served
+
+    def boom(*_args, **_kwargs):
+        raise FactoryError("boom")
+
+    endpoints = [
+        (ui_data, "revision", "/api/runs/run-01"),
+        (ui_server, "compare_revision", "/api/compare?a=run-01&b=run-02"),
+        (
+            ui_data,
+            "compare_timeseries_revision",
+            "/api/compare/timeseries?a=run-01&b=run-02&metrics=tokens&bucket=stage",
+        ),
+        (
+            ui_server,
+            "compare_artifact_revision",
+            "/api/compare/artifact?a=run-01&b=run-02&name=spec",
+        ),
+        (
+            ui_data,
+            "timeseries_revision",
+            "/api/runs/run-01/timeseries?metrics=tokens&bucket=stage",
+        ),
+    ]
+    for module, attr, path in endpoints:
+        monkeypatch.setattr(module, attr, boom)
+        status, body = _http_get(base, path)
+        assert status == 500, (path, status, body)
+        assert json.loads(body)["error"] == "internal error", path
+    status, _body = _http_get(base, "/health")
+    assert status == 200
+
+
+def test_ui_second_revision_failures_return_json_500(ui_served, monkeypatch):
+    from factory.errors import FactoryError
+    from factory.ui import data as ui_data
+    from factory.ui import server as ui_server
+
+    base, _root = ui_served
+
+    def fails_on_second(*_args, **_kwargs):
+        fails_on_second.calls += 1
+        if fails_on_second.calls == 1:
+            return "etag-first"
+        raise FactoryError("second boom")
+
+    endpoints = [
+        (ui_server, "compare_revision", "/api/compare?a=run-01&b=run-02"),
+        (
+            ui_data,
+            "compare_timeseries_revision",
+            "/api/compare/timeseries?a=run-01&b=run-02&metrics=tokens&bucket=stage",
+        ),
+        (
+            ui_server,
+            "compare_artifact_revision",
+            "/api/compare/artifact?a=run-01&b=run-02&name=spec",
+        ),
+        (
+            ui_data,
+            "timeseries_revision",
+            "/api/runs/run-01/timeseries?metrics=tokens&bucket=stage",
+        ),
+    ]
+    for module, attr, path in endpoints:
+        fails_on_second.calls = 0
+        monkeypatch.setattr(module, attr, fails_on_second)
+        status, body = _http_get(base, path)
+        assert status == 500, (path, status, body)
+        assert json.loads(body)["error"] == "internal error", path
+        assert fails_on_second.calls == 2, path
+
+
+def test_ui_revision_run_not_found_returns_json_404(ui_served, monkeypatch):
+    from factory.ui import data as ui_data
+
+    base, _root = ui_served
+
+    def missing(*_args, **_kwargs):
+        raise ui_data.RunNotFound("run vanished")
+
+    monkeypatch.setattr(ui_data, "timeseries_revision", missing)
+    status, body = _http_get(
+        base, "/api/runs/run-01/timeseries?metrics=tokens&bucket=stage"
+    )
+    assert status == 404
+    assert "run vanished" in json.loads(body)["error"]
+
+    monkeypatch.setattr(ui_data, "revision", missing)
+    status, body = _http_get(base, "/api/runs/run-01")
+    assert status == 404
+    assert "run vanished" in json.loads(body)["error"]
+    status, _body = _http_get(base, "/health")
+    assert status == 200

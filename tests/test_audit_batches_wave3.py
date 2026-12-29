@@ -211,3 +211,97 @@ def test_concurrent_force_init_cannot_archive_a_half_initialised_run(
     archived_state = json.loads((archived / "state.json").read_text(encoding="utf-8"))
     assert archived_state["event_count"] == 1
     assert archived_state["last_event_hash"] == archived_events[-1]["hash"]
+
+
+# -- ENG-2B-01: blocked work order reuses the loaded state snapshot ----------
+
+PLAN = (
+    "# Plan\n## 1. Задачи\n"
+    "| `task_id` | Роль | `REQ` | `depends_on` | `Allowed Files` | Проверка |\n"
+    "| :--- | :--- | :--- | :--- | :--- | :--- |\n"
+    "| `TASK-001` | `12-fullstack-developer` | `REQ-001` | `-` | "
+    "`product/src/todo.py` | `true` |\n"
+    "## 2. Покрытие REQ\n`REQ-001`\n"
+)
+
+
+def _advance_to_build(run: Path) -> None:
+    from factory.config import load_pipeline
+    from factory.state import save_state
+
+    pipeline = load_pipeline()
+    state = load_state(run)
+    order = {stage["id"]: stage["order"] for stage in pipeline["stages"]}
+    for stage in pipeline["stages"]:
+        if stage["order"] < order["s4_build"]:
+            state["stage_status"][stage["id"]] = "accepted"
+            state["gate_status"][stage["gate"]["id"]]["status"] = "approved"
+    state["restore_drill_passed"] = True
+    state["human_spec_approved"] = True
+    state["stage_status"]["s4_build"] = "in_progress"
+    state["current_stage"] = "s4_build"
+    save_state(run, state)
+
+
+def test_blocked_stage_work_order_uses_the_loaded_state_snapshot(
+    nano_run, monkeypatch
+):
+    from factory.engine import next as next_mod
+    from factory.engine.next import next_action
+    from factory.state import save_state
+
+    run, _, _ = nano_run
+    state = load_state(run)
+    state["stage_status"]["s00_intake"] = "escalated"
+    state["gate_status"]["gate_s00"]["attempts"] = 2
+    save_state(run, state)
+
+    calls: list[Path] = []
+    original = next_mod.load_state
+
+    def counting(path):
+        calls.append(path)
+        return original(path)
+
+    monkeypatch.setattr(next_mod, "load_state", counting)
+    order = next_action("run-01", root=run.parent)
+    assert order["action"] == "blocked"
+    assert order["task_id"] is None
+    assert len(calls) == 1
+    assert order["recovery"]["current_attempt"] == 2
+    assert order["recovery"]["autonomy_level"] == "strict"
+    assert isinstance(order["recovery"]["max_attempts"], int)
+
+
+def test_blocked_task_work_order_uses_the_loaded_state_snapshot(
+    nano_run, monkeypatch
+):
+    from factory.engine import import_plan
+    from factory.engine import next as next_mod
+    from factory.engine.next import next_action
+    from factory.state import save_state
+
+    run, _, _ = nano_run
+    _advance_to_build(run)
+    _write(run, "artifacts/plan.md", PLAN)
+    import_plan("run-01", root=run.parent)
+    state = load_state(run)
+    state["tasks"]["TASK-001"]["status"] = "escalated"
+    state["tasks"]["TASK-001"]["attempts"] = 3
+    save_state(run, state)
+
+    calls: list[Path] = []
+    original = next_mod.load_state
+
+    def counting(path):
+        calls.append(path)
+        return original(path)
+
+    monkeypatch.setattr(next_mod, "load_state", counting)
+    order = next_action("run-01", root=run.parent)
+    assert order["action"] == "blocked"
+    assert order["task_id"] == "TASK-001"
+    assert len(calls) == 1
+    assert order["recovery"]["current_attempt"] == 3
+    assert order["recovery"]["autonomy_level"] == "strict"
+    assert isinstance(order["recovery"]["max_attempts"], int)

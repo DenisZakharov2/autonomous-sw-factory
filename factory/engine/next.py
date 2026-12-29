@@ -61,7 +61,9 @@ def _blocked_work_order(
     }
 
 
-def _next_action(run_id: str, *, root: str | Path | None = None) -> dict[str, Any]:
+def _next_action(
+    run_id: str, *, root: str | Path | None = None
+) -> tuple[dict[str, Any], dict[str, Any]]:
     run_dir = safe_run_dir(run_id, root)
     state = load_state(run_dir)
     pipeline = load_pipeline()
@@ -82,10 +84,13 @@ def _next_action(run_id: str, *, root: str | Path | None = None) -> dict[str, An
             "instructions": "All stages are accepted.",
             "gate": None,
             "next_command": f"factory metrics --run-id {run_id}",
-        }
+        }, state
     blocked, blocked_task = _blocked_reason(state, stage)
     if blocked:
-        return _blocked_work_order(run_id, stage, blocked, blocked_task, pipeline, state)
+        return (
+            _blocked_work_order(run_id, stage, blocked, blocked_task, pipeline, state),
+            state,
+        )
     gate = stage_gate(state, stage)
     if gate.get("status") == "approved":
         raise RunError(
@@ -116,7 +121,7 @@ def _next_action(run_id: str, *, root: str | Path | None = None) -> dict[str, An
                 ),
                 "gate": stage["gate"],
                 "next_command": f"factory task import --run-id {run_id}",
-            }
+            }, state
         if tasks:
             review = [task for task in tasks if task["status"] == "review"]
             active = [task for task in tasks if task["status"] == "in_progress"]
@@ -130,11 +135,20 @@ def _next_action(run_id: str, *, root: str | Path | None = None) -> dict[str, An
                 )
             ]
             if review:
-                return _task_work_order(run_dir, run_id, stage, review[0], pipeline, registry)
+                return (
+                    _task_work_order(run_dir, run_id, stage, review[0], pipeline, registry),
+                    state,
+                )
             if active:
-                return _task_work_order(run_dir, run_id, stage, active[0], pipeline, registry)
+                return (
+                    _task_work_order(run_dir, run_id, stage, active[0], pipeline, registry),
+                    state,
+                )
             if ready:
-                return _task_work_order(run_dir, run_id, stage, ready[0], pipeline, registry)
+                return (
+                    _task_work_order(run_dir, run_id, stage, ready[0], pipeline, registry),
+                    state,
+                )
             if any(task["status"] == "pending" for task in tasks):
                 return {
                     "schema_version": "1.0.0",
@@ -150,12 +164,15 @@ def _next_action(run_id: str, *, root: str | Path | None = None) -> dict[str, An
                     "instructions": "All remaining tasks wait on unfinished dependencies.",
                     "gate": stage["gate"],
                     "next_command": f"factory status --run-id {run_id} --json",
-                }
-    return _stage_work_order(run_dir, run_id, state, stage, pipeline, registry)
+                }, state
+    return _stage_work_order(run_dir, run_id, state, stage, pipeline, registry), state
 
 
 def _decorate_work_order(
-    order: dict[str, Any], run_id: str, root: str | Path | None
+    order: dict[str, Any],
+    run_id: str,
+    root: str | Path | None,
+    state: dict[str, Any],
 ) -> dict[str, Any]:
     """Attach budget/reliability context (and recovery hints when blocked).
 
@@ -192,7 +209,6 @@ def _decorate_work_order(
         "customer_criteria_ref": "artifacts/acceptance.md",
     }
     if order.get("action") == "blocked":
-        state = load_state(safe_run_dir(run_id, root))
         budget = load_budget()
         task_id = order.get("task_id")
         if task_id and task_id in state.get("tasks", {}):
@@ -224,7 +240,7 @@ def _decorate_work_order(
 
 def next_action(run_id: str, *, root: str | Path | None = None) -> dict[str, Any]:
     """Return the next work order, validated against its own schema."""
-    order = _next_action(run_id, root=root)
-    order = _decorate_work_order(order, run_id, root)
+    order, state = _next_action(run_id, root=root)
+    order = _decorate_work_order(order, run_id, root, state)
     validate_against_schema(order, "work-order.schema.json", f"work order ({order['action']})")
     return order

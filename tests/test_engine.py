@@ -441,7 +441,7 @@ def test_next_action_validates_its_work_order(monkeypatch, nano_run):
     run, _, _ = nano_run
     monkeypatch.setattr(
         "factory.engine.next._next_action",
-        lambda run_id, root=None: {"action": "produce"},  # noqa: ARG005
+        lambda run_id, root=None: ({"action": "produce"}, {}),  # noqa: ARG005
     )
     with pytest.raises(ConfigError, match="work order"):
         next_action("run-01", root=run.parent)

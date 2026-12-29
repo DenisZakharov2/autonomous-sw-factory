@@ -19,6 +19,7 @@ from ..state import load_state
 from ..verify import verify_run
 
 STAGE_NAME_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
+EVIDENCE_SEQUENCE_RE = re.compile(r"^(?:step|human)-(\d+)-")
 
 
 class EvidenceStore:
@@ -43,7 +44,14 @@ class EvidenceStore:
                 # State и журнал нечитаемы — нумеруем после уже написанных
                 # файлов доказательств, чтобы не стереть существующее.
                 if self.directory.exists():
-                    return len([p for p in self.directory.iterdir() if p.is_file()])
+                    highest = -1
+                    for entry in self.directory.iterdir():
+                        if not entry.is_file():
+                            continue
+                        match = EVIDENCE_SEQUENCE_RE.match(entry.name)
+                        if match:
+                            highest = max(highest, int(match.group(1)))
+                    return highest + 1
                 return 0
 
     def _stage_name(self, order: dict[str, Any]) -> str:

@@ -464,3 +464,29 @@ def test_git_calls_turn_timeouts_into_runtime_failure(tmp_path, monkeypatch):
         workspace.cleanup()
 
     assert calls and all(value == timeout for value in calls)
+
+
+# -- B6-M-07: evidence fallback numbering scans existing step/human names ----
+
+
+def test_evidence_fallback_sequence_does_not_overwrite_existing_files(nano_run):
+    from factory.runtime.evidence import EvidenceStore
+
+    run_dir, _state, _event = nano_run
+    store = EvidenceStore(run_dir)
+    store.directory.mkdir(parents=True, exist_ok=True)
+    old_step = store.directory / "step-0001-s00_intake-01.json"
+    old_step.write_text('{"marker": "old-step"}\n', encoding="utf-8")
+    old_human = store.directory / "human-0001-s00_intake.json"
+    old_human.write_text('{"marker": "old-human"}\n', encoding="utf-8")
+    (store.directory / "unrelated.txt").write_text("x\n", encoding="utf-8")
+    (run_dir / "state.json").write_bytes(b"\xff\xfe broken")
+    (run_dir / "blackbox.jsonl").write_bytes(b"\xff\xfe broken\n")
+
+    order = {"stage": "s00_intake"}
+    step_path = store.write_step(1, order, {"ok": True})
+    assert step_path.name == "step-0002-s00_intake-01.json"
+    assert json.loads(old_step.read_text(encoding="utf-8")) == {"marker": "old-step"}
+    human_path = store.write_human_stop(order, {"ok": True})
+    assert human_path.name == "human-0003-s00_intake.json"
+    assert json.loads(old_human.read_text(encoding="utf-8")) == {"marker": "old-human"}

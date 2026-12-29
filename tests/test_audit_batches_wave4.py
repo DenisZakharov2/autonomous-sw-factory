@@ -11,6 +11,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 TMP_HOME_ENV = "HOME"
 
 
@@ -107,3 +109,18 @@ def test_approval_token_help_warns_about_the_bearer_token():
     assert result.returncode == 0, result.stderr
     assert "bearer" in result.stdout.lower()
     assert "do not log" in result.stdout.lower()
+
+
+# -- B8-L-07: journal export rejects a negative limit -------------------------
+
+
+def test_journal_table_rejects_negative_limit(tmp_path):
+    from factory.ui import export
+
+    run = tmp_path / "run"
+    run.mkdir()
+    with pytest.raises(ValueError, match="non-negative"):
+        export.journal_table(run, limit=-5)
+    assert export.journal_table(run, limit=None) == (export.JOURNAL_FIELDS, [])
+    assert export.journal_table(run, limit=0) == (export.JOURNAL_FIELDS, [])
+    assert export.journal_table(run, limit=10) == (export.JOURNAL_FIELDS, [])

@@ -204,6 +204,8 @@ def journal_table(run_path: Path, limit: int | None = None,
     """
     from .data import _matches  # lazy to avoid a circular import at module load
 
+    if limit is not None and limit < 0:
+        raise ValueError("limit must be non-negative")
     rows = []
     for event in read_events(run_path / "blackbox.jsonl"):
         if filters and not _matches(event, filters):

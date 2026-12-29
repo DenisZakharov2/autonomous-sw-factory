@@ -626,3 +626,44 @@ def test_ui_revision_run_not_found_returns_json_404(ui_served, monkeypatch):
     assert "run vanished" in json.loads(body)["error"]
     status, _body = _http_get(base, "/health")
     assert status == 200
+
+
+# -- B8-M-04: sync_nano_fixture --check skips generated artifacts -------------
+
+
+def _run_sync(monkeypatch, examples: Path, fixture: Path, mode: str) -> int:
+    import sys
+
+    scripts = str(Path(__file__).resolve().parent.parent / "scripts")
+    sys.path.insert(0, scripts)
+    try:
+        import sync_nano_fixture as sync
+    finally:
+        sys.path.pop(0)
+    monkeypatch.setattr(sync, "EXAMPLES", examples)
+    monkeypatch.setattr(sync, "FIXTURE", fixture)
+    monkeypatch.setattr(sys, "argv", ["sync_nano_fixture.py", mode])
+    return sync.main()
+
+
+def test_sync_nano_fixture_check_ignores_differing_generated_artifacts(
+    tmp_path, monkeypatch
+):
+    examples = tmp_path / "examples"
+    fixture = tmp_path / "fixture"
+    examples.mkdir()
+    fixture.mkdir()
+    (examples / "same.txt").write_text("same\n", encoding="utf-8")
+    (fixture / "same.txt").write_text("same\n", encoding="utf-8")
+    for rel in ("metrics.json", "artifacts/verification/s4_build/verification.md"):
+        e_path = examples / rel
+        f_path = fixture / rel
+        e_path.parent.mkdir(parents=True, exist_ok=True)
+        f_path.parent.mkdir(parents=True, exist_ok=True)
+        e_path.write_text('{"value": 1}\n', encoding="utf-8")
+        f_path.write_text('{"value": 2}\n', encoding="utf-8")
+
+    assert _run_sync(monkeypatch, examples, fixture, "--check") == 0
+    assert _run_sync(monkeypatch, examples, fixture, "--fix") == 0
+    (fixture / "same.txt").write_text("changed\n", encoding="utf-8")
+    assert _run_sync(monkeypatch, examples, fixture, "--check") == 1

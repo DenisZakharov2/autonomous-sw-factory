@@ -1,0 +1,85 @@
+"""Audit batches 1-8, wave 4 regressions: low and nit cleanup.
+
+Covers the four grouped cleanup themes from the PR-ready remediation
+checklist: CLI/API boundary validation, exception narrowing and symlink/error
+guards, Cyrillic/English hygiene, dead code and doc drift.
+"""
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+TMP_HOME_ENV = "HOME"
+
+
+def _cli(*args: str, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
+    process_env = dict(os.environ)
+    process_env.update(env or {})
+    return subprocess.run(
+        [sys.executable, "-m", "factory.cli", *args],
+        cwd=Path(__file__).resolve().parent.parent,
+        env=process_env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
+    )
+
+
+# -- B7-L-10 / B7-L-11: --k must be positive at CLI and API boundaries -------
+
+
+def test_index_cli_rejects_non_positive_k(tmp_path):
+    for value in ("0", "-3"):
+        result = _cli(
+            "index", "--query", "factory", "--k", value,
+            env={TMP_HOME_ENV: str(tmp_path)},
+        )
+        assert result.returncode == 1, (value, result.stderr)
+        assert "--k" in result.stderr
+        assert "Traceback" not in result.stderr
+
+
+def test_knowledge_cli_rejects_non_positive_k(tmp_path):
+    index = tmp_path / "index.jsonl"
+    for value in ("0", "-3"):
+        result = _cli(
+            "knowledge", "search", "--query", "factory", "--k", value,
+            "--runs-root", str(tmp_path), "--index-path", str(index),
+        )
+        assert result.returncode == 1, (value, result.stderr)
+        assert "--k" in result.stderr
+        assert "Traceback" not in result.stderr
+    assert not index.exists()
+
+
+def test_retrieve_returns_nothing_for_non_positive_k(tmp_path):
+    from factory import retrieval
+
+    root = tmp_path / "repo"
+    root.mkdir()
+    (root / "note.md").write_text("alpha beta gamma\n", encoding="utf-8")
+    subprocess.run(["git", "init", "-q"], cwd=root, check=True)  # noqa: S607
+    subprocess.run(["git", "add", "note.md"], cwd=root, check=True)  # noqa: S607
+    index_dir = tmp_path / "index"
+    retrieval.build_index(root=root, index_dir=index_dir)
+    assert retrieval.retrieve("alpha", index_dir=index_dir, root=root, k=5)
+    assert retrieval.retrieve("alpha", index_dir=index_dir, root=root, k=0) == []
+    assert retrieval.retrieve("alpha", index_dir=index_dir, root=root, k=-3) == []
+
+
+def test_search_lessons_returns_nothing_for_non_positive_k(tmp_path):
+    from factory.knowledge import search_lessons
+
+    run = tmp_path / "runs" / "run-a"
+    (run / "artifacts").mkdir(parents=True)
+    bullets = "".join(f"- alpha beta item {index}\n" for index in range(5))
+    (run / "artifacts" / "lessons-learned.md").write_text(
+        f"## 1. Что сработало\n\n{bullets}", encoding="utf-8"
+    )
+    index = tmp_path / "index.jsonl"
+    assert search_lessons("alpha", root=tmp_path / "runs", index_path=index, k=5)
+    assert search_lessons("alpha", root=tmp_path / "runs", index_path=index, k=0) == []
+    assert search_lessons("alpha", root=tmp_path / "runs", index_path=index, k=-3) == []

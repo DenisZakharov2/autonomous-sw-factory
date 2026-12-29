@@ -187,6 +187,8 @@ def search_lessons(
     k: int = 5,
 ) -> list[dict[str, Any]]:
     """Top-k lessons matching the query (BM25, same ranking as repo RAG)."""
+    if k <= 0:
+        return []
     target = Path(index_path).expanduser() if index_path is not None else DEFAULT_INDEX_PATH
     base = default_runs_root(root)
     meta = _read_meta(target)

@@ -3,11 +3,14 @@ from __future__ import annotations
 
 import argparse
 
+from ...errors import FactoryError
 from ...retrieval import build_index, retrieve
 
 
 def cmd_index(args: argparse.Namespace) -> int:
     """RAG-индекс репозитория фабрики: перестройка и поиск по чанкам."""
+    if args.k <= 0:
+        raise FactoryError("--k must be a positive integer")
     if args.rebuild:
         info = build_index()
         print(

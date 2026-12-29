@@ -251,6 +251,8 @@ def retrieve(
     root: Path | None = None,
 ) -> list[dict[str, Any]]:
     """Возвращает до k релевантных чанков с путями, строками и скором."""
+    if k <= 0:
+        return []
     target_dir = Path(index_dir) if index_dir is not None else INDEX_DIR
     if not (target_dir / "index.json").is_file():
         # No index yet is a normal state: retrieval is optional context, so

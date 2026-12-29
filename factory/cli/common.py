@@ -3,10 +3,22 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 from pathlib import Path
 
 from ..errors import FactoryError
+
+
+def _require_positive_finite(flag: str, value: float) -> None:
+    """Reject NaN, infinities and non-positive values for numeric CLI flags."""
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, (int, float))
+        or not math.isfinite(value)
+        or value <= 0
+    ):
+        raise FactoryError(f"{flag} must be a finite number greater than 0")
 
 
 def _print_json(data: object) -> None:

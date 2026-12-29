@@ -4,23 +4,28 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
-from ...errors import FactoryError
-from ..common import _build_executor, _print_json, _runs_root, add_executor_arguments
+from ..common import (
+    _build_executor,
+    _print_json,
+    _require_positive_finite,
+    _runs_root,
+    add_executor_arguments,
+)
 
 
 def cmd_eval(args: argparse.Namespace) -> int:
     from ...eval import format_eval_report, run_eval_set
     from ...observability import SpanRecorder
 
-    if getattr(args, "timeout", None) is not None and args.timeout <= 0:
-        raise FactoryError("--timeout must be greater than 0")
+    if getattr(args, "timeout", None) is not None:
+        _require_positive_finite("--timeout", args.timeout)
     for flag, value in (
         ("--budget-tokens", args.budget_tokens),
         ("--budget-minutes", args.budget_minutes),
         ("--budget-usd", args.budget_usd),
     ):
-        if value is not None and value <= 0:
-            raise FactoryError(f"{flag} must be greater than 0")
+        if value is not None:
+            _require_positive_finite(flag, value)
     budget = {
         key: value
         for key, value in (

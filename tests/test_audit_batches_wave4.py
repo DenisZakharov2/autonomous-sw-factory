@@ -181,3 +181,19 @@ def test_ui_download_rejects_unsafe_filename(tmp_path, monkeypatch):
         data.clear_cache()
     assert status == 500
     assert "Content-Disposition" not in headers
+
+
+# -- B8-L-09: Excel sheet titles are validated --------------------------------
+
+
+def test_xlsx_bytes_rejects_invalid_sheet_titles():
+    try:
+        import openpyxl  # noqa: F401
+    except ImportError:  # pragma: no cover - dev extra ships openpyxl
+        pytest.skip("openpyxl is not installed")
+    from factory.ui import export
+
+    assert export.xlsx_bytes({"Лист": (("value",), [{"value": "ok"}])})
+    for bad in ("x" * 32, "a/b", "a\\b", "a?b", "a*b", "a[b", "a]b", "a:b", ""):
+        with pytest.raises(ValueError, match="sheet title"):
+            export.xlsx_bytes({bad: (("value",), [])})

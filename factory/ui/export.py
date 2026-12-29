@@ -250,6 +250,20 @@ def journal_table(run_path: Path, limit: int | None = None,
     return JOURNAL_FIELDS, rows[-limit:] if limit else rows
 
 
+_SHEET_TITLE_FORBIDDEN = set("\\/?*[]:")
+_SHEET_TITLE_MAX = 31
+
+
+def _check_sheet_title(title: str) -> None:
+    """Excel rejects titles over 31 chars or containing \\ / ? * [ ] :."""
+    if (
+        not title
+        or len(title) > _SHEET_TITLE_MAX
+        or any(char in _SHEET_TITLE_FORBIDDEN for char in title)
+    ):
+        raise ValueError(f"invalid Excel sheet title: {title!r}")
+
+
 def _openpyxl() -> tuple[Any, Any]:
     # Lazy on purpose: the CI `build` job installs the sdist with bare pytest,
     # so a module-level import would break every platform there.
@@ -264,6 +278,8 @@ def _openpyxl() -> tuple[Any, Any]:
 
 
 def xlsx_bytes(sheets: dict[str, Table]) -> bytes:
+    for title in sheets:
+        _check_sheet_title(title)
     openpyxl, font = _openpyxl()
     book = openpyxl.Workbook()
     book.remove(book.active)

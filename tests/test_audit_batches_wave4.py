@@ -256,3 +256,57 @@ def test_budget_cli_hides_spend_errors_and_narrows_exceptions(tmp_path, monkeypa
     )
     with pytest.raises(RuntimeError, match="unexpected bug"):
         budget_module.cmd_budget(args)
+
+
+# -- B8-L-02 / B8-L-01 / B8-L-03: reliability probe and tests stamp guards ---
+
+
+def test_tests_stamp_rejects_paths_outside_the_run(tmp_path, monkeypatch):
+    import factory.config as config_module
+    from factory.ui import data
+
+    run = tmp_path / "runs" / "run-01"
+    tests = run / "product" / "tests"
+    tests.mkdir(parents=True)
+    inside = tests / "test_inside.py"
+    inside.write_text("assert True\n", encoding="utf-8")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "test_outside.py").write_text("assert True\n", encoding="utf-8")
+
+    monkeypatch.setattr(
+        config_module,
+        "load_run_artifacts",
+        lambda _run_path: {
+            "artifacts": {
+                "product_tests": {"path": "../outside"},
+                "product_src": {"path": str(outside)},
+            }
+        },
+    )
+    stamp = data._tests_stamp(run)
+    assert stamp == (inside.stat().st_mtime_ns, inside.stat().st_size)
+
+
+def test_tests_stamp_survives_one_unreadable_file(tmp_path, monkeypatch):
+    import factory.config as config_module
+    from factory.ui import data
+
+    run = tmp_path / "run-01"
+    tests = run / "product" / "tests"
+    tests.mkdir(parents=True)
+    good = tests / "test_good.py"
+    good.write_text("assert True\n", encoding="utf-8")
+    bad = tests / "test_bad.py"
+    bad.write_text("assert True\n", encoding="utf-8")
+    monkeypatch.setattr(config_module, "load_run_artifacts", lambda _p: {"artifacts": {}})
+    original_stat = Path.stat
+
+    def stat(self, *args, **kwargs):
+        if self == bad:
+            raise PermissionError("denied")
+        return original_stat(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", stat)
+    stamp = data._tests_stamp(run)
+    assert stamp == (good.stat().st_mtime_ns, good.stat().st_size)

@@ -597,6 +597,20 @@ def _status(run_id: str, run_path: Path) -> dict[str, Any]:
     return _cached(f"status:{run_path}", _stamp(run_path / "state.json"), produce)
 
 
+def _has_symlink_component(path: Path, base: Path) -> bool:
+    """True when a component below ``base`` (or the path itself) is a symlink."""
+    try:
+        relative = path.relative_to(base)
+    except ValueError:
+        return True
+    current = base
+    for part in relative.parts:
+        current = current / part
+        if current.is_symlink():
+            return True
+    return False
+
+
 def _tests_stamp(run_path: Path) -> tuple[int, int] | None:  # noqa: C901
     from ..config import load_run_artifacts
     from ..runtime.staging import IGNORED_DIR_NAMES, IGNORED_FILE_SUFFIXES
@@ -605,36 +619,56 @@ def _tests_stamp(run_path: Path) -> tuple[int, int] | None:  # noqa: C901
         artifacts = load_run_artifacts(run_path).get("artifacts") or {}
     except (OSError, FactoryError):
         return None
+    run_resolved = run_path.resolve()
+
+    def accept(candidate: Path) -> Path | None:
+        if candidate.is_symlink() or not candidate.is_dir():
+            return None
+        if _has_symlink_component(candidate, run_path):
+            return None
+        try:
+            resolved = candidate.resolve()
+        except OSError:
+            return None
+        if not resolved.is_relative_to(run_resolved):
+            return None
+        return resolved
+
     roots: list[Path] = []
     for key in ("product_tests", "product_src"):
         raw = str((artifacts.get(key) or {}).get("path") or "").rstrip("/")
         if raw and "{" not in raw:
-            candidate = run_path / raw
-            if candidate.is_symlink() or not candidate.is_dir():
-                continue
-            if candidate not in roots:
+            candidate = accept(run_path / raw)
+            if candidate is not None and candidate not in roots:
                 roots.append(candidate)
     if not roots:
-        fallback = run_path / "product" / "tests"
-        if not fallback.is_symlink() and fallback.is_dir():
+        fallback = accept(run_path / "product" / "tests")
+        if fallback is not None:
             roots.append(fallback)
     newest = 0
     size = 0
-    try:
-        for root in roots:
+    for root in roots:
+        try:
             for path in root.rglob("*"):
-                if path.is_symlink():
+                try:
+                    if path.is_symlink():
+                        continue
+                    relative = path.relative_to(root)
+                    if any(part in IGNORED_DIR_NAMES for part in relative.parts):
+                        continue
+                    if path.suffix in IGNORED_FILE_SUFFIXES or not path.is_file():
+                        continue
+                    if _has_symlink_component(path, root):
+                        continue
+                    if not path.resolve().is_relative_to(root):
+                        continue
+                    stamp = path.stat()
+                except OSError:
                     continue
-                relative = path.relative_to(root)
-                if any(part in IGNORED_DIR_NAMES for part in relative.parts):
-                    continue
-                if path.suffix in IGNORED_FILE_SUFFIXES or not path.is_file():
-                    continue
-                stamp = path.stat()
                 newest = max(newest, stamp.st_mtime_ns)
                 size += stamp.st_size
-    except OSError:
-        return None
+        except OSError:
+            continue
     return (newest, size)
 
 
@@ -1157,7 +1191,7 @@ def _reliability(run_path: Path) -> dict[str, Any]:
                 "budget_summary": budget_block(run_path.name, root=run_path.parent),
                 "reliability_error": None,
             }
-        except Exception as exc:
+        except (FactoryError, OSError, ValueError) as exc:
             return {
                 "reliability": None,
                 "budget_summary": None,

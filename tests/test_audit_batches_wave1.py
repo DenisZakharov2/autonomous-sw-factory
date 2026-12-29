@@ -171,6 +171,34 @@ def test_lock_call_sites_map_windows_failures_to_their_error(tmp_path, monkeypat
         pass
 
 
+# -- B3-08: load_run_artifacts must not silently fall back on a broken state -
+
+
+def test_b3_08_corrupt_or_symlinked_state_is_not_silently_ignored(tmp_path):
+    from factory.config import ConfigError, load_artifacts, load_run_artifacts
+
+    real_state = tmp_path / "real_state.json"
+    real_state.write_text('{"schema_version": "1.0.0", "mode": "brownfield"}', encoding="utf-8")
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    state_file = run_dir / "state.json"
+    state_file.symlink_to(real_state)
+    with pytest.raises(ConfigError, match="symlink"):
+        load_run_artifacts(run_dir)
+
+    state_file.unlink()
+    state_file.write_bytes(b"\xff\xfe broken")
+    with pytest.raises(ConfigError, match="cannot read run state"):
+        load_run_artifacts(run_dir)
+
+    state_file.write_text("{not json", encoding="utf-8")
+    with pytest.raises(ConfigError, match="invalid JSON"):
+        load_run_artifacts(run_dir)
+
+    state_file.unlink()
+    assert load_run_artifacts(run_dir) == load_artifacts()
+
+
 # -- ENG-2A-09: approval-token run_id delimiter validation -------------------
 
 

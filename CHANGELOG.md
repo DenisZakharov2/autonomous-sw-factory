@@ -4,6 +4,82 @@ All notable changes are recorded here. From `1.0.0` the project follows Semantic
 
 ---
 
+## [1.3.4] — 2026-12-28
+
+Закрытие полного code review `autonomous-sw-factory` v1.3.3 (батчи 1–5, 48 находок), выполнено волнами 1–5; регрессионные тесты — `tests/test_audit_v133.py` (волна 1) и `tests/test_audit_wave2.py` … `tests/test_audit_wave5.py`.
+
+### Волна 1 — безопасность, sandbox, привилегии и карантин
+- `ISO-01`: `root_helper` сверяет все четыре поля `Uid:` в `/proc/<pid>/status`, сбрасывает euid/egid перед `killpg`, перепроверяет pid из pidfd перед `SIGTERM`.
+- `SBX-01`: `runtime/agent/out` заменяется tmpfs с `remount-ro`; удалён мёртвый `staged_map.values()`.
+- `SBX-02`: маскируются `HERMES_HOME`, `HERMES_CONFIG_PATH` (и соседний `.env`), `OPENCODE_CONFIG`, `FACTORY_POLICIES_FILE`, `FACTORY_PLUGINS_DIR`; переопределённые пути внутри `SYSTEM_ROOTS`; симлинки `SECRET_HOME_DIRS` маскируются вместе с resolved-целью.
+- `GRD-01`: `guard.py` фиксирует симлинки в защищённых каталогах и `rglob`-выдаче; `constraints.md` добавлен в `PROTECTED_FILES`, `backups/` защищён вне `s_in`.
+- `QRN-01`: `parse_report`/`decide` отклоняют `NaN`/`Infinity`, проверяют типы, `is_complete is True`, `math.isfinite(coverage_percent)`, allowlist статусов анализаторов; `human:`-аппрув на `AUTO_ALLOW` без HMAC запрещён; `load_lock()` отклоняет симлинк; `..` проверяется до `abspath`, цепочка симлинков — от `lock_root`.
+- `PRX-01`: `allow_http_loopback` больше не обходит allowlist.
+- `PRX-02`: `Expect: 100-continue` получает 417; IPv6 `Host` в скобках; убран навязанный `/v1` в opencode-конфиге; повторный `start()` запрещён; `UnicodeDecodeError` при чтении `.env`/конфигов.
+- `ISO-02`: симлинки целевых каталогов отклоняются, `setfacl -P`, `verification/` не получает `rwX` до отзыва, ACL прогона отзываются в `finally`, `helper_installed()` проверяет `lstat`, uid и права.
+- `ISO-03`: `ensure-user` под `PKEXEC_UID` ограничен; унаследованные FD закрываются перед `execvpe`; pid-файл удаляется при ошибке до exec; сверяются все uid/gid.
+
+### Волна 2 — инварианты движка, верификация, состояние и персистентность
+- `VER-01`: `producer_seq` инвалидируется на `ARTIFACT_RERECORD`, `VETO`, `STAGE_RESET`, `TASK_RESET`, `REWORK`, отклоняющем `GATE_DECISION` и `rework_scope`; `_latest_judgement()` согласован с `verification_policy_errors()`; `verdicts` сбрасываются на `ARTIFACT_SUBMIT`/`ARTIFACT_RERECORD`; пустой `decision_event["artifacts"]` при проверенных артефактах отклоняется.
+- `STA-01`: `claim_task()` принимает только `pending`; stage-status проверяется в claim/submit/accept/reject и `import_plan()`; `VERIFIER` не может владеть задачей; `validate_artifact_paths()` — allowlist продуктовых артефактов.
+- `ART-01`: полные цепочки симлинков от якоря в `resolve_recorded_path()`/`artifact_path()`; `sha256_dir()` fail-closed на симлинках; пересчёт хэша каталога при rerecord файла внутри него и `_prepare_plan()` для `plan.md`.
+- `JRN-01`: пустой store чекпоинтов — ошибка; `verify_chain()` проверяет симлинки, `INIT`-событие, `run_id` и семантику `RISK_ACCEPTANCE`; JTI тратится до записи VERIFY; state сохраняется в accept/reject.
+- `POL-01`: отсутствующий `FACTORY_POLICIES_FILE`, `FACTORY_OPERATOR_CONFIG` или явный `path` — `ConfigError`.
+- `PLG-01`: роли плагинов ограничены `stage_roles`; пустые `modes` с непустыми `stages` отклоняются; `plugins_fingerprint()` включает путь, симлинки и `(size, mtime_ns, dev, ino)`.
+- `TRC-01`: ссылки на тесты только внутри `_code_roots` без симлинков; control-plane и `artifacts/*` отклоняются.
+- `GAT-01`: `_binding_errors()` для со-аппруверов; `human_spec_approved`/`restore_drill_passed` сбрасываются в rework; `veto()` согласован с `gate_reject()`; `artifact_integrity_errors()` очищает `approved`/`task_done`.
+- `BKP-01`: `TarError`/`EOFError`/`zlib.error`/`UnicodeDecodeError` → `RunError`; фактический лимит распакованных байт; валидация `state.schema.json` и `run_id`; symlink-проверки под `.init-lock`; `O_NOFOLLOW` и `st_nlink == 1`.
+- `ART-02`: fenced-блоки маскируются перед разбором заголовков и вердиктов; `api_contract` читается из registry; общий `_trace_link_errors()`; `(OSError, UnicodeDecodeError)` в ошибках валидации.
+- `PTH-01`: `..` отклоняется до `abspath` в `write_bytes_nofollow()`; Windows-ветка `is_symlink()`/`fsync()`; проверка `run_copy.is_symlink()`; устойчивость `checkpoint.py` к не-UTF-8; укреплён `HELPER_PATH` и разбор `getfacl` в `verify/core.py`.
+- `CFG-01`/`CFG-02`: канонизация путей перед проверкой коллизий; ключи `credential_proxy.keys`/`auth_headers` в нижнем регистре; `UnicodeDecodeError` в YAML/JSON; проверка `state_file.is_symlink()`.
+- `MCP-01`: `..` в `_runs_root()`; строгий UTF-8 → JSON-RPC `-32700`; off-by-one в лимите строки.
+- `TRC-02`: пустой символ после `::` отклоняется; без regex-фолбэка при `SyntaxError`; пустая таблица `acceptance.md` — fail; Rust lifetimes в `_strip_c_comments()`.
+
+### Волна 3 — рантайм, staging, worktree, replay и адаптеры
+- `STG-01`: лимиты `MAX_PROMOTE_FILES`/`MAX_PROMOTE_BYTES` внутри `_tree_files()`; `prepare()` требует `S_ISREG` и `st_nlink == 1`; `promote()` читает `previous` через `_read_regular()`.
+- `RPL-01`: `deleted` проходит `_refuse_protected()`; `runtime`-пути отклоняются; ключ кэша `_snapshot()` включает `(mtime_ns, size, dev, ino)`.
+- `LOOP-01`: `backups/` доступен на запись и в `pending_paths` на `s_in` только для не-верификационных ордеров.
+- `WT-01`: `merge_checks()` не считает `(worktree / entry).is_dir()`; `apply_merge()` читает через `_read_regular()` и откатывается через `rollback()` при ошибке.
+- `HV-01`: no-op флаги pytest/go/cargo/jest/vitest; разбор коротких бандлов не путает значения опций с запрещёнными `-c`/`-h`/`-o`.
+- `HV-02`: `_product_has_files()` проверяет цепочку симлинков; вывод процесса читается потоково с лимитом `OUTPUT_LIMIT`.
+- `ADP-01`: удаление устаревшего `usage-*.json`; лимит размера, `parse_constant`, `isinstance(dict)`, `isfinite`; pid-файл удаляется только после выхода или успешной остановки.
+- `LOOP-02`: `budget_violation()` до `prepare_staging()`; `allowed_paths` в `before_parallel.drift()`; ошибки движка оборачиваются, `loop_span` закрывается в `finally`.
+- `WT-02`: `SKIP_ANYWHERE` синхронизирован со `staging.IGNORED_DIR_NAMES`, `backups` в `SKIP_TOP_LEVEL`; `cleanup()`; `git status -z`; usage при исключении; параллельные задачи отключены под `ReplayExecutor`.
+- `STG-02`: chmod-aware удаление после `reject_symlink_chain()`; симлинк-подкаталоги отклоняются; дедуп вложенных путей в `build_plan()`.
+
+### Волна 4 — веб-UI, GitHub-импорт, eval, надёжность и RAG
+- `UI-01`: разводка кнопок по видам (`#btn-compare` на runs, `#c-pause`/`#c-back` на compare), `#btn-chain` восстанавливается в `finally`, переключение `#ts-bucket` перезапрашивает timeseries.
+- `UI-02`: журнал читается через `O_NOFOLLOW`; `_tests_stamp()` пропускает симлинки и игнорируемые каталоги и входит в `revision()`; ASCII-проверка в CSV; защита от не-dict и `UnicodeDecodeError`; лимиты перед `difflib`.
+- `GHI-01`: требуется `restore_drill_passed is True`, валидные stage/status, `VERIFIER` исключён; regex для `repo`; `TimeoutExpired` → `RunError`; `validate_task_id()`, symlink-проверка `meta.json`, `UnicodeDecodeError`.
+- `EVL-01`: слияние `baseline.json` при `--case` + `--update-baseline`; отказ от `..`/абсолютных путей/симлинков в seed; лимит распакованных байт; без устаревшего `human_gate`; `safe_write_text()` для `constraints.md`.
+- `REL-01`: `artifact_integrity_errors`, `verify_checkpoint`, проверки `s15_quarantine`/`s2_architecture`; валидация существующих файлов при отсутствии других; `exit_code == 0`; `FAIL` при `spent > cap`.
+- `UI-03`: `rejected` убран из `blocked`; `_tail_lines()`; `httpd.stopping` на `KeyboardInterrupt`; security-заголовки SSE; `_cell()`; `compareSelected`, `drawerReqId`, полярность `deltaBadge()`.
+- `RAG-01`: отпечаток `lessons-learned.md` в `.meta.json`; маскировка fenced-блоков, симлинки и `UnicodeDecodeError` в `knowledge.py`; пропуск симлинков и точные диапазоны строк в `_chunk_text()`.
+- `OPS-01`: `factory-checkpoints:ro` и healthcheck у `factory-ui`; `read_only` и ключи журнала/бэкапа у `factory`; `node --check` в CI; GitHub Actions запинены по commit SHA.
+
+### Волна 5 — низкий уровень и гигиена кода
+- `PLG-02`: `resolve_role_card()` не глотает `ConfigError` битого плагина.
+- `POL-02`: `required_sections` на артефакте с `directory: true` — ошибка конфигурации.
+- `PIN-01`/`ART-03`/`EVL-02`: фильтр `__pycache__` переведён на `relative_to(root).parts` (pinning, plugins, trace, artifacts, eval, quarantine; тот же дефект — compare, reliability, runtime/fake, runtime/replay, runtime/submit); `eval.load_case()` ловит не-UTF-8 `idea.md`.
+- `HV-03`: assert разделителя `--` в `_sandboxed()`.
+- `QRN-02`: special files в `hash_skill_dir()`; дубли name/path в `verify_lock()`; `purge_quarantined_skill()` снимает read-only и возвращает фактический результат.
+- `SBX-03`: `reject_symlink_chain()` для `read_only` и `staged` путей.
+- `ISO-04`: удаление временного каталога при устаревшем helper; ACL `u:<user>:r-x` на `/run/factory-executor` вместо chown на группу.
+- `PRM-01`/`BRG-01`/`LOOP-03`: `UnicodeDecodeError` в `prompt.py`; `safe_write_text()` в replay; пять `c_long` в `prctl` и проверка `getppid()`; удалён мёртвый `add_spec()`; `--model` в opencode prompt-режиме.
+- `SUB-02`: `task_for_path()` предпочитает активную задачу владельца-роли.
+- `ST-02`: `_allowed_paths()` не расширяет файловую запись с суффиксом до каталога.
+- `COR-01`: `_import_plan_state()` валидирует `task_id`.
+- `JRN-02`: `..` отклоняется до `abspath`; не-UTF-8 и `NaN`/`Infinity` в `read_events()`.
+- `UI-04`: `recovery_success_rate` в сравнении метрик; пауза закрывает SSE; без `revokeObjectURL` для HTTP-ссылок.
+- `RAG-02`: `retrieve()` возвращает `[]` при отсутствии `index.json`.
+
+### Проверено
+
+- `ruff check factory/ tests/ scripts/`, `mypy`, `node --check factory/ui/static/app.js`, `scripts/check_text_hygiene.py`, `scripts/sync_nano_fixture.py --check` — чисто.
+- Полный локальный `pytest` — 1317 passed, 4 skipped (1321 collected), exit 0; CI на `main` (волны 1–5) — зелёный, 13/13 job'ов.
+
+---
+
 ## [1.3.3] — 2026-12-28
 
 Пост-аудит исправления поверх v1.3.2 (`POST-01`..`POST-04`); регрессионные тесты — `tests/test_audit_v131.py` (36 тестов).

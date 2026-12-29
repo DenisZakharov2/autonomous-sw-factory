@@ -284,3 +284,15 @@ def safe_write_text(path: Path, text: str) -> None:
     Uses write_bytes_nofollow for consistent symlink protection.
     """
     write_bytes_nofollow(path, text.encode("utf-8"), append=False)
+
+
+def _read_utf8(path: Path) -> tuple[str | None, OSError | UnicodeDecodeError | None]:
+    """Read a UTF-8 text file, returning ``(text, None)`` or ``(None, error)``.
+
+    Callers decide whether a read failure is a hard error or a miss: the
+    helper never raises for an unreadable path or invalid UTF-8.
+    """
+    try:
+        return Path(path).read_text(encoding="utf-8"), None
+    except (OSError, UnicodeDecodeError) as exc:
+        return None, exc

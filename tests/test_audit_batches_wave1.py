@@ -282,6 +282,33 @@ def test_b5_01_load_case_maps_idea_read_errors_to_config(tmp_path, monkeypatch):
         load_case(case_dir)
 
 
+# -- B5-02: seed tar members: negative size and duplicate names -------------
+
+
+def test_b5_02_seed_member_errors_rejects_negative_size_and_duplicates(tmp_path):
+    import io
+    import tarfile
+
+    from factory.eval import _seed_member_errors
+
+    seed = {"archive": tmp_path / "seed.tar.gz", "manifest": {}}
+    duplicate = tmp_path / "dup.tar.gz"
+    with tarfile.open(duplicate, "w:gz") as tar:
+        for name, payload in (("./same.txt", b"a\n"), ("same.txt", b"b\n")):
+            info = tarfile.TarInfo(name)
+            info.size = len(payload)
+            tar.addfile(info, io.BytesIO(payload))
+    with tarfile.open(duplicate, "r:gz") as tar:
+        errors = _seed_member_errors(tar.getmembers(), seed)
+    assert any("duplicate" in error for error in errors), errors
+
+    negative = tarfile.TarInfo("neg.txt")
+    negative.type = tarfile.REGTYPE
+    negative.size = -1
+    errors = _seed_member_errors([negative], seed)
+    assert any("negative size" in error for error in errors), errors
+
+
 # -- ENG-2A-09: approval-token run_id delimiter validation -------------------
 
 

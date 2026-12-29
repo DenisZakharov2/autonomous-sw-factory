@@ -149,7 +149,9 @@ def _case_seed(case_dir: Path) -> dict[str, Any] | None:
     return {"dir": seed_dir, "manifest": manifest, "archive": archive}
 
 
-def _seed_member_errors(members: list[tarfile.TarInfo], seed: dict[str, Any]) -> list[str]:
+def _seed_member_errors(  # noqa: C901
+    members: list[tarfile.TarInfo], seed: dict[str, Any]
+) -> list[str]:
     errors: list[str] = []
     if not members:
         return [f"seed archive is empty: {seed['archive']}"]
@@ -165,8 +167,16 @@ def _seed_member_errors(members: list[tarfile.TarInfo], seed: dict[str, Any]) ->
     names = {_normalised_member(member.name).as_posix() for member in members}
     if seed["manifest"].get("require_git") and ".git/HEAD" not in names:
         errors.append("seed archive has no .git/HEAD, so the restore drill has no history")
+    seen_names: set[str] = set()
     for member in members:
         path = _normalised_member(member.name)
+        normalized_name = path.as_posix()
+        if member.size < 0:
+            errors.append(f"seed archive member has a negative size: {member.name}")
+        if normalized_name in seen_names:
+            errors.append(f"seed archive has a duplicate member: {member.name}")
+        else:
+            seen_names.add(normalized_name)
         if "\\" in member.name:
             errors.append(f"seed archive member uses a backslash: {member.name}")
         if path.is_absolute() or ".." in path.parts:

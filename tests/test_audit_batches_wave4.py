@@ -124,3 +124,60 @@ def test_journal_table_rejects_negative_limit(tmp_path):
     assert export.journal_table(run, limit=None) == (export.JOURNAL_FIELDS, [])
     assert export.journal_table(run, limit=0) == (export.JOURNAL_FIELDS, [])
     assert export.journal_table(run, limit=10) == (export.JOURNAL_FIELDS, [])
+
+
+# -- B8-L-08 / B8-L-11: export filenames and Content-Disposition -------------
+
+
+def test_export_filenames_reject_injection():
+    from factory.ui import export
+
+    for bad in ('run"01', "run\r\nX-Injected: 1", "run/01", "run\\01", "..", "run..01"):
+        with pytest.raises(ValueError):
+            export.csv_filename("journal", bad)
+        with pytest.raises(ValueError):
+            export.xlsx_filename(bad)
+    with pytest.raises(ValueError):
+        export.csv_filename('jour"nal')
+    with pytest.raises(ValueError):
+        export.content_disposition('file"\r\nX: y')
+    assert export.content_disposition("run-01-journal-20261229.csv") == (
+        'attachment; filename="run-01-journal-20261229.csv"'
+    )
+
+
+def test_ui_download_rejects_unsafe_filename(tmp_path, monkeypatch):
+    import threading
+    import urllib.error
+    import urllib.request
+
+    from factory.engine import init_run
+    from factory.ui import data, export
+    from factory.ui.server import make_server
+
+    init_run("run-01", "nano", root=tmp_path)
+    data.clear_cache()
+    monkeypatch.setattr(
+        export, "csv_filename", lambda *_args, **_kwargs: 'bad"\r\nX-Injected: 1'
+    )
+    httpd = make_server(runs_dir=tmp_path, port=0)
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    try:
+        url = (
+            f"http://127.0.0.1:{httpd.server_address[1]}"
+            "/api/runs/run-01/export/journal.csv"
+        )
+        try:
+            with urllib.request.urlopen(url, timeout=30) as response:  # noqa: S310
+                status = response.status
+                headers = dict(response.headers)
+        except urllib.error.HTTPError as exc:
+            status = exc.code
+            headers = dict(exc.headers)
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+        data.clear_cache()
+    assert status == 500
+    assert "Content-Disposition" not in headers

@@ -762,12 +762,19 @@ class DashboardHandler(BaseHTTPRequestHandler):
         filename: str,
         content_type: str = "text/csv; charset=utf-8",
     ) -> None:
+        try:
+            disposition = export.content_disposition(filename)
+        except ValueError:
+            return self._json(
+                HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "invalid download filename"}
+            )
         self._send(
             HTTPStatus.OK,
             body,
             content_type=content_type,
-            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+            headers={"Content-Disposition": disposition},
         )
+        return None
 
     def _export_runs(self) -> None:
         try:

@@ -135,12 +135,32 @@ def csv_bytes(fields: Sequence[str], rows: Iterable[dict[str, Any]]) -> bytes:
     return ("\ufeff" + buffer.getvalue()).encode("utf-8")
 
 
+_FILENAME_FORBIDDEN = ('"', "\r", "\n", "/", "\\")
+
+
+def _check_filename_part(value: str, label: str) -> str:
+    if any(char in value for char in _FILENAME_FORBIDDEN) or ".." in value:
+        raise ValueError(f"{label} contains characters unsafe for a download filename")
+    return value
+
+
+def content_disposition(filename: str) -> str:
+    """Validate a download filename and build a safe Content-Disposition value."""
+    _check_filename_part(filename, "filename")
+    return f'attachment; filename="{filename}"'
+
+
 def csv_filename(dataset: str, run_id: str | None = None) -> str:
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d")
-    return f"{run_id}-{dataset}-{stamp}.csv" if run_id else f"{dataset}-{stamp}.csv"
+    _check_filename_part(dataset, "dataset")
+    if run_id:
+        _check_filename_part(run_id, "run_id")
+        return f"{run_id}-{dataset}-{stamp}.csv"
+    return f"{dataset}-{stamp}.csv"
 
 
 def xlsx_filename(run_id: str) -> str:
+    _check_filename_part(run_id, "run_id")
     return f"{run_id}-{datetime.now(timezone.utc).strftime('%Y%m%d')}.xlsx"
 
 

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 
 from ...config import load_pipeline
 from ...engine import init_run
@@ -102,22 +103,15 @@ def cmd_run(args: argparse.Namespace) -> int:  # noqa: C901
                 mode_budget[key] = value
         budget = mode_budget
     executor_user = getattr(args, "executor_user", None)
+    scope: contextlib.AbstractContextManager[None]
     if executor_user:
         from ...runtime.isolation import executor_user_scope
         from ...runtime.sandbox import sandbox_env
 
-        with executor_user_scope(executor_user, args.run_id, run_dir, sandbox_env()):
-            result = run_loop(
-                args.run_id,
-                executor,
-                max_steps=args.max_steps,
-                root=root,
-                budget=budget,
-                parallel_tasks=args.parallel_tasks,
-                progress=progress,
-                span_recorder=span_recorder,
-            )
+        scope = executor_user_scope(executor_user, args.run_id, run_dir, sandbox_env())
     else:
+        scope = contextlib.nullcontext()
+    with scope:
         result = run_loop(
             args.run_id,
             executor,

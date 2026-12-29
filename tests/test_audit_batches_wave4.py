@@ -469,3 +469,58 @@ def test_english_modules_contain_no_russian_prose():
             if not (name == "factory/retrieval.py" and 'r"[a-zа-яё0-9_]+"' in line)
         ]
         assert hits == [], (name, hits)
+
+
+# -- B7-N-02: run command shares one run_loop call through nullcontext --------
+
+
+def test_run_command_enters_executor_user_scope(tmp_path, monkeypatch):
+    from contextlib import contextmanager
+    from types import SimpleNamespace
+
+    import factory.runtime.loop as loop_module
+    from factory.cli import build_parser
+    from factory.cli.commands import run as run_module
+    from factory.engine import init_run
+
+    init_run("run-01", "nano", root=tmp_path)
+    calls: list[tuple] = []
+
+    @contextmanager
+    def fake_scope(user, run_id, run_dir, env):
+        calls.append(("enter", user, run_id, run_dir))
+        try:
+            yield
+        finally:
+            calls.append(("exit",))
+
+    def fake_run_loop(*_args, **_kwargs):
+        calls.append(("loop",))
+        return SimpleNamespace(
+            run_id="run-01",
+            status="ok",
+            code=0,
+            steps=0,
+            stage="s_in",
+            message="",
+            usage={},
+            evidence_path=None,
+        )
+
+    def fake_sandbox_env():
+        return {}
+
+    import factory.runtime.isolation as isolation_module
+    import factory.runtime.sandbox as sandbox_module
+
+    monkeypatch.setattr(isolation_module, "executor_user_scope", fake_scope)
+    monkeypatch.setattr(sandbox_module, "sandbox_env", fake_sandbox_env)
+    monkeypatch.setattr(loop_module, "run_loop", fake_run_loop)
+    args = build_parser().parse_args([
+        "run", "--run-id", "run-01", "--executor", "fake",
+        "--executor-user", "factory-executor", "--runs-root", str(tmp_path),
+        "--json",
+    ])
+    assert run_module.cmd_run(args) == 0
+    assert [call[0] for call in calls] == ["enter", "loop", "exit"]
+    assert calls[0][1] == "factory-executor"

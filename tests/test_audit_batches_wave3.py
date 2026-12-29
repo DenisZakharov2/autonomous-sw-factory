@@ -368,3 +368,63 @@ def test_stale_fail_report_cannot_reject_changed_task_bytes(task_run):
     event = task_reject("run-01", "TASK-001", "still no tests", root=run.parent)
     assert event["event_type"] == "REWORK"
     assert load_state(run)["tasks"]["TASK-001"]["status"] == "pending"
+
+
+# -- B3-35: sign_run keeps checkpoint.json inside the store lock -------------
+
+
+def test_concurrent_sign_run_keeps_run_copy_in_sync_with_the_store(
+    tmp_path, monkeypatch
+):
+    import factory.checkpoint as checkpoint_mod
+    from factory.checkpoint import checkpoint_state, sign_run
+    from factory.engine import init_run
+
+    runs = tmp_path / "runs"
+    runs.mkdir()
+    run_dir, _, _ = init_run("run-01", "nano", root=runs)
+    key_file = tmp_path / "journal.key"
+    key_file.write_bytes(bytes(range(32)).hex().encode("ascii"))
+    store = tmp_path / "checkpoints"
+    expected_store = checkpoint_mod.store_path(run_dir.name, store)
+    expected_copy = run_dir.resolve() / checkpoint_mod.RUN_COPY
+
+    original = checkpoint_mod._write_atomic
+    a_store_written = threading.Event()
+    b_done = threading.Event()
+
+    def delayed(path, data, mode):
+        if path == expected_copy and threading.current_thread().name == "sign-A":
+            b_done.wait(timeout=2.0)
+        result = original(path, data, mode)
+        if path == expected_store and threading.current_thread().name == "sign-A":
+            a_store_written.set()
+        return result
+
+    monkeypatch.setattr(checkpoint_mod, "_write_atomic", delayed)
+    errors: list[BaseException] = []
+
+    def sign(name: str) -> None:
+        try:
+            sign_run(run_dir, key_file=key_file, store=store)
+        except BaseException as exc:  # noqa: BLE001 - collected for the assertion
+            errors.append(exc)
+        finally:
+            if name == "B":
+                b_done.set()
+
+    first = threading.Thread(target=sign, args=("A",), name="sign-A", daemon=True)
+    first.start()
+    assert a_store_written.wait(timeout=5)
+    second = threading.Thread(target=sign, args=("B",), name="sign-B", daemon=True)
+    second.start()
+    first.join(timeout=15)
+    second.join(timeout=15)
+    assert not errors, errors
+    assert not first.is_alive() and not second.is_alive()
+
+    state = checkpoint_state(run_dir, store)
+    assert state["status"] == "signed"
+    assert not state.get("run_copy_edited")
+    document = json.loads(expected_copy.read_text(encoding="utf-8"))
+    assert len(document["checkpoints"]) == 2

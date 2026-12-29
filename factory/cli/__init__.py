@@ -31,6 +31,7 @@ from .commands.metrics import cmd_metrics
 from .commands.models import cmd_models
 from .commands.next import cmd_next
 from .commands.quarantine import cmd_quarantine
+from .commands.quickstart import cmd_quickstart
 from .commands.reliability import cmd_reliability
 from .commands.restore import cmd_restore
 from .commands.run import cmd_run
@@ -74,6 +75,7 @@ __all__ = [
     "cmd_models",
     "cmd_next",
     "cmd_quarantine",
+    "cmd_quickstart",
     "cmd_reliability",
     "cmd_restore",
     "cmd_run",

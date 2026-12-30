@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from .config import load_budget, load_json, load_pipeline, validate_against_schema
-from .errors import RunError
+from .errors import ConfigError, RunError
 from .journal import utc_now
 from .paths import validate_task_id, write_bytes_nofollow
 
@@ -64,35 +64,33 @@ def validate_artifact_paths(
 ) -> dict[str, str]:
     if not artifact_paths:
         return {}
-    import posixpath
+    from .config import (
+        REMAPPABLE_PRODUCT_ARTIFACTS,
+        _validate_artifact_path_override,
+        load_artifacts,
+    )
 
-    from .artifacts import unsafe_producer_path
-    from .config import load_artifacts
-
-    allowed = {"product_src", "product_tests", "product_docs", "product_readme"}
+    if not isinstance(artifact_paths, dict):
+        raise RunError("artifact_paths must be a mapping")
     known = load_artifacts()["artifacts"]
     cleaned: dict[str, str] = {}
     for key, raw in artifact_paths.items():
         artifact_id = str(key).strip()
-        if artifact_id not in allowed or artifact_id not in known:
+        if artifact_id not in REMAPPABLE_PRODUCT_ARTIFACTS or artifact_id not in known:
             raise RunError(
                 f"artifact_paths may only remap product artifacts "
-                f"{sorted(allowed)}; got {artifact_id!r}"
+                f"{sorted(REMAPPABLE_PRODUCT_ARTIFACTS)}; got {artifact_id!r}"
             )
-        value = str(raw).strip()
-        if not value:
-            raise RunError(f"artifact_paths[{artifact_id!r}] must not be empty")
-        if ".." in Path(value).parts:
-            raise RunError(
-                f"artifact_paths[{artifact_id!r}]={value!r} is invalid: path escapes the run"
+        try:
+            cleaned[artifact_id] = _validate_artifact_path_override(
+                f"artifact_paths[{artifact_id!r}]", raw
             )
-        normalized = posixpath.normpath(value)
-        reason = unsafe_producer_path(normalized)
-        if reason is not None:
-            raise RunError(
-                f"artifact_paths[{artifact_id!r}]={value!r} is invalid: {reason}"
-            )
-        cleaned[artifact_id] = normalized
+        except ConfigError as exc:
+            raise RunError(str(exc)) from exc
+    try:
+        load_artifacts(artifact_paths=cleaned)
+    except ConfigError as exc:
+        raise RunError(str(exc)) from exc
     return cleaned
 
 
@@ -176,6 +174,8 @@ def state_path(run_dir: Path) -> Path:
 
 def load_state(run_dir: Path) -> dict[str, Any]:
     path = state_path(run_dir)
+    if path.is_symlink():
+        raise RunError(f"run state must not be a symlink: {path}")
     if not path.exists():
         raise RunError(f"run state not found: {path}")
     # state.json is the journal anchor and changes on every mutation; reading
@@ -302,12 +302,19 @@ def claim_task(state: dict[str, Any], task_id: str, owner: str) -> dict[str, Any
 
 
 def _resolve_under(run_dir: Path, raw: str) -> Path:
+    if not isinstance(raw, str):
+        raise RunError(f"path must be a string: {raw!r}")
+    if "\x00" in raw:
+        raise RunError(f"path contains a NUL byte: {raw!r}")
+    candidate_path = Path(raw)
+    if ".." in candidate_path.parts:
+        raise RunError(f"path must not contain '..': {raw}")
     run_root = run_dir.resolve()
-    candidate = Path(raw)
+    candidate = candidate_path
     if not candidate.is_absolute():
         candidate = run_root / candidate
     lexical = Path(os.path.normpath(str(candidate)))
-    if lexical != run_root and run_root not in lexical.parents:
+    if lexical == run_root or run_root not in lexical.parents:
         raise RunError(f"path escapes {run_root}: {raw}")
     from .runtime.base import RuntimeFailure
     from .runtime.staging import reject_symlink_chain
@@ -317,7 +324,7 @@ def _resolve_under(run_dir: Path, raw: str) -> Path:
     except RuntimeFailure as exc:
         raise RunError(str(exc)) from exc
     resolved = lexical.resolve()
-    if resolved != run_root and run_root not in resolved.parents:
+    if resolved == run_root or run_root not in resolved.parents:
         raise RunError(f"path escapes {run_root}: {raw}")
     return resolved
 
@@ -371,8 +378,17 @@ def submit_task(
     if task["status"] != "in_progress":
         raise RunError(f"task {task_id} is {task['status']}, cannot submit")
     check_allowed_files(task, artifacts, run_dir)
+    run_root = run_dir.resolve()
+    canonical: list[str] = []
+    for item in artifacts:
+        raw = str(item)
+        resolved = _resolve_under(run_dir, raw)
+        relative = resolved.relative_to(run_root).as_posix()
+        if resolved.is_dir() and raw.endswith("/"):
+            relative += "/"
+        canonical.append(relative)
     task["status"] = "review"
-    task["artifacts"] = artifacts
+    task["artifacts"] = list(dict.fromkeys(canonical))
     task["lease"] = None
     return task
 

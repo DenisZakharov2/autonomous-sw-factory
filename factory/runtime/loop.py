@@ -191,6 +191,7 @@ def _writable_entries(  # noqa: C901
     project = project_root().resolve()
     entries: list[WritableEntry] = []
     seen: set[tuple[Path, str, str, bool]] = set()
+    allow_backups = order.get("stage") == "s_in" and not _is_verification_order(order)
 
     def add(candidate: Path, kind: str, *, root: bool = False, pattern: str = "") -> None:
         base = project if root else run
@@ -213,7 +214,7 @@ def _writable_entries(  # noqa: C901
             # path writable.  Only a verification order (the verifier writing
             # its own report) may.
             relative = resolved.relative_to(base).as_posix()
-            reason = unsafe_producer_path(relative)
+            reason = unsafe_producer_path(relative, allow_backups=allow_backups)
             if reason is not None:
                 raise RuntimeFailure(
                     f"refusing to expose {relative} writable to a producer: {reason}"

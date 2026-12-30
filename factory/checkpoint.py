@@ -73,7 +73,10 @@ def load_key(key_file: Path | None = None, *, env: str = KEY_ENV) -> bytes:
         path = Path(key_file).expanduser()
         if not path.is_file():
             raise ConfigError(f"journal key file not found: {path}")
-        raw = path.read_bytes().strip()
+        try:
+            raw = path.read_bytes().strip()
+        except OSError as exc:
+            raise ConfigError(f"cannot read journal key file {path}: {exc}") from exc
         source = str(path)
     else:
         value = os.environ.get(env, "")
@@ -125,7 +128,11 @@ def _signature(key: bytes, body: dict[str, Any]) -> str:
 def _write_atomic(path: Path, data: dict[str, Any], mode: int) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     content = (json.dumps(data, indent=2, ensure_ascii=False, sort_keys=True) + "\n").encode("utf-8")
-    write_bytes_nofollow(path, content, append=False, mode=mode)
+    write_bytes_nofollow(path, content, append=False, mode=mode, anchor=path.parent)
+
+
+def _valid_event_count(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value > 0
 
 
 def _refuse_key_inside_run(run_dir: Path, key_file: Path | None) -> None:
@@ -287,34 +294,9 @@ def checkpoint_state(run_dir: Path, store: Path | None = None) -> dict[str, Any]
     `unsigned` — no checkpoint store exists for this run.
     """
     run_dir = run_dir.resolve()
-    document = read_store(run_dir.name, store)
-    if document is None:
-        run_copy = run_dir / RUN_COPY
-        if run_copy.is_file() or run_copy.is_symlink():
-            result = {
-                "status": "missing_store",
-                "checkpoints": 0,
-                "store": str(store_path(run_dir.name, store)),
-            }
-            if run_copy.is_symlink():
-                result["run_copy_edited"] = True
-            return result
-        return {"status": "unsigned", "checkpoints": 0}
-    if document.get("run_id") != run_dir.name:
-        return {
-            "status": "foreign",
-            "checkpoints": len(document.get("checkpoints") or []),
-            "run_id": document.get("run_id"),
-            "store": str(store_path(run_dir.name, store)),
-        }
-    raw_checkpoints = document.get("checkpoints")
-    if raw_checkpoints is None or raw_checkpoints == []:
-        return {
-            "status": "empty_store",
-            "checkpoints": 0,
-            "store": str(store_path(run_dir.name, store)),
-        }
-    if not isinstance(raw_checkpoints, list):
+    store_label = str(store_path(run_dir.name, store))
+
+    def diverged(error: str) -> dict[str, Any]:
         return {
             "status": "diverged",
             "checkpoints": 0,
@@ -322,9 +304,44 @@ def checkpoint_state(run_dir: Path, store: Path | None = None) -> dict[str, Any]
             "signed_head": "",
             "event_count": 0,
             "head_hash": "",
-            "store": str(store_path(run_dir.name, store)),
-            "error": "checkpoint store checkpoints must be a list",
+            "store": store_label,
+            "error": error,
         }
+
+    document = read_store(run_dir.name, store)
+    if document is None:
+        run_copy = run_dir / RUN_COPY
+        if run_copy.is_file() or run_copy.is_symlink():
+            result = {
+                "status": "missing_store",
+                "checkpoints": 0,
+                "store": store_label,
+            }
+            if run_copy.is_symlink():
+                result["run_copy_edited"] = True
+            return result
+        return {"status": "unsigned", "checkpoints": 0}
+    if document.get("run_id") != run_dir.name:
+        raw_checkpoints = document.get("checkpoints")
+        return {
+            "status": "foreign",
+            "checkpoints": len(raw_checkpoints) if isinstance(raw_checkpoints, list) else 0,
+            "run_id": document.get("run_id"),
+            "store": store_label,
+        }
+    raw_checkpoints = document.get("checkpoints")
+    if raw_checkpoints is None or raw_checkpoints == []:
+        return {
+            "status": "empty_store",
+            "checkpoints": 0,
+            "store": store_label,
+        }
+    if not isinstance(raw_checkpoints, list) or not all(
+        isinstance(entry, dict) for entry in raw_checkpoints
+    ):
+        return diverged("checkpoint store checkpoints must be a list of objects")
+    if not all(_valid_event_count(entry.get("event_count")) for entry in raw_checkpoints):
+        return diverged("checkpoint event_count must be a positive integer")
     checkpoints = list(raw_checkpoints)
     # Read-only: no run_lock here, so `factory verify` and MCP work on a
     # read-only filesystem and do not create blackbox.lock.
@@ -340,7 +357,7 @@ def checkpoint_state(run_dir: Path, store: Path | None = None) -> dict[str, Any]
         "signed_head": newest.get("head_hash"),
         "event_count": count,
         "head_hash": head,
-        "store": str(store_path(run_dir.name, store)),
+        "store": store_label,
     }
     for index in range(len(checkpoints), 0, -1):
         entry = checkpoints[index - 1]
@@ -349,7 +366,7 @@ def checkpoint_state(run_dir: Path, store: Path | None = None) -> dict[str, Any]
             result["matched_checkpoint"] = index
             break
     else:
-        signed_count = int(newest.get("event_count") or 0)
+        signed_count = int(newest["event_count"])
         if newest.get("head_hash") and count > signed_count and signed_count > 0:
             if signed_count <= len(events):
                 anchor_ev = events[signed_count - 1]
@@ -415,7 +432,10 @@ def verify_checkpoint(  # noqa: C901
         document = read_store(Path(run_dir).resolve().name, store) or {}
     except (ConfigError, JournalError) as exc:
         return [f"checkpoint store cannot be read: {exc}"]
-    checkpoints = list(document.get("checkpoints") or [])
+    raw_checkpoints = document.get("checkpoints")
+    if not isinstance(raw_checkpoints, list):
+        return ["checkpoint store checkpoints must be a list"]
+    checkpoints = raw_checkpoints
     secret = key if key is not None else None
     if secret is None:
         try:
@@ -425,6 +445,9 @@ def verify_checkpoint(  # noqa: C901
     expected_id = key_id(secret)
     run_name = Path(run_dir).resolve().name
     for index, entry in enumerate(checkpoints, 1):
+        if not isinstance(entry, dict):
+            errors.append(f"checkpoint #{index} must be a JSON object")
+            continue
         entry_run = entry.get("run_id", document.get("run_id"))
         if entry_run != run_name:
             errors.append(

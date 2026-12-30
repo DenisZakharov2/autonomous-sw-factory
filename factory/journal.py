@@ -22,7 +22,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from .config import validate_against_schema
+from .config import is_human_approver, validate_against_schema
 from .errors import ConfigError, JournalError
 from .logging import get_logger
 from .paths import (
@@ -143,6 +143,8 @@ def run_lock(run_dir: Path) -> Iterator[None]:
 
 
 def read_events(log_path: Path) -> list[dict[str, Any]]:
+    if log_path.is_symlink():
+        raise JournalError(f"journal must not be a symlink: {log_path}")
     if not log_path.exists():
         return []
     text, error = _read_utf8(log_path)
@@ -343,7 +345,7 @@ def _check_semantics(  # noqa: C901
     if event_type == "RISK_ACCEPTANCE":
         if verdict != "ACCEPTED_RISK":
             raise JournalError("RISK_ACCEPTANCE must use ACCEPTED_RISK")
-        if not str(verified_by).startswith("human:"):
+        if not str(verified_by).startswith("human:") or not is_human_approver(str(verified_by)):
             raise JournalError("RISK_ACCEPTANCE must be signed by a human:<id> approver")
         if not evidence:
             raise JournalError("RISK_ACCEPTANCE requires at least one evidence reference")
@@ -369,6 +371,8 @@ def _check_semantics(  # noqa: C901
 
 def _load_state_file(run_dir: Path) -> dict[str, Any] | None:
     path = run_dir / "state.json"
+    if path.is_symlink():
+        raise JournalError(f"state.json must not be a symlink: {path}")
     if not path.exists():
         return None
     text, error = _read_utf8(path)
@@ -377,8 +381,8 @@ def _load_state_file(run_dir: Path) -> dict[str, Any] | None:
             raise JournalError(f"state.json: invalid UTF-8: {error}") from error
         raise JournalError(f"state.json: cannot read: {error}") from error
     try:
-        data = json.loads(text)
-    except json.JSONDecodeError as exc:
+        data = json.loads(text, parse_constant=_reject_json_constant)
+    except ValueError as exc:
         raise JournalError(f"state.json: invalid JSON: {exc}") from exc
     return data if isinstance(data, dict) else None
 
@@ -608,23 +612,41 @@ def verify_chain(log_path: Path, state_path: Path | None = None) -> list[str]:  
             errors.append(f"{label}: run_id changed inside one journal")
         if event.get("prev_hash") != prev_hash:
             errors.append(f"{label}: prev_hash mismatch")
-        verdict = event.get("verdict") or {}
+        verdict = event.get("verdict")
+        if verdict is None:
+            verdict = {}
+        if not isinstance(verdict, dict):
+            errors.append(f"{label}: verdict must be an object")
+            verdict = {}
+        raw_evidence = verdict.get("evidence", [])
+        if raw_evidence is None:
+            raw_evidence = []
+        if not isinstance(raw_evidence, list):
+            errors.append(f"{label}: verdict.evidence must be a list")
+            raw_evidence = []
+        raw_artifacts = event.get("artifacts")
+        if raw_artifacts is None:
+            raw_artifacts = []
+        if not isinstance(raw_artifacts, list):
+            errors.append(f"{label}: artifacts must be a list")
+            raw_artifacts = []
+        artifact_dicts = [item for item in raw_artifacts if isinstance(item, dict)]
         try:
             _check_semantics(
                 str(event.get("event_type", "")),
                 str(event.get("role", "")),
                 str(verdict.get("status", "")),
                 str(verdict.get("verified_by", "")),
-                [str(item) for item in verdict.get("evidence", [])],
+                [str(item) for item in raw_evidence],
                 str(event.get("reason") or ""),
             )
             _check_rerecord_artifacts(
                 str(event.get("event_type", "")),
-                [item for item in event.get("artifacts") or [] if isinstance(item, dict)],
+                artifact_dicts,
             )
             _check_verify_artifacts(
                 str(event.get("event_type", "")),
-                [item for item in event.get("artifacts") or [] if isinstance(item, dict)],
+                artifact_dicts,
             )
         except JournalError as exc:
             errors.append(f"{label}: semantic error: {exc}")
@@ -640,9 +662,12 @@ def verify_chain(log_path: Path, state_path: Path | None = None) -> list[str]:  
         state_loaded = False
         state: Any = None
         try:
-            state = json.loads(state_path.read_text(encoding="utf-8"))
+            state = json.loads(
+                state_path.read_text(encoding="utf-8"),
+                parse_constant=_reject_json_constant,
+            )
             state_loaded = True
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        except (OSError, ValueError) as exc:
             errors.append(f"state.json: invalid JSON: {exc}")
         if state_loaded:
             if not isinstance(state, dict):

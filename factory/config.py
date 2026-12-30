@@ -229,10 +229,19 @@ def load_pipeline() -> dict[str, Any]:
     return data
 
 
+REMAPPABLE_PRODUCT_ARTIFACTS = frozenset(
+    {"product_src", "product_tests", "product_docs", "product_readme"}
+)
+
+
 def _validate_artifact_path_override(label: str, raw: Any) -> str:
     if not isinstance(raw, str) or not raw.strip():
         raise ConfigError(f"{label} has an empty path")
     cleaned = raw.strip()
+    if "\x00" in cleaned:
+        raise ConfigError(f"{label} path must not contain NUL bytes: {raw!r}")
+    if "{" in cleaned or "}" in cleaned:
+        raise ConfigError(f"{label} path must not contain template braces: {raw!r}")
     if "\\" in cleaned:
         raise ConfigError(f"{label} path must use POSIX '/' separators: {raw!r}")
     if cleaned.startswith("/"):
@@ -255,11 +264,20 @@ def load_artifacts(  # noqa: C901
     artifact_paths: dict[str, str] | None = None,
 ) -> dict[str, Any]:  # noqa: C901
     path = PACKAGE_ROOT / "artifacts.yaml"
-    run_overrides_key = (
-        tuple(sorted((str(k), str(v)) for k, v in artifact_paths.items()))
-        if artifact_paths
-        else ()
-    )
+    validated_overrides: dict[str, str] = {}
+    if artifact_paths:
+        if not isinstance(artifact_paths, dict):
+            raise ConfigError("run artifact_paths must be a mapping")
+        for artifact_id, override_path in artifact_paths.items():
+            if artifact_id not in REMAPPABLE_PRODUCT_ARTIFACTS:
+                raise ConfigError(
+                    "run artifact_paths may only remap product artifacts "
+                    f"{sorted(REMAPPABLE_PRODUCT_ARTIFACTS)}; got {artifact_id!r}"
+                )
+            validated_overrides[str(artifact_id)] = _validate_artifact_path_override(
+                f"run artifact_paths {artifact_id!r}", override_path
+            )
+    run_overrides_key = tuple(sorted(validated_overrides.items()))
     if mode is not None:
         from .plugins import plugins_fingerprint
 
@@ -294,22 +312,20 @@ def load_artifacts(  # noqa: C901
                 f"mode {mode!r} artifact {artifact_id!r}", override_path
             )
             artifacts[artifact_id] = {**artifacts[artifact_id], "path": cleaned}
-    if artifact_paths:
-        for artifact_id, override_path in artifact_paths.items():
-            if artifact_id not in artifacts:
-                raise ConfigError(
-                    f"run artifact_paths remaps unknown artifact {artifact_id!r}"
-                )
-            cleaned = _validate_artifact_path_override(
-                f"run artifact_paths {artifact_id!r}", override_path
+    for artifact_id, cleaned in validated_overrides.items():
+        if artifact_id not in artifacts:
+            raise ConfigError(
+                f"run artifact_paths remaps unknown artifact {artifact_id!r}"
             )
-            artifacts[artifact_id] = {**artifacts[artifact_id], "path": cleaned}
+        artifacts[artifact_id] = {**artifacts[artifact_id], "path": cleaned}
     seen_paths: dict[str, str] = {}
     for artifact_id, spec in artifacts.items():
         if not isinstance(spec, dict) or "path" not in spec or "owner" not in spec:
             raise ConfigError(f"artifact {artifact_id!r} must define path and owner")
         artifact_path = str(spec["path"])
-        normalized = artifact_path.replace("{task_id}", "*").replace("{num}", "*")
+        normalized = (
+            artifact_path.rstrip("/").replace("{task_id}", "*").replace("{num}", "*")
+        )
         if (
             normalized in seen_paths
             and {artifact_id, seen_paths[normalized]} != {"product_src", "product_tests"}
@@ -671,9 +687,5 @@ def load_run_artifacts(
         return load_artifacts()
     mode = str(resolved_state.get("mode") or "") or None
     raw_paths = resolved_state.get("artifact_paths")
-    overrides = (
-        {str(k): str(v) for k, v in raw_paths.items()}
-        if isinstance(raw_paths, dict) and raw_paths
-        else None
-    )
+    overrides = raw_paths if isinstance(raw_paths, dict) and raw_paths else None
     return load_artifacts(mode, artifact_paths=overrides)

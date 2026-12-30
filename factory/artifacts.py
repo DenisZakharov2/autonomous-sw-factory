@@ -6,6 +6,7 @@ import json
 import os
 import posixpath
 import re
+import shlex
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
@@ -28,7 +29,9 @@ SBOM_SPEC_RE = re.compile(r"^1\.(4|5|6)$")
 # actually ran the stage's own deterministic verifier; a task report cannot,
 # because `factory verify` has no `--task` scope and the task's own check
 # command is the deterministic evidence there.
-VERIFY_COMMAND_RE = re.compile(r"(?:^|[;&|]\s*)(?:\S*/)?factory\s+verify\b", re.MULTILINE)
+VERIFY_COMMAND_RE = re.compile(
+    r"^\s*(?:(?:\S*/)?factory|(?:\S*/)?python3?(?:\.\d+)?\s+-m\s+factory\.cli)\s+verify\b"
+)
 FIELD_LINE_RE = re.compile(
     r"^[ \t]*[-*][ \t]*(?:Команда|Вывод|Код возврата)[ \t]*:", re.MULTILINE
 )
@@ -51,11 +54,31 @@ CONTROL_PLANE_ROOT_FILES = frozenset(
         "idea.md",
         "AUDIT_TRAIL.md",
         "checkpoint.json",
+        "constraints.md",
     }
 )
 
 
-def unsafe_producer_path(path: str) -> str | None:
+def _runs_deterministic_verify(command: str) -> bool:
+    if not VERIFY_COMMAND_RE.match(command):
+        return False
+    try:
+        argv = shlex.split(command)
+    except ValueError:
+        return False
+    if not argv:
+        return False
+    if Path(argv[0]).name == "factory" and argv[1:2] == ["verify"]:
+        return True
+    return (
+        re.fullmatch(r"python3?(?:\.\d+)?", Path(argv[0]).name) is not None
+        and argv[1:4] == ["-m", "factory.cli", "verify"]
+    )
+
+
+def unsafe_producer_path(  # noqa: C901
+    path: str, *, allow_backups: bool = False
+) -> str | None:
     """Why a producer must never be granted `path` writable, or None if safe.
 
     The verification reports are the witness: a producer that can write one
@@ -68,10 +91,14 @@ def unsafe_producer_path(path: str) -> str | None:
     raw = str(path).strip()
     if not raw:
         return "empty path"
+    if "\x00" in raw:
+        return "NUL bytes are not allowed"
     if "\\" in raw:
         return "backslash separators are not allowed"
     if raw.startswith("/"):
         return "absolute paths are not allowed"
+    if ".." in raw.split("/"):
+        return "path escapes the run"
     normalized = posixpath.normpath(raw)
     if normalized in {"", "."}:
         return "path does not name anything inside the run"
@@ -85,6 +112,8 @@ def unsafe_producer_path(path: str) -> str | None:
         return witness
     if parts == ["artifacts"] or (parts[0] == "tasks" and len(parts) <= 2):
         return "a writable tree here would expose the verifier's reports"
+    if parts[0] == "backups" and not allow_backups:
+        return "backups/ is host control plane, not producer-writable"
     if parts[0] in {"checks", "runtime"}:
         return f"{parts[0]}/ is host control plane, not producer-writable"
     if parts[0] == ".git":
@@ -140,6 +169,16 @@ def _reject_symlink_chain(root: Path, candidate: Path) -> None:
         probe = probe / part
         if probe.is_symlink():
             raise RunError(f"symlink artifacts are forbidden: {probe}")
+
+
+def _symlink_errors(anchor: Path, *paths: Path) -> list[str]:
+    errors: list[str] = []
+    for path in paths:
+        try:
+            _reject_symlink_chain(anchor, path)
+        except RunError as exc:
+            errors.append(str(exc))
+    return errors
 
 
 def artifact_path(
@@ -207,7 +246,12 @@ def pattern_paths(run_dir: Path, spec: dict[str, Any]) -> list[Path]:
     pattern = str(spec["path"])
     if "{num}" in pattern:
         base = run_dir / pattern.replace("{num}", "*")
-        return sorted(base.parent.glob(base.name))
+        anchor = run_dir.resolve()
+        _reject_symlink_chain(anchor, base.parent)
+        matches = sorted(base.parent.glob(base.name))
+        for candidate in matches:
+            _reject_symlink_chain(anchor, candidate)
+        return matches
     return [artifact_path(run_dir, spec)]
 
 
@@ -257,10 +301,15 @@ def collect_artifact_entries(  # noqa: C901
     run_dir = run_dir.resolve()
     project_anchor = project_root().resolve()
     roots = {str(item).replace("\\", "/") for item in root_paths}
+    root_candidates = {Path(os.path.abspath(project_anchor / root)) for root in roots}
     entries: list[dict[str, Any]] = []
     for item in items:
         raw = str(item)
+        if "\x00" in raw:
+            raise RunError(f"refusing NUL in artifact path: {raw!r}")
         raw_path = Path(raw)
+        if ".." in raw_path.parts:
+            raise RunError(f"refusing artifact path with '..': {raw}")
         normalised = raw.replace("\\", "/")
         is_root = False
         if not raw_path.is_absolute():
@@ -273,19 +322,19 @@ def collect_artifact_entries(  # noqa: C901
                 anchor = run_dir
                 raw_path = run_dir / raw
         else:
-            try:
-                raw_path.relative_to(project_anchor)
+            lexical_abs = Path(os.path.abspath(raw_path))
+            if lexical_abs == run_dir or run_dir in lexical_abs.parents:
+                anchor = run_dir
+            elif any(
+                lexical_abs == root_path or root_path in lexical_abs.parents
+                for root_path in root_candidates
+            ):
                 anchor = project_anchor
                 is_root = True
-            except ValueError:
-                anchor = run_dir
+            else:
+                raise RunError(f"refusing path outside {run_dir}: {raw}")
         _reject_symlink_chain(anchor, raw_path)
         candidate = raw_path.resolve()
-        if Path(raw).is_absolute() and not _within(candidate, run_dir):
-            for root in roots:
-                if candidate == (project_anchor / root).resolve():
-                    is_root = True
-                    break
         if not is_root and not _within(candidate, run_dir):
             raise RunError(f"refusing path outside {run_dir}: {candidate}")
         if is_root and not _within(candidate, project_anchor):
@@ -316,7 +365,7 @@ def collect_artifact_entries(  # noqa: C901
         relative = (
             candidate.relative_to(run_dir).as_posix()
             if _within(candidate, run_dir)
-            else candidate.relative_to(project_root()).as_posix()
+            else candidate.relative_to(project_anchor).as_posix()
         )
         entries.append(
             {"path": relative, "sha256": _sha256_file(candidate), "bytes": candidate.stat().st_size}
@@ -336,20 +385,25 @@ def check_sections(text: str, required: list[str]) -> list[str]:
 
 
 def _masked_lines(text: str) -> list[str]:
-    """Lines with fenced code blocks replaced by empty lines."""
+    """Lines with fenced code blocks replaced by empty lines (CommonMark-aware)."""
     lines: list[str] = []
-    fence: str | None = None
+    fence_char = ""
+    fence_len = 0
     for line in text.splitlines():
-        stripped = line.strip()
-        if stripped.startswith(("```", "~~~")):
-            marker = stripped[:3]
-            if fence is None:
-                fence = marker
-            elif marker == fence:
-                fence = None
+        if fence_char:
+            if re.match(rf"^\s*{re.escape(fence_char)}{{{fence_len},}}\s*$", line):
+                fence_char = ""
+                fence_len = 0
             lines.append("")
             continue
-        lines.append("" if fence is not None else line)
+        match = re.match(r"^\s*(`{3,}|~{3,})(.*)$", line)
+        if match and not (match.group(1).startswith("`") and "`" in match.group(2)):
+            fence_group = match.group(1)
+            fence_char = fence_group[0]
+            fence_len = len(fence_group)
+            lines.append("")
+            continue
+        lines.append(line)
     return lines
 
 
@@ -420,20 +474,41 @@ def _field_value(block: str, name: str) -> tuple[bool, str]:
     fenced block that follows it, so a multi-line command output is accepted
     without forcing it onto one line.
     """
-    pattern = re.compile(rf"^[ \t]*[-*][ \t]*{name}[ \t]*:[ \t]*(.*)$", re.MULTILINE)
-    match = pattern.search(block)
-    if match is None:
+    lines = block.splitlines()
+    masked = _masked_lines(block)
+    pattern = re.compile(rf"^[ \t]*[-*][ \t]*{name}[ \t]*:[ \t]*(.*)$")
+    field_index: int | None = None
+    inline = ""
+    for index, line in enumerate(masked):
+        match = pattern.match(line)
+        if match is not None:
+            field_index = index
+            inline = match.group(1).strip().strip("`").strip()
+            break
+    if field_index is None:
         return False, ""
-    inline = match.group(1).strip().strip("`").strip()
     if inline:
         return True, inline
-    rest = block[match.end() :]
-    next_field = FIELD_LINE_RE.search(rest)
-    if next_field is not None:
-        rest = rest[: next_field.start()]
-    fence = re.search(r"```[^\n]*\n(.*?)```", rest, re.DOTALL)
-    if fence and fence.group(1).strip():
-        return True, fence.group(1).strip()
+    end = len(lines)
+    for index in range(field_index + 1, len(lines)):
+        if FIELD_LINE_RE.match(masked[index]):
+            end = index
+            break
+    fence_char = ""
+    fence_len = 0
+    body_start: int | None = None
+    for index in range(field_index + 1, end):
+        line = lines[index]
+        if body_start is None:
+            match = re.match(r"^\s*(`{3,}|~{3,})(.*)$", line)
+            if match and not (match.group(1).startswith("`") and "`" in match.group(2)):
+                fence_group = match.group(1)
+                fence_char = fence_group[0]
+                fence_len = len(fence_group)
+                body_start = index + 1
+            continue
+        if re.match(rf"^\s*{re.escape(fence_char)}{{{fence_len},}}\s*$", line):
+            return True, "\n".join(lines[body_start:index]).strip()
     return True, ""
 
 
@@ -559,7 +634,7 @@ def validate_verification_report(
                 f"{value!r} (expected an integer 0..255)"
             )
     if require_deterministic_check and not any(
-        VERIFY_COMMAND_RE.search(_field_value(block, "Команда")[1]) for block in blocks
+        _runs_deterministic_verify(_field_value(block, "Команда")[1]) for block in blocks
     ):
         errors.append(
             f"{path}: none of the {len(blocks)} checks ran the deterministic "
@@ -658,11 +733,14 @@ def _status_is_pass(cell: str) -> bool:
     return cell.strip().strip("`").strip().lower() == "pass"
 
 
-def validate_traceability(run_dir: Path) -> list[str]:
+def validate_traceability(run_dir: Path) -> list[str]:  # noqa: C901
     errors: list[str] = []
     spec = run_dir / "artifacts" / "spec.md"
     human = run_dir / "artifacts" / "spec-human.md"
     trace = run_dir / "artifacts" / "traceability.json"
+    symlink_errors = _symlink_errors(run_dir.resolve(), spec, human, trace)
+    if symlink_errors:
+        return symlink_errors
     if not spec.exists() or not human.exists():
         return ["spec.md and spec-human.md are required for traceability"]
     spec_text, spec_error = _read_utf8(spec)
@@ -847,6 +925,10 @@ def _declared_test_writable_errors(
 def validate_plan(run_dir: Path) -> list[str]:  # noqa: C901
     plan = run_dir / "artifacts" / "plan.md"
     spec = run_dir / "artifacts" / "spec.md"
+    trace = run_dir / "artifacts" / "traceability.json"
+    symlink_errors = _symlink_errors(run_dir.resolve(), plan, spec, trace)
+    if symlink_errors:
+        return symlink_errors
     if not plan.exists():
         return ["plan.md is missing"]
     if not spec.exists():
@@ -875,7 +957,6 @@ def validate_plan(run_dir: Path) -> list[str]:  # noqa: C901
                     f"plan task {cells[0]} allowed_files entry {entry!r} is not "
                     f"producer-writable: {reason}"
                 )
-    trace = run_dir / "artifacts" / "traceability.json"
     if trace.exists():
         # The traceability matrix is written before the plan exists, so its
         # task ids are a guess.  Once the plan names the real tasks, a link to
@@ -902,6 +983,9 @@ def validate_plan(run_dir: Path) -> list[str]:  # noqa: C901
 def validate_acceptance(run_dir: Path) -> list[str]:
     acceptance = run_dir / "artifacts" / "acceptance.md"
     spec = run_dir / "artifacts" / "spec.md"
+    symlink_errors = _symlink_errors(run_dir.resolve(), acceptance, spec)
+    if symlink_errors:
+        return symlink_errors
     if not acceptance.exists():
         return ["acceptance.md is missing"]
     try:
@@ -951,6 +1035,15 @@ def acceptance_status(run_dir: Path, run_id: str) -> dict[str, Any]:  # noqa: C9
     enforces at `s5_acceptance`.
     """
     acceptance = run_dir / "artifacts" / "acceptance.md"
+    spec = run_dir / "artifacts" / "spec.md"
+    symlink_errors = _symlink_errors(run_dir.resolve(), acceptance, spec)
+    if symlink_errors:
+        return {
+            "run_id": run_id,
+            "criteria": [],
+            "all_met": False,
+            "remaining_blockers": symlink_errors,
+        }
     if not acceptance.exists():
         return {
             "run_id": run_id,
@@ -958,7 +1051,6 @@ def acceptance_status(run_dir: Path, run_id: str) -> dict[str, Any]:  # noqa: C9
             "all_met": False,
             "remaining_blockers": ["acceptance.md is missing"],
         }
-    spec = run_dir / "artifacts" / "spec.md"
     text, error = _read_utf8(acceptance)
     if text is None:
         return {
@@ -1049,6 +1141,7 @@ def validate_artifact(  # noqa: C901
             item.is_file()
             and not item.is_symlink()
             and "__pycache__" not in item.relative_to(path).parts
+            and item.suffix not in {".pyc", ".pyo"}
             for item in path.rglob("*")
         ):
             errors.append(f"directory is empty: {relative}")

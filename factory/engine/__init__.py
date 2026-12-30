@@ -6,6 +6,7 @@ from .core import (  # noqa: F401
     _collect_paths,
     _declared_artifact_base,
     _import_plan_state,
+    _invalidate_review_gate,
     _prepare_plan,
     _reopen_stage_tasks,
     _require_current,
@@ -14,6 +15,7 @@ from .core import (  # noqa: F401
     _root_paths,
     _stage_entries,
     _validate_plan_graph,
+    _validate_plan_merge,
 )
 from .gates import (
     APPROVAL_ACTIONS,
@@ -108,6 +110,7 @@ __all__ = [
     "_model_for",
     "verification_policy",
     "_import_plan_state",
+    "_invalidate_review_gate",
     "_prepare_plan",
     "_reopen_stage_tasks",
     "_require_current",
@@ -115,6 +118,7 @@ __all__ = [
     "_reset_rework_chain",
     "_stage_entries",
     "_validate_plan_graph",
+    "_validate_plan_merge",
     # Verification
     "_declared_tests",
     "_feedback",

@@ -30,11 +30,12 @@ from ..state import find_stage, load_state, save_state, stage_gate, submit_task
 from .common import VERIFIER, _model_for, verification_policy
 from .core import (
     _declared_artifact_base,
+    _invalidate_review_gate,
     _prepare_plan,
     _require_current,
     _require_stage_status,
     _root_paths,
-    _validate_plan_graph,
+    _validate_plan_merge,
 )
 from .work_order import _check_stage_artifact_owners, _task_entries
 
@@ -65,6 +66,7 @@ def submit_work(
             raise RunError(f"role {role} is not active on {stage_id} in mode {state['mode']}")
         if task_id:
             submit_task(state, task_id, role, artifacts, run_dir=run_dir)
+            _invalidate_review_gate(state, pipeline, "s4_build")
             # A producer cannot submit the verifier's report: it is not theirs,
             # and binding its hash at submit time would blame them for a file
             # the verifier writes afterwards.
@@ -293,8 +295,8 @@ def _validate_rerecord_target(  # noqa: C901
         errors.extend(validate_acceptance(run_dir))
     elif artifact_id == "api_contract":
         try:
-            text = target.read_text(encoding="utf-8", errors="replace")
-        except OSError as exc:
+            text = target.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as exc:
             errors.append(f"cannot read {artifact_id}: {exc}")
         else:
             if re.search(r"\b(TODO|FIXME)\b", text):
@@ -420,12 +422,17 @@ def artifact_rerecord(  # noqa: C901
                     approval_token,
                     "artifact-rerecord",
                 )
-        if state["stage_status"].get(stage["id"]) == "pending":
-            raise RunError(f"stage {stage['id']} is pending; nothing has been accepted there yet")
+        stage_status = state["stage_status"].get(stage["id"])
+        if stage_status in {"pending", "escalated", "blocked"}:
+            raise RunError(
+                f"stage {stage['id']} is {stage_status}; artifacts cannot be re-recorded there"
+            )
         if task_id:
             task = state["tasks"].get(task_id, {})
-            if task.get("status") == "pending":
-                raise RunError(f"{task_id} is pending; claim it before re-recording its artifacts")
+            if task.get("status") in {"pending", "escalated", "blocked"}:
+                raise RunError(
+                    f"{task_id} is {task.get('status')}; artifacts cannot be re-recorded there"
+                )
         old_hash = str(previous.get("sha256", ""))
         new_hash = str(entry["sha256"])
         # Keep the path exactly as the record being superseded wrote it: `verify`
@@ -444,13 +451,7 @@ def artifact_rerecord(  # noqa: C901
                 mode_roles = effective_roles(
                     pipeline, state["mode"], find_stage(pipeline, "s4_build")
                 )
-                parsed_ids = {str(task["task_id"]) for task in prepared_plan}
-                existing_tasks = [
-                    task
-                    for task_id, task in state["tasks"].items()
-                    if str(task_id) not in parsed_ids
-                ]
-                _validate_plan_graph(prepared_plan + existing_tasks, mode_roles)
+                _validate_plan_merge(prepared_plan, state, mode_roles)
             except RunError as exc:
                 validation_errors.append(str(exc))
         if validation_errors:
@@ -485,7 +486,13 @@ def artifact_rerecord(  # noqa: C901
                 preferred_stage=previous_stage,
                 role=role,
             )
-            if not any(match[1] == role for match in dir_match):
+            if not (
+                any(match[1] == role for match in dir_match)
+                or (
+                    task_id is not None
+                    and any(match[0]["id"] == stage["id"] for match in dir_match)
+                )
+            ):
                 continue
             dir_entry = collect_artifact_entries(
                 run_dir, [recorded_dir], root_paths=roots

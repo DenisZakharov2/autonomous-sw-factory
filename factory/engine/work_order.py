@@ -48,19 +48,23 @@ def _check_stage_artifact_owners(
     for entry in entries:
         path = str(entry["path"])
         candidate = resolve_recorded_path(run_dir, path, root_paths=roots)
-        owner = next(
-            (
-                candidate_owner
-                for candidate_owner, base, is_dir in declared
-                if candidate == base or (is_dir and base in candidate.parents)
-            ),
-            None,
-        )
-        if owner is None:
+        matches = [
+            (candidate_owner, base, is_dir)
+            for candidate_owner, base, is_dir in declared
+            if candidate == base or (is_dir and base in candidate.parents)
+        ]
+        if not matches:
             raise RunError(f"artifact {path!r} is not declared for stage {stage['id']}")
-        if owner != role:
+        keyed = [
+            ((candidate == base and not is_dir, len(base.parts)), owner)
+            for owner, base, is_dir in matches
+        ]
+        best = max(key for key, _owner in keyed)
+        owners = {owner for key, owner in keyed if key == best}
+        if role not in owners:
             raise RunError(
-                f"artifact {path!r} on stage {stage['id']} is owned by {owner}, not {role}"
+                f"artifact {path!r} on stage {stage['id']} is owned by "
+                f"{', '.join(sorted(owners))}, not {role}"
             )
 
 
@@ -285,7 +289,6 @@ def _stage_work_order(
     if not approvers:
         raise RunError(f"gate {stage['gate']['id']} has no approvers configured")
     has_human = any(is_human_approver(a) for a in approvers)
-    has_role = any(not is_human_approver(a) for a in approvers)
     approver = "human" if has_human else approvers[0]
     feedback: list[str] = []
     report_path, report_errors, report_verdict, _reason = (
@@ -293,11 +296,7 @@ def _stage_work_order(
         if policy == "role" and stage_declares_verification(registry, stage)
         else (run_dir, ["verification is not part of this run"], None, "")
     )
-    declares_witness = (
-        policy == "role"
-        and (VERIFIER in approvers or has_role)
-        and stage_declares_verification(registry, stage)
-    )
+    declares_witness = policy == "role" and stage_declares_verification(registry, stage)
 
     def verifier_step() -> tuple[str, list[dict[str, Any]], str, str]:
         """The verifier's order: one report spec, so only its directory is writable."""

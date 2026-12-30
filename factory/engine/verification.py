@@ -601,18 +601,33 @@ def _verdict_is_fresh(  # noqa: C901
         # very same bytes keeps the verdict (ENG-03).
         return False
     events = read_events(run_dir / "blackbox.jsonl")
+    relative = _relative(run_dir, report_path)
+    report_digest = sha256_file(report_path)
     judgement = _latest_judgement(events, stage_id=stage_id, task_id=task_id)
     if judgement is None:
         # The first verdict for this subject: there is nothing to be stale
-        # against.  A producer that changed the work without submitting it is
-        # caught by the artifact hashes instead.
+        # against.  A report whose digest was already judged in this scope
+        # belongs to an earlier cycle (VETO/STAGE_RESET/rejected gate), where
+        # `_latest_judgement` is None: reusing the old report must not pass
+        # as a fresh first verdict.
+        for event in events:
+            if event.get("event_type") not in {"VERIFY", "REWORK", "TASK_RESET"}:
+                continue
+            if not in_verdict_scope(event, stage_id=stage_id, task_id=task_id):
+                continue
+            if any(
+                isinstance(item, dict)
+                and str(item.get("path") or "") == relative
+                and str(item.get("sha256") or "") == report_digest
+                for item in event.get("artifacts") or []
+            ):
+                return False
         return True
     root_paths = [
         str(spec["path"])
         for spec in load_run_artifacts(run_dir)["artifacts"].values()
         if spec.get("root")
     ]
-    relative = _relative(run_dir, report_path)
     judged_items = [
         item for item in judgement.get("artifacts") or [] if isinstance(item, dict)
     ]

@@ -27,6 +27,10 @@ PLAN = (
 )
 
 FILES = {"TASK-001": "product/src/todo.py", "TASK-002": "product/src/todo2.py"}
+DELIVERABLE = (
+    "## 1. Что сделано\n\nСделано.\n## 2. REQ\n\nREQ-001.\n"
+    "## 3. Проверка\n\npytest.\n## 4. Diff\n\nНовый файл.\n"
+)
 
 
 def _advance_to_build(run: Path) -> None:
@@ -56,6 +60,11 @@ def _plan_and_advance(run: Path) -> None:
     import_plan(run.name, root=run.parent)
     for relative in FILES.values():
         _file(run, relative)
+    for task_id in FILES:
+        (run / "tasks" / task_id).mkdir(parents=True, exist_ok=True)
+        (run / "tasks" / task_id / "deliverable.md").write_text(
+            DELIVERABLE, encoding="utf-8"
+        )
 
 
 def _submit(run: Path, task_id: str) -> None:

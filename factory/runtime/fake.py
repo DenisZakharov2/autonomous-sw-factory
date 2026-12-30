@@ -251,6 +251,7 @@ class FakeExecutor:
         self.respect_roles = respect_roles
         self._failed_subjects: set[str] = set()
         self._invalid_subjects: set[str] = set()
+        self._report_attempts: dict[str, int] = {}
 
     # -- writing -------------------------------------------------------
     def _fixture(self, relative: str) -> str | None:
@@ -306,7 +307,10 @@ class FakeExecutor:
         if spec.get("report") == "verification":
             verdict = "PASS"
             subject = f"{order.get('stage')}:{order.get('task_id') or '-'}"
-            if self.scenario == "verification-fail":  # noqa: SIM102
+            attempt = 0
+            if self.scenario == "verification-fail":
+                attempt = self._report_attempts.get(subject, 0) + 1
+                self._report_attempts[subject] = attempt
                 # Fail the first report for each subject, then pass: the run
                 # must show a rework loop and still converge.
                 if subject not in self._failed_subjects:
@@ -315,6 +319,13 @@ class FakeExecutor:
             text = _verification_report(
                 spec, order, run_dir, list(order.get("artifacts") or []), verdict
             )
+            if self.scenario == "verification-fail" and attempt > 1:
+                # A re-verification after rework is a new report about new
+                # bytes: an identical reprint of the old verdict is stale.
+                text = text.replace(
+                    "- Причина: `all three checks returned 0`",
+                    f"- Причина: `all three checks returned 0 (attempt {attempt})`",
+                )
             if self.scenario == "verification-invalid" and subject not in self._invalid_subjects:
                 # The first report for a subject leaves the template's
                 # `PASS | FAIL` choice in place: not a decision, so the runtime

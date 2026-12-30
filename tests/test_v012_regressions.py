@@ -52,6 +52,10 @@ PLAN = (
 PLAN_DEP = PLAN + (
     "| `TASK-002` | `12-fullstack-developer` | `REQ-002` | `TASK-001` | `product/src/todo.py` | `true` |\n"
 )
+DELIVERABLE = (
+    "## 1. Что сделано\n\nСделано.\n## 2. REQ\n\nREQ-001.\n"
+    "## 3. Проверка\n\npytest.\n## 4. Diff\n\nНовый файл.\n"
+)
 
 
 def _write(run: Path, relative: str, text: str) -> Path:
@@ -279,6 +283,7 @@ def test_task_dispatch_claim_submit_accept(nano_run, monkeypatch):
     second = next_action("run-01", root=run.parent)
     assert second["next_command"].startswith("factory task submit")
     _write(run, "product/src/todo.py", "print('ok')\n")
+    _write(run, "tasks/TASK-001/deliverable.md", DELIVERABLE)
     task_submit("run-01", "TASK-001", "12-fullstack-developer",
                 ["product/src/todo.py"], root=run.parent)
     third = next_action("run-01", root=run.parent)
@@ -574,6 +579,7 @@ def test_gate_reject_self_rework_returns_produce_with_feedback(nano_run, monkeyp
 
     task_claim("run-01", "TASK-001", "12-fullstack-developer", root=run.parent)
     _write(run, "product/src/todo.py", "print('ok')\n")
+    _write(run, "tasks/TASK-001/deliverable.md", DELIVERABLE)
     task_submit("run-01", "TASK-001", "12-fullstack-developer",
                 ["product/src/todo.py"], root=run.parent)
     write_task_verification(run, "TASK-001")

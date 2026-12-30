@@ -21,10 +21,17 @@ from ..state import (
     submit_task,
 )
 from .common import VERIFIER, _model_for, verification_policy
-from .core import _import_plan_state, _prepare_plan, _require_current, _require_stage_status
+from .core import (
+    _import_plan_state,
+    _invalidate_review_gate,
+    _prepare_plan,
+    _require_current,
+    _require_stage_status,
+)
 from .verification import (
     _judged_entries,
     _record_verification_locked,
+    _task_deliverable_errors,
     _verdict_is_fresh,
     _write_verification,
     verification_report,
@@ -47,7 +54,23 @@ def import_plan(run_id: str, *, root: str | Path | None = None) -> list[dict[str
         _require_current(state, pipeline, stage)
         _require_stage_status(state, stage, {"pending", "in_progress", "review"})
         prepared = _prepare_plan(run_dir, state)
+        snapshot = {
+            str(task_id): {
+                key: task.get(key) for key in ("owner", "reqs", "allowed_files", "deps")
+            }
+            for task_id, task in state["tasks"].items()
+            if task.get("status") == "pending"
+        }
         created = _import_plan_state(run_dir, state, prepared)
+        updated = any(
+            str(task_id) in snapshot
+            and snapshot[str(task_id)]
+            != {key: task.get(key) for key in ("owner", "reqs", "allowed_files", "deps")}
+            for task_id, task in state["tasks"].items()
+            if task.get("status") == "pending"
+        )
+        if created or updated:
+            _invalidate_review_gate(state, pipeline, "s4_build")
         # The state is saved even when no task was added: the plan may have
         # changed the owner, the requirements or the allowed files of a task
         # that already existed.  Losing those changes would leave the
@@ -85,6 +108,7 @@ def task_submit(run_id: str, task_id: str, role: str, artifacts: list[str], *, r
         state = load_state(run_dir)
         _require_build_open(state, pipeline)
         submit_task(state, task_id, role, artifacts, run_dir=run_dir)
+        _invalidate_review_gate(state, pipeline, "s4_build")
         entries = _task_entries(
             run_dir, state["tasks"][task_id], include_verification=False
         )
@@ -132,6 +156,12 @@ def task_accept(run_id: str, task_id: str, *, root: str | Path | None = None) ->
                     f"the verifier's report for {task_id} predates the last "
                     "submission: the verifier has to look at the current "
                     "artifacts again before the task can be accepted"
+                )
+            deliverable_errors = _task_deliverable_errors(run_dir, task, registry)
+            if deliverable_errors:
+                raise VerificationError(
+                    f"task {task_id} has no valid deliverable:\n- "
+                    + "\n- ".join(deliverable_errors[:6])
                 )
             entries = _task_entries(run_dir, task)
             _record_verification_locked(
@@ -201,6 +231,7 @@ def task_reject(run_id: str, task_id: str, reason: str, *, root: str | Path | No
                     stage_id="s4_build", task_id=task_id, report_path=report_path,
                 )
         reject_task(state, task_id, reason)
+        _invalidate_review_gate(state, pipeline, "s4_build")
         model = _model_for(VERIFIER, "tier-3-frontier")
         event = record_event(
             run_dir, state, stage="s4_build", task_id=task_id, role=VERIFIER,

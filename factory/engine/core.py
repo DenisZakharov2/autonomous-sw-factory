@@ -142,6 +142,26 @@ def _reopen_stage_tasks(state: dict[str, Any], stage_id: str) -> None:
             task["lease"] = None
 
 
+def _invalidate_review_gate(
+    state: dict[str, Any], pipeline: dict[str, Any], stage_id: str
+) -> None:
+    """Clear partial approvals after work under review changed.
+
+    Only the partial approval cycle is reset: attempts and rejections stay,
+    so repeated rework still escalates as before.
+    """
+    stage = find_stage(pipeline, stage_id)
+    gate = stage_gate(state, stage)
+    if gate.get("status") != "approved" and gate.get("approvals"):
+        gate["status"] = "pending"
+        gate["approvals"] = []
+        gate["decided_by"] = None
+        gate["decided_at"] = None
+        gate["evidence"] = []
+    if state["stage_status"].get(stage_id) == "review":
+        state["stage_status"][stage_id] = "in_progress"
+
+
 def _reset_rework_chain(
     state: dict[str, Any],
     pipeline: dict[str, Any],
@@ -311,6 +331,35 @@ def _validate_parsed_allowed_files(parsed: list[dict[str, Any]]) -> None:
                 )
 
 
+def _validate_plan_merge(
+    parsed: list[dict[str, Any]],
+    state: dict[str, Any],
+    mode_roles: list[str],
+) -> None:
+    """Validate the plan as it will land in state, not only the parsed rows.
+
+    A task that already exists and is not pending keeps its recorded copy:
+    its status, history and ownership are frozen, so the collision graph must
+    see that copy, not the pending row the plan proposes for it.
+    """
+    for task in parsed:
+        validate_task_id(str(task["task_id"]))
+    _validate_parsed_allowed_files(parsed)
+    parsed_ids = {str(task["task_id"]) for task in parsed}
+    effective: list[dict[str, Any]] = []
+    for task in parsed:
+        task_id = str(task["task_id"])
+        existing = state["tasks"].get(task_id)
+        if existing is not None and existing.get("status") != "pending":
+            effective.append(existing)
+        else:
+            effective.append(task)
+    effective.extend(
+        task for task_id, task in state["tasks"].items() if str(task_id) not in parsed_ids
+    )
+    _validate_plan_graph(effective, mode_roles)
+
+
 def _import_plan_state(
     run_dir: Path,
     state: dict[str, Any],
@@ -324,23 +373,9 @@ def _import_plan_state(
         parsed = _prepare_plan(run_dir, state)
     if not parsed:
         return []
-    # A task id becomes part of paths (`tasks/<id>/...`): validate it before
-    # any path is built, whatever source produced the task list.
-    for task in parsed:
-        validate_task_id(str(task["task_id"]))
-    # A pre-parsed plan (GitHub import) skips _prepare_plan, so the witness
-    # check runs here too: no import path may grant a producer the
-    # verifier's reports, whatever the source of the task list.
-    _validate_parsed_allowed_files(parsed)
-    # Validate the new graph together with the tasks already in the run: a
-    # re-import must not slip in a duplicate or an overlapping writer for a
-    # file an existing task owns (ENG-09).  Tasks refreshed by this import are
-    # represented by their parsed copy only.
-    parsed_ids = {str(task["task_id"]) for task in parsed}
-    existing = [
-        task for task_id, task in state["tasks"].items() if str(task_id) not in parsed_ids
-    ]
-    _validate_plan_graph(parsed + existing, mode_roles)
+    # Validate the plan merge before any task directory is created or any
+    # state is changed: a bad re-import must refuse cleanly.
+    _validate_plan_merge(parsed, state, mode_roles)
     author = effective_owner(pipeline, state["mode"], "plan", "04-team-lead")
     if author not in mode_roles:
         author = "00-orchestrator"

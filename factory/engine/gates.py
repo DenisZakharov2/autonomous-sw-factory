@@ -52,12 +52,14 @@ from ..verify.core import _binding_errors
 from .common import VERIFIER, _model_for, open_gate_slots, verification_policy
 from .core import (
     _import_plan_state,
+    _invalidate_review_gate,
     _prepare_plan,
     _reopen_stage_tasks,
     _require_current,
     _require_stage_status,
     _reset_rework_chain,
     _stage_entries,
+    _validate_plan_merge,
 )
 from .verification import (
     _judged_entries,
@@ -269,9 +271,11 @@ def approval_key_bytes() -> bytes | None:
     return raw
 
 
-def _check_token_run_id(run_id: str) -> None:
-    if any(char in run_id for char in ("|", "\r", "\n")):
-        raise RunError("approval token run_id must not contain '|', CR or LF")
+def _check_token_field(name: str, value: str) -> None:
+    if any(char in value for char in ("|", "\r", "\n", "\x00")):
+        raise RunError(
+            f"approval token {name} must not contain '|', CR, LF or NUL"
+        )
 
 
 def make_approval_token(
@@ -292,11 +296,11 @@ def make_approval_token(
     """
     if action not in APPROVAL_ACTIONS:
         raise RunError(f"unknown approval action {action!r}")
-    _check_token_run_id(run_id)
+    _check_token_field("run_id", run_id)
+    _check_token_field("subject", subject)
+    _check_token_field("approver", approver)
     if not 1 <= int(ttl_s) <= MAX_APPROVAL_TTL_S:
         raise RunError(f"approval ttl must be 1..{MAX_APPROVAL_TTL_S} seconds")
-    if "|" in subject or "|" in approver:
-        raise RunError("approval token subject and approver must not contain '|'")
     exp = int(now if now is not None else time.time()) + int(ttl_s)
     jti = secrets.token_urlsafe(16)
     digest = hmac.new(
@@ -325,7 +329,9 @@ def _verify_approval_token(
     """
     if action not in APPROVAL_ACTIONS:
         raise RunError(f"unknown approval action {action!r}")
-    _check_token_run_id(run_id)
+    _check_token_field("run_id", run_id)
+    _check_token_field("subject", subject)
+    _check_token_field("approver", approver)
     key = approval_key_bytes()
     if key is None:
         raise RunError(
@@ -339,8 +345,6 @@ def _verify_approval_token(
             "for human gate decisions (format: exp.jti.hmac)"
         )
     exp_text, jti, digest = token.split(".", 2)
-    if "|" in subject or "|" in approver:
-        raise RunError("approval token subject and approver must not contain '|'")
     try:
         exp = int(exp_text)
     except ValueError as exc:
@@ -516,6 +520,12 @@ def gate_approve(  # noqa: C901
         prepared_plan = (
             _prepare_plan(run_dir, state) if stage["id"] == "s3_plan" else None
         )
+        if prepared_plan is not None:
+            _validate_plan_merge(
+                prepared_plan,
+                state,
+                effective_roles(pipeline, state["mode"], find_stage(pipeline, "s4_build")),
+            )
         entries = _stage_entries(run_dir, stage, pipeline, registry, state)
         if needs_role_verification:
             # The verdict is recorded before the gate decision, so the journal
@@ -624,6 +634,10 @@ def gate_approve(  # noqa: C901
                 model_id=model["model_id"],
                 reasoning_effort=model["effort"],
             )
+            # Persist the journal anchor before importing tasks: a failure
+            # while creating task directories must not leave blackbox ahead
+            # of state.json.
+            save_state(run_dir, state)
             # The plan becomes tasks only when the gate actually closes:
             # a partial approval must not import tasks for a stage that
             # is still in review.
@@ -803,8 +817,10 @@ def accept_risk(
     approval_token: str | None = None,
 ) -> dict[str, Any]:
     """Close an escalated gate under an explicit, journaled human risk acceptance."""
-    if not approver.startswith("human:"):
-        raise RunError("risk acceptance requires a human approver (human:<id>)")
+    if not approver.startswith("human:") or not is_human_approver(approver):
+        raise RunError(
+            "risk acceptance requires a valid human approver (human:<id>)"
+        )
     if not risk.strip() or not mitigation.strip():
         raise RunError("risk and mitigation are required for a risk acceptance")
     run_dir = safe_run_dir(run_id, root)
@@ -894,8 +910,10 @@ def stage_reset(
     approval_token: str | None = None,
 ) -> dict[str, Any]:
     """Reset an escalated/blocked stage after a human decision."""
-    if not approver.startswith("human:"):
-        raise RunError("stage reset requires a human approver (human:<id>)")
+    if not approver.startswith("human:") or not is_human_approver(approver):
+        raise RunError(
+            "stage reset requires a valid human approver (human:<id>)"
+        )
     if not reason.strip():
         raise RunError("a reset reason is required")
     run_dir = safe_run_dir(run_id, root)
@@ -964,8 +982,10 @@ def task_reset(
     root: str | Path | None = None,
     approval_token: str | None = None,
 ) -> dict[str, Any]:
-    if not approver.startswith("human:"):
-        raise RunError("task reset requires a human approver (human:<id>)")
+    if not approver.startswith("human:") or not is_human_approver(approver):
+        raise RunError(
+            "task reset requires a valid human approver (human:<id>)"
+        )
     if not reason.strip():
         raise RunError("a reset reason is required")
     validate_task_id(task_id)
@@ -985,6 +1005,7 @@ def task_reset(
         task["status"] = "pending"
         task["attempts"] = 0
         task["lease"] = None
+        _invalidate_review_gate(state, pipeline, "s4_build")
         witness: list[dict[str, Any]] = []
         if verification_policy(state) == "role":
             report_path, _errors, _verdict, _reason = verification_report(

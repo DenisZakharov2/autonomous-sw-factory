@@ -131,9 +131,26 @@ def decide(exit_code: int, result: ScanResult, min_coverage: float = 95.0) -> st
         and result.coverage_percent >= min_coverage
     ):
         return AUTO_ALLOW
-    if result.recommendation == "CAUTION":
+    if result.recommendation == "CAUTION" and result.severity in {"LOW", "MEDIUM"}:
         return ESCALATE_HUMAN
     return REJECT_AND_PURGE
+
+
+def _reject_unsafe_skill_tree(path: Path) -> None:
+    """Reject symlinks and special files in skill directory BEFORE scanning.
+
+    This prevents secret exfiltration via symlinks and hangs on FIFOs
+    before the external scanner is invoked.
+    """
+    if path.is_symlink():
+        raise QuarantineError(f"symlink forbidden in skill directory: {path}")
+    for item in path.rglob("*"):
+        if item.is_symlink():
+            raise QuarantineError(f"symlink forbidden in skill directory: {item}")
+        if not item.is_dir() and not item.is_file():
+            raise QuarantineError(f"special file forbidden in skill directory: {item}")
+        if "__pycache__" in item.relative_to(path).parts:
+            raise QuarantineError(f"__pycache__ is forbidden in skill directory: {item}")
 
 
 def scan_skill(
@@ -145,6 +162,8 @@ def scan_skill(
     timeout: int = 600,
     runner: Callable[..., subprocess.CompletedProcess[str]] | None = None,
 ) -> tuple[int, ScanResult, str]:
+    # Check for unsafe files BEFORE resolving and BEFORE running scanner
+    _reject_unsafe_skill_tree(path)
     path = path.resolve()
     if not path.exists():
         raise QuarantineError(f"skill path does not exist: {path}")
@@ -161,7 +180,23 @@ def scan_skill(
             command.append("--no-llm")
         run = runner or subprocess.run
         try:
-            completed = run(command, capture_output=True, text=True, timeout=timeout, check=False)
+            if runner is not None:
+                completed = run(
+                    command,
+                    capture_output=True,
+                    text=True,
+                    timeout=timeout,
+                    check=False,
+                    report_path=report_path,
+                )
+            else:
+                completed = run(
+                    command,
+                    capture_output=True,
+                    text=True,
+                    timeout=timeout,
+                    check=False,
+                )
         except FileNotFoundError as exc:
             raise QuarantineError(f"scanner not found: {scanner}") from exc
         except subprocess.TimeoutExpired as exc:
@@ -174,7 +209,7 @@ def scan_skill(
                 report_path.read_text(encoding="utf-8"),
                 parse_constant=_reject_json_constant,
             )
-        except json.JSONDecodeError as exc:
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
             raise QuarantineError(f"scanner report is not valid JSON: {exc}") from exc
         return int(completed.returncode), parse_report(data), output
 
@@ -285,24 +320,6 @@ def _has_symlink_component(root: Path, rel: Path) -> bool:
     return False
 
 
-def add_lock_entry(
-    path: Path,
-    entry: dict[str, Any],
-    *,
-    before_write: Callable[[], None] | None = None,
-) -> dict[str, Any]:
-    with _locked(path.with_name(path.name + ".lock")):
-        data = load_lock(path)
-        data["skills"] = [item for item in data["skills"] if item.get("name") != entry["name"]]
-        data["skills"].append(entry)
-        content = _lock_content(path, data)
-        if before_write is not None:
-            before_write()
-        path.parent.mkdir(parents=True, exist_ok=True)
-        write_bytes_nofollow(path, content, append=False)
-        return data
-
-
 def _lock_duplicate_errors(entries: list[dict[str, Any]]) -> list[str]:
     """Duplicate names or paths in one lock are corruption, not two skills."""
     errors: list[str] = []
@@ -318,6 +335,28 @@ def _lock_duplicate_errors(entries: list[dict[str, Any]]) -> list[str]:
         seen_names.add(name)
         seen_paths.add(entry_path)
     return errors
+
+
+def add_lock_entry(
+    path: Path,
+    entry: dict[str, Any],
+    *,
+    before_write: Callable[[], None] | None = None,
+) -> dict[str, Any]:
+    with _locked(path.with_name(path.name + ".lock")):
+        data = load_lock(path)
+        data["skills"] = [item for item in data["skills"] if item.get("name") != entry["name"]]
+        data["skills"].append(entry)
+        # Check for duplicate paths BEFORE writing
+        dup_errors = _lock_duplicate_errors(data["skills"])
+        if dup_errors:
+            raise QuarantineError("; ".join(dup_errors))
+        content = _lock_content(path, data)
+        if before_write is not None:
+            before_write()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        write_bytes_nofollow(path, content, append=False)
+        return data
 
 
 def verify_lock(
@@ -351,7 +390,7 @@ def verify_lock(
             continue
         try:
             actual = hash_skill_dir(candidate)
-        except QuarantineError as exc:
+        except (QuarantineError, OSError) as exc:
             errors.append(str(exc))
             continue
         if actual != entry.get("sha256"):
@@ -389,12 +428,35 @@ def remove_lock_entry(path: Path, name: str) -> None:
 
 
 def purge_quarantined_skill(skill_dir: Path) -> bool:
-    """Delete a rejected skill only when it is a strict child of a .quarantine dir."""
+    """Delete a rejected skill only when it is a strict child of a .quarantine dir.
+
+    Checks that no intermediate component is a symlink to prevent
+    deletion of files outside the quarantine directory.
+    """
+    # Check that skill_dir itself is not a symlink
     if skill_dir.is_symlink():
         return False
-    resolved = skill_dir.resolve()
-    if resolved.name == ".quarantine" or ".quarantine" not in resolved.parent.parts:
+
+    # Check intermediate symlinks from .quarantine to skill_dir
+    try:
+        quarantine_parent = None
+        for parent in skill_dir.parents:
+            if parent.name == ".quarantine":
+                quarantine_parent = parent
+                break
+        if quarantine_parent is None:
+            return False
+
+        # Check each component from .quarantine to skill_dir for symlinks
+        relative = skill_dir.relative_to(quarantine_parent)
+        probe = quarantine_parent
+        for part in relative.parts:
+            probe = probe / part
+            if probe.is_symlink():
+                return False
+    except ValueError:
         return False
+
     import shutil
 
     # The scanner may leave files read-only; chmod the tree first so rmtree can
@@ -417,9 +479,9 @@ def purge_quarantined_skill(skill_dir: Path) -> bool:
         for child in children:
             grant(child)
 
-    grant(resolved)
-    shutil.rmtree(resolved, ignore_errors=True)
-    return not resolved.exists()
+    grant(skill_dir)
+    shutil.rmtree(skill_dir, ignore_errors=True)
+    return not skill_dir.exists()
 
 
 def quarantine_skill(
@@ -461,6 +523,10 @@ def quarantine_skill(
     if _has_symlink_component(lock_root, resolved_skill.relative_to(lock_root)):
         raise QuarantineError(f"symlink forbidden in skill directory: {skill_dir}")
     validate_approved_by(approved_by)
+
+    # Capture pre-hash BEFORE scan to detect TOCTOU
+    pre_hash = hash_skill_dir(skill_dir)
+
     exit_code, result, _ = scan_skill(
         skill_dir, scanner=scanner, min_coverage=min_coverage, no_llm=no_llm, runner=runner
     )
@@ -485,6 +551,10 @@ def quarantine_skill(
             "quarantine-approve",
         )
     if action == AUTO_ALLOW or human_approved_caution:
+        # Verify directory hasn't changed during scan (TOCTOU protection)
+        post_hash = hash_skill_dir(skill_dir)
+        if post_hash != pre_hash:
+            raise QuarantineError("skill directory changed during scan")
         relative = resolved_skill.relative_to(lock_root).as_posix()
         entry = make_lock_entry(
             name=effective_name, pack=pack, commit=commit, path=relative, skill_dir=skill_dir,

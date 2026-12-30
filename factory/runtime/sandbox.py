@@ -81,7 +81,7 @@ def select_backend(network: bool = True) -> str:
 # the one exception under `runtime/`: the Hermes adapter writes its usage file
 # there, and its bind is applied after the read-only one, so it wins.
 FORBIDDEN_WRITABLE = ("runtime/evidence", "checks")
-FORBIDDEN_FILES = ("state.json", "blackbox.jsonl", "blackbox.lock", "idea.md", "runtime/usage.jsonl")
+FORBIDDEN_FILES = ("state.json", "blackbox.jsonl", "blackbox.lock", "idea.md", "runtime/usage.jsonl", "constraints.md")
 # Re-mounted read-only on top of the writable run root.  `checks/` is here
 # because the eval harness copies its product checks into the run: an executor
 # that could rewrite them would be grading its own product.
@@ -93,6 +93,7 @@ CONTROL_PLANE_FILES = (
     "AUDIT_TRAIL.md",
     "checkpoint.json",
     "runtime/usage.jsonl",
+    "constraints.md",
 )
 CONTROL_PLANE_DIRS = ("runtime/evidence", "checks")
 # The directories that hold the verifier's reports.  A producer may write next
@@ -389,6 +390,48 @@ def _xdg_extra_masks(home: Path) -> list[Path]:  # noqa: C901
         if variable == "HERMES_CONFIG_PATH":
             add(candidate.parent / ".env")
     return extras
+
+
+
+def _system_override_mask_args(home: Path) -> list[str]:
+    """bwrap options masking operator-overridden paths that fall under SYSTEM_ROOTS.
+
+    If FACTORY_POLICIES_FILE, FACTORY_CHECKPOINT_DIR, etc. point into /etc, /opt,
+    /var, /srv (SYSTEM_ROOTS) with world-readable permissions, the executor_user
+    branch already mounts those roots read-only -- but an override inside them
+    would still be visible through the ro-bind.  Mask each existing override path
+    with --ro-bind /dev/null so the executor cannot read the real file.
+    """
+    args: list[str] = []
+    seen: set[str] = set()
+    for variable in (
+        "FACTORY_CHECKPOINT_DIR",
+        "FACTORY_OPERATOR_CONFIG",
+        "FACTORY_POLICIES_FILE",
+        "FACTORY_PLUGINS_DIR",
+        "HERMES_HOME",
+        "HERMES_CONFIG_PATH",
+        "OPENCODE_CONFIG",
+    ):
+        raw = os.environ.get(variable, "").strip()
+        if not raw:
+            continue
+        candidate = Path(raw).expanduser()
+        absolute = Path(os.path.abspath(candidate))
+        # Only mask paths under SYSTEM_ROOTS (others are already covered by
+        # home_mask_args or are not control-plane secrets).
+        under_system = any(
+            absolute.is_relative_to(Path(root)) for root in SYSTEM_ROOTS
+        )
+        if not under_system:
+            continue
+        canonical = str(absolute)
+        if canonical in seen:
+            continue
+        seen.add(canonical)
+        if os.path.lexists(absolute):
+            args.extend(["--ro-bind", "/dev/null", canonical])
+    return args
 
 
 def home_mask_args(  # noqa: C901
@@ -707,6 +750,9 @@ def sandbox_command(  # noqa: C901
         for system_dir in SYSTEM_ROOTS:
             if os.path.isdir(system_dir):
                 args.extend(["--ro-bind", system_dir, system_dir])
+        # SEC-1A-07: mask operator-overridden paths that fall under SYSTEM_ROOTS
+        # (e.g. FACTORY_POLICIES_FILE=/opt/...) so executor_user cannot read them.
+        args.extend(_system_override_mask_args(home))
     else:
         # Read-only root (`--ro-bind / /`) cannot accept overlay mounts such as
         # `--ro-bind /dev/null /var/run/docker.sock` in socket_mask_args:
@@ -836,6 +882,23 @@ def sandbox_command(  # noqa: C901
     bound_dirs: list[Path] = []
     for item in read_write:
         path = Path(item).expanduser()
+        # SEC-1A-05: check the symlink chain BEFORE resolve(), not just the leaf.
+        raw = Path(os.path.abspath(path))
+        try:
+            if raw.is_relative_to(run):
+                reject_symlink_chain(run, raw)
+            elif raw.is_relative_to(home):
+                reject_symlink_chain(home, raw)
+            else:
+                reject_symlink_chain(Path(raw.anchor), raw)
+        except ValueError:
+            # Python < 3.9 doesn't have is_relative_to; fall back to parents check.
+            if run in raw.parents or raw == run:
+                reject_symlink_chain(run, raw)
+            elif home in raw.parents or raw == home:
+                reject_symlink_chain(home, raw)
+            else:
+                reject_symlink_chain(Path(raw.anchor), raw)
         if path.is_symlink():
             raise RuntimeFailure(f"refusing to expose a symlink to the executor: {path}")
         if not path.exists():

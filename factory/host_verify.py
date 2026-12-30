@@ -190,12 +190,38 @@ _GO_NOOP_FLAGS = frozenset({"-n", "-exec"})
 # Maven spell options as single-dash words (`go test -race -count=1`), so
 # scanning every token would read `-cover` as `-c` and refuse a real run.
 _BUNDLED_SHORT_FLAG_RUNNERS = frozenset({"pytest", "unittest", "rspec"})
+# Long (--prefix) forbidden flags for prefix-match on argparse abbreviations.
+# e.g. --he matches --help, --co matches --collect-only, --ver matches --version.
+_LONG_FORBIDDEN_FLAGS = frozenset(
+    f for f in (_NOOP_FLAGS | _CONFIG_OVERRIDE_FLAGS) if f.startswith("--")
+)
+# Go's flag package accepts --flag identically to -flag; --exec, --c, --n,
+# --list, --help all bypass exact-set checks.
+_GO_LONG_FORBIDDEN = frozenset({"-exec", "-c", "-n", "-list", "-help"})
 
 
 def _invokes_short_flag_runner(argv: list[str]) -> bool:
-    """Does argv run pytest/unittest/rspec, directly or via `python -m`?"""
+    """Does argv run pytest/unittest/rspec, directly or via `python -m`?
+
+    Also handles `python3 -u -m pytest ...`: interpreter short flags
+    (-B, -E, -I, -O, -P, -S, -s, -u, -v, -q) may appear before `-m`.
+    """
+    _INTERP_SHORT_FLAGS = frozenset({"B", "E", "I", "O", "P", "S", "s", "u", "v", "q"})
     first = Path(argv[0]).name if argv else ""
     if first.startswith("python"):
+        # Scan past interpreter short flags to find `-m <module>`.
+        idx = 1
+        while idx < len(argv) and argv[idx].startswith("-") and not argv[idx].startswith("--"):
+            for ch in argv[idx][1:]:
+                if ch == "m":
+                    # -m takes the next arg as the module name.
+                    if idx + 1 < len(argv):
+                        first = Path(argv[idx + 1]).name
+                        return first in _BUNDLED_SHORT_FLAG_RUNNERS
+                    return False
+                if ch not in _INTERP_SHORT_FLAGS:
+                    break
+            idx += 1
         if len(argv) > 2 and argv[1] == "-m":
             first = Path(argv[2]).name
         elif len(argv) > 1:
@@ -226,21 +252,29 @@ def _forbidden_execution_flag(argv: list[str]) -> str | None:
             return flag
         if flag in _CONFIG_OVERRIDE_FLAGS:
             return flag
-        if go_test and flag in _GO_NOOP_FLAGS:
-            return flag
-        if (
-            bundled
-            and flag.startswith("-")
-            and not flag.startswith("--")
-            and len(flag) > 2
-        ):
-            # Bundled short flags (`pytest -qc`, `-qh`, `-qV`) hide a no-op or
-            # config override inside one token.
-            for short in flag[1:]:
-                if short in _BUNDLED_SHORT_FLAGS:
-                    return f"-{short}"
-                if short in _BUNDLED_SHORT_VALUE_FLAGS:
-                    break
+        if go_test:
+            # Go's flag package accepts --flag identically to -flag.
+            normalized = "-" + flag.lstrip("-") if flag.startswith("-") else flag
+            if normalized in _GO_NOOP_FLAGS or normalized in _GO_LONG_FORBIDDEN:
+                return flag
+        if bundled:
+            if flag.startswith("-") and not flag.startswith("--") and len(flag) > 2:
+                # Bundled short flags (`pytest -qc`, `-qh`, `-qV`) hide a no-op or
+                # config override inside one token.
+                for short in flag[1:]:
+                    if short in _BUNDLED_SHORT_FLAGS:
+                        return f"-{short}"
+                    if short in _BUNDLED_SHORT_VALUE_FLAGS:
+                        break
+            # Argparse long-flag abbreviations: `--he` matches `--help`, etc.
+            # Only flags with >= 4 chars after `--` can be ambiguous abbreviations
+            # (e.g. `--ver` -> `--version`, `--co` -> `--collect-only`).
+            if (
+                flag.startswith("--")
+                and len(flag) >= 4
+                and any(forbidden.startswith(flag) for forbidden in _LONG_FORBIDDEN_FLAGS)
+            ):
+                return flag
     return None
 
 
@@ -558,9 +592,11 @@ def replay_report(  # noqa: C901
             continue
         key = tuple(argv)
         if key in seen:
-            result.evidence.append(
-                f"host replay: check {check.number} repeats the same command; the first run stands"
-            )
+            # SEC-1A-08: do not skip duplicates during planning — every check
+            # is validated against the cached _run result.  Only the unique
+            # command count counts toward max_commands.
+            seen.add(key)  # already there; keep idempotent
+            planned.append((check, argv))
             continue
         seen.add(key)
         planned.append((check, argv))
@@ -596,9 +632,11 @@ def replay_report(  # noqa: C901
             )
         return result
 
-    if len(planned) > cfg["max_commands"]:
+    # SEC-1A-08: count max_commands by unique commands, not total checks.
+    unique_commands = {tuple(argv) for _, argv in planned}
+    if len(unique_commands) > cfg["max_commands"]:
         result.errors.append(
-            f"the verification report asks the host to replay {len(planned)} commands; "
+            f"the verification report asks the host to replay {len(unique_commands)} unique commands; "
             f"budget.yaml verify_max_commands is {cfg['max_commands']}"
         )
         return result
@@ -608,10 +646,22 @@ def replay_report(  # noqa: C901
         _sandbox_unavailable(result, cfg, detail)
         return result
 
+    # SEC-1A-08: run _run once per unique argv, validate every check against
+    # the cached result.
+    ran: dict[tuple[str, ...], tuple[int | None, str, str | None]] = {}
     for check, argv in planned:
+        key = tuple(argv)
         command = " ".join(argv)
-        result.executed += 1
-        exit_code, output, problem = _run(argv, run_dir, cfg["timeout_s"])
+        if key not in ran:
+            exit_code, output, problem = _run(argv, run_dir, cfg["timeout_s"])
+            ran[key] = (exit_code, output, problem)
+            result.executed += 1
+        else:
+            result.evidence.append(
+                f"host replay: check {check.number} repeats cached command; "
+                f"reusing result from first run"
+            )
+        exit_code, output, problem = ran[key]
         if problem is not None:
             result.errors.append(
                 f"verification check {check.number} ({command}): the host's replay {problem}"

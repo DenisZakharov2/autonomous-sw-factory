@@ -164,17 +164,30 @@ def write_bytes_nofollow(  # noqa: C901
     """
     if ".." in Path(path).parts:
         raise JournalError(f"refusing path with '..' components: {path}")
+    # Apply expanduser() uniformly on both POSIX and Windows
+    abs_path = Path(os.path.abspath(Path(path).expanduser()))
     if not hasattr(os, "O_NOFOLLOW") or not hasattr(os, "O_DIRECTORY"):
-        # Windows: reject symlinks in the target and its existing parents and
-        # flush each write to disk before replacing the file.
-        current = Path(path)
+        # Windows: enforce anchor containment, reject symlinks, reject non-regular
+        # files, and clean up .tmp on OSError.
+        if anchor is not None:
+            anchor_path = Path(os.path.abspath(Path(anchor).expanduser()))
+            try:
+                abs_path.relative_to(anchor_path)
+            except ValueError as exc:
+                raise JournalError(f"path escapes the write anchor: {abs_path}") from exc
+            if abs_path == anchor_path:
+                raise JournalError(f"path equals the write anchor: {abs_path}")
+
+        # Check symlinks in all components (using lexical path, not resolved)
+        current = abs_path
         while True:
             if current.is_symlink():
-                raise JournalError(f"refusing to write through symlink: {path}")
+                raise JournalError(f"refusing to write through symlink: {abs_path}")
             parent = current.parent
             if parent == current:
                 break
             current = parent
+
         path.parent.mkdir(parents=True, exist_ok=True)
         if append:
             with path.open("ab") as f:
@@ -184,14 +197,24 @@ def write_bytes_nofollow(  # noqa: C901
         else:
             # Write to temp then replace
             tmp = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.{secrets.token_hex(4)}.tmp")
-            with tmp.open("wb") as f:
-                f.write(data)
-                f.flush()
-                os.fsync(f.fileno())
-            os.replace(tmp, path)
+            renamed = False
+            try:
+                with tmp.open("wb") as f:
+                    f.write(data)
+                    f.flush()
+                    os.fsync(f.fileno())
+                # Check if target exists and is not a regular file
+                if path.exists() and not path.is_file():
+                    raise JournalError(f"refusing to overwrite non-regular file: {path}")
+                os.replace(tmp, path)
+                renamed = True
+            except OSError as exc:
+                raise JournalError(f"refusing to write {path}: {exc}") from exc
+            finally:
+                if not renamed:
+                    with contextlib.suppress(OSError):
+                        os.unlink(tmp)
         return
-
-    abs_path = Path(os.path.abspath(path))
     anchor_path, components = _split_anchor(abs_path, anchor)
     try:
         run_root_fd = os.open(anchor_path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)

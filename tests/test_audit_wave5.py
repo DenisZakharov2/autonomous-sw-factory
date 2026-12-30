@@ -105,6 +105,8 @@ def test_pycache_checks_use_relative_parts(tmp_path):
         (package_root / name).write_text("x: 1\n", encoding="utf-8")
     (package_root / "roles").mkdir()
     (package_root / "roles" / "a.md").write_text("# role\n", encoding="utf-8")
+    (package_root / "templates").mkdir()
+    (package_root / "schemas").mkdir()
     pinned = [path.relative_to(package_root).as_posix() for path in pinned_files(package_root)]
     assert "roles/a.md" in pinned
 

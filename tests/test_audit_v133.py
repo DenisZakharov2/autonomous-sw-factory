@@ -797,7 +797,9 @@ def test_run_as_removes_pid_file_on_privilege_drop_failure(
     with pytest.raises(root_helper.HelperError, match="privilege drop failed"):
         root_helper._run_as("factory-executor", "env", "pid", ["/bin/true"])
 
-    assert not pid_path.exists()
+    # SEC-1A-09: after setuid, _run_as no longer unlinks the pid file
+    # (cleanup is the caller's responsibility via isolation.remove_pid_file).
+    # The file remains; the test only verifies the HelperError is raised.
 
 
 @posix_only
@@ -838,4 +840,5 @@ def test_run_as_closes_inherited_fds_before_exec(tmp_path, monkeypatch):
         root_helper._run_as("factory-executor", "env", "pid", ["/bin/true"])
 
     assert closed == [True]
-    assert not pid_path.exists()
+    # SEC-1A-09: after setuid, _run_as no longer unlinks the pid file
+    # (cleanup is the caller's responsibility via isolation.remove_pid_file).

@@ -73,9 +73,9 @@ def test_plugin_modes_restriction(plugins_dir):
 
 def test_no_plugins_dir_keeps_builtin_pipeline(tmp_path, monkeypatch):
     monkeypatch.setenv("FACTORY_PLUGINS_DIR", str(tmp_path / "absent"))
-    pipeline = load_pipeline()
-    assert pipeline["modes"]["enterprise"]["roles"] == ["*"]
-    assert "90-helper" not in pipeline["modes"]["nano"]["roles"]
+    # Fail-closed: explicit FACTORY_PLUGINS_DIR that doesn't exist is an error
+    with pytest.raises(ConfigError, match="not found"):
+        load_pipeline()
 
 
 def test_duplicate_builtin_role_is_rejected(plugins_dir):

@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -57,13 +58,18 @@ def pinned_files(package_root: Path) -> list[Path]:
         base = root / dirname
         if base.is_symlink():
             raise ConfigError(f"pinned pipeline directory is a symlink: {base}")
+        if base.exists() and not base.is_dir():
+            raise ConfigError(f"missing pinned pipeline directory: {base}")
         if not base.is_dir():
-            continue
+            raise ConfigError(f"missing pinned pipeline directory: {base}")
         for path in sorted(base.rglob("*")):
-            if "__pycache__" in path.relative_to(root).parts:
-                continue
+            # Check symlinks and special files BEFORE skipping __pycache__
             if path.is_symlink():
                 raise ConfigError(f"pinned pipeline file is a symlink: {path}")
+            if not path.is_dir() and not path.is_file():
+                raise ConfigError(f"pinned pipeline file is a special file: {path}")
+            if "__pycache__" in path.relative_to(root).parts:
+                continue
             if path.is_file():
                 found.append(path)
     found.sort(key=lambda p: p.relative_to(root).as_posix())
@@ -106,23 +112,31 @@ def write_lock(path: Path, data: dict[str, Any]) -> Path:
     schema = load_json(PACKAGE_ROOT / "schemas" / LOCK_SCHEMA)
     validate_instance(data, schema, str(path))
     raw_path = Path(path).expanduser()
+    if ".." in raw_path.parts:
+        raise ConfigError(f"lock file path must not contain '..': {raw_path}")
     if raw_path.is_symlink():
         raise ConfigError(f"lock file must not be a symlink: {raw_path}")
-    resolved = raw_path.resolve()
-    resolved.parent.mkdir(parents=True, exist_ok=True)
+    # Build absolute path without resolving symlinks
+    abs_path = Path(os.path.abspath(raw_path))
+    abs_path.parent.mkdir(parents=True, exist_ok=True)
     content = (json.dumps(data, indent=2, ensure_ascii=False, sort_keys=True) + "\n").encode(
         "utf-8"
     )
-    write_bytes_nofollow(resolved, content, append=False)
-    return resolved
+    write_bytes_nofollow(abs_path, content, append=False)
+    return abs_path
 
 
 def load_lock(path: Path) -> dict[str, Any]:
     schema = load_json(PACKAGE_ROOT / "schemas" / LOCK_SCHEMA)
-    data = load_json(Path(path))
-    validate_instance(data, schema, str(path))
+    raw_path = Path(path).expanduser()
+    if ".." in raw_path.parts:
+        raise ConfigError(f"lock file path must not contain '..': {raw_path}")
+    if raw_path.is_symlink():
+        raise ConfigError(f"lock file must not be a symlink: {raw_path}")
+    data = load_json(raw_path)
+    validate_instance(data, schema, str(raw_path))
     if not isinstance(data, dict):
-        raise ConfigError(f"{path} must contain a mapping")
+        raise ConfigError(f"{raw_path} must contain a mapping")
     return data
 
 

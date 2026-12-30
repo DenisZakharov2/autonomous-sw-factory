@@ -707,7 +707,7 @@ class _Handler(BaseHTTPRequestHandler):
                 self._fail(400, "an absolute-form http:// URL is required")
                 return
             host = parts.hostname.lower().rstrip(".")
-        elif not parts.scheme and self.path.startswith("/"):
+        elif not parts.scheme and not parts.netloc and self.path.startswith("/"):
             # Origin-form: the proxy serves exactly one upstream, so the
             # host is that upstream; the same allowlist check applies.
             host = settings.upstream_host
@@ -744,7 +744,7 @@ class _Handler(BaseHTTPRequestHandler):
         if len(lengths) > 1:
             self._fail(400, "multiple Content-Length headers")
             return
-        if self.headers.get("Transfer-Encoding"):
+        if self.headers.get_all("Transfer-Encoding"):
             self._fail(411, "chunked request bodies are not accepted")
             return
         length = 0
@@ -797,6 +797,13 @@ class _Handler(BaseHTTPRequestHandler):
                 continue
             if lower in connection_tokens:
                 continue
+            # SEC-1A-10: reject invalid header names and control characters.
+            if not re.fullmatch(r"[!#$%&'*+\-.^_`|~0-9A-Za-z]+", name):
+                self._fail(400, f"invalid header name: {name!r}")
+                return
+            if any(ord(c) < 0x20 or ord(c) == 0x7F for c in value):
+                self._fail(400, f"header value carries control characters: {name!r}")
+                return
             if "\r" in value or "\n" in value:
                 self._fail(400, "header value carries a newline")
                 return
@@ -860,9 +867,9 @@ class _Handler(BaseHTTPRequestHandler):
                     break
                 self.wfile.write(chunk)
                 self.wfile.flush()
-        except (OSError, http.client.HTTPException) as exc:
+        except (OSError, http.client.HTTPException, ValueError, UnicodeEncodeError) as exc:
             if not self._headers_sent:
-                self._fail(502, f"upstream request failed: {type(exc).__name__}")
+                self._fail(400, f"upstream request failed: {type(exc).__name__}")
         finally:
             connection.close()
             self.close_connection = True

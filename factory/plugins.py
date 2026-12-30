@@ -90,9 +90,20 @@ def plugins_fingerprint(root: Path | None = None) -> tuple[tuple[Any, ...], ...]
 
 def discover_plugins(root: Path | None = None) -> list[dict[str, Any]]:  # noqa: C901
     """Validate every plugin under the root; fail closed on the first bad one."""
-    base = root if root is not None else plugins_root()
+    env_set = bool(os.environ.get(PLUGINS_DIR_ENV, "").strip())
+    if root is None:
+        base = plugins_root()
+        explicit = env_set
+    else:
+        base = root
+        explicit = True
     if base.is_symlink():
         raise ConfigError(f"plugins root must not be a symlink: {base}")
+    if explicit:
+        if not base.exists():
+            raise ConfigError(f"plugins root not found: {base}")
+        if not base.is_dir():
+            raise ConfigError(f"plugins root is not a directory: {base}")
     if not base.is_dir():
         return []
     plugins: list[dict[str, Any]] = []
@@ -105,6 +116,8 @@ def discover_plugins(root: Path | None = None) -> list[dict[str, Any]]:  # noqa:
         manifest = entry / "plugin.yaml"
         if manifest.is_symlink():
             raise ConfigError(f"plugin {entry.name}: plugin.yaml must not be a symlink")
+        if manifest.exists() and not manifest.is_file():
+            raise ConfigError(f"plugin {entry.name}: plugin.yaml must be a regular file")
         if not manifest.is_file():
             continue
         data = _read_yaml(manifest)

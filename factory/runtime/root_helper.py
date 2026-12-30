@@ -27,6 +27,7 @@ import os
 import platform
 import re
 import signal
+import stat
 import sys
 import time
 from pathlib import Path, PurePosixPath
@@ -727,22 +728,27 @@ def _effective_ids(uid: int, gid: int):
 
     Пока euid равен uid исполнителя, ядро откажет в сигнале чужой группе,
     даже если PGID успел переиспользоваться другим пользователем.
+
+    Использует setresuid/setresgid (не seteuid/setegid), чтобы реальный UID
+    тоже перешёл на uid. В Linux kill_ok_by_cred() проверяет cred->uid
+    (real UID), а не только cred->euid: при ruid=0 остаётся возможность
+    сигналить root-процессы, чей pgid переиспользовался.
     """
-    old_euid = os.geteuid()
-    old_egid = os.getegid()
+    old_ruid, old_euid, old_suid = os.getresuid()
+    old_rgid, old_egid, old_sgid = os.getresgid()
     change_egid = old_egid != gid
     change_euid = old_euid != uid
     if change_egid:
-        os.setegid(gid)
+        os.setresgid(gid, gid, old_sgid)
     if change_euid:
-        os.seteuid(uid)
+        os.setresuid(uid, uid, old_suid)
     try:
         yield
     finally:
         if change_euid:
-            os.seteuid(old_euid)
+            os.setresuid(old_ruid, old_euid, old_suid)
         if change_egid:
-            os.setegid(old_egid)
+            os.setresgid(old_rgid, old_egid, old_sgid)
 
 
 def _terminate(pidfd: int, pid: int, uid: int, gid: int, user: str) -> bool:  # noqa: C901
@@ -821,6 +827,11 @@ def _validate_command(command: list[str]) -> Path:
         cmd_path = raw_path.resolve(strict=True)
     except OSError as exc:
         raise HelperError(f"command does not exist: {command[0]}") from exc
+    cmd_stat = cmd_path.stat()
+    if not stat.S_ISREG(cmd_stat.st_mode):
+        raise HelperError(f"command {command[0]} is not a regular file")
+    if not cmd_stat.st_mode & 0o111:
+        raise HelperError(f"command {command[0]} is not executable")
     if not _root_owned(cmd_path) or not _root_owned_chain(cmd_path.parent):
         raise HelperError(f"command {command[0]} is not root-owned or parent is writable by others")
     if cmd_path.parts[:2] not in COMMAND_PREFIXES:
@@ -922,12 +933,21 @@ def _run_as(user: str, env_file: str, pid_file: str, command: list[str]) -> None
     parsed = _parse_env_file(env_path)
     resolved_cmd = _validate_command(command)
 
+    # SEC-1A-09: reject unsupported architecture BEFORE creating pid_path
+    # and BEFORE setuid, so no .pid file is left behind on this error.
+    arch = platform.machine().lower()
+    if arch not in _CAPSET_NR_BY_ARCH:
+        raise HelperError(f"unsupported architecture for capset: {arch}")
+
+    pid_written = False
+    privileges_dropped = False
     try:
         fd = _open_nofollow(pid_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
         try:
             os.fchown(fd, 0, gid)
             os.fchmod(fd, 0o644)
             _write_all(fd, str(os.getpid()).encode("ascii"))
+            pid_written = True
         finally:
             os.close(fd)
 
@@ -938,6 +958,7 @@ def _run_as(user: str, env_file: str, pid_file: str, command: list[str]) -> None
         os.setgroups([])
         os.setgid(gid)
         os.setuid(uid)
+        privileges_dropped = True
         if (
             os.getuid() != uid
             or os.geteuid() != uid
@@ -952,13 +973,20 @@ def _run_as(user: str, env_file: str, pid_file: str, command: list[str]) -> None
                 str(resolved_cmd), [str(resolved_cmd), *command[1:]], _child_env(parsed, user)
             )
         except OSError as exc:
-            with contextlib.suppress(OSError):
-                pid_path.unlink(missing_ok=True)
+            # After setuid we are uid and cannot unlink a root-owned file in
+            # /run/factory-executor (0750 root:root).  The ineffective unlink
+            # after setuid is removed; isolation.remove_pid_file() handles
+            # post-setuid cleanup from the root side.
             print(f"factory-root-helper: cannot exec {command[0]}: {exc}", file=sys.stderr)
             os._exit(127)
     except BaseException:
-        with contextlib.suppress(OSError):
-            pid_path.unlink(missing_ok=True)
+        # Clean up pid_path only while still root (before setuid).  After
+        # setuid we are uid and the unlink would fail with EACCES; the
+        # caller (isolation.remove_pid_file) is responsible for post-setuid
+        # cleanup.
+        if pid_written and not privileges_dropped:
+            with contextlib.suppress(OSError):
+                pid_path.unlink(missing_ok=True)
         raise
 
 

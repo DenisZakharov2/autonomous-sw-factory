@@ -63,6 +63,7 @@ from .root_helper import (
     render_helper_script,
     validate_operator,
 )
+from .staging import reject_symlink_chain
 
 EXECUTOR_USER_DEFAULT = "factory-executor"
 HELPER_PATH = Path("/usr/local/libexec/factory-root-helper")
@@ -210,16 +211,22 @@ def _setfacl(args: list[str]) -> None:
 
 
 def _setfacl_quiet(args: list[str]) -> None:
-    """`setfacl` без паники: «нет такой записи» — это нормальное состояние."""
+    """`setfacl` без паники: «нет такой записи» / «нет такого файла» /
+    «Operation not permitted» — нормальные состояния при отзыве."""
     completed = _run(["setfacl", "-P", *args])
     if completed.returncode == 0:
         return
     detail = (completed.stderr or "").strip()
-    if "No such entry" in detail or "No such file" in detail:
+    acceptable = ("No such entry", "No such file", "Operation not supported", "Operation not permitted")
+    if any(phrase in detail for phrase in acceptable):
         return
-    if "Operation not supported" in detail:
-        return
-    raise ExecutorUserError(f"setfacl {' '.join(args)}: {detail}")
+    # Line-by-line: some lines may be acceptable while others are real errors.
+    remaining = [
+        line for line in (completed.stderr or "").splitlines()
+        if not any(phrase in line for phrase in acceptable)
+    ]
+    if remaining:
+        raise ExecutorUserError(f"setfacl {' '.join(args)}: {'; '.join(remaining[:3])}")
 
 
 def _grant_traverse(user: str, path: Path) -> None:
@@ -300,12 +307,26 @@ def grant_run_tree(user: str, run_dir: Path) -> None:
     (см. docs/runtime.md §6).
     """
     ensure_traverse(user, run_dir)
+    resolved_run = run_dir.resolve()
     for relative in _executor_write_dirs(run_dir):
         target = run_dir / relative
+        # SEC-1A-06: reject intermediate symlinks in the path chain.
+        try:
+            reject_symlink_chain(run_dir, target)
+        except RuntimeFailure as exc:
+            raise ExecutorUserError(f"refusing a symlinked executor target: {target}") from exc
         if target.is_symlink():
             raise ExecutorUserError(f"refusing a symlinked executor target: {target}")
         if not target.is_dir():
             continue
+        resolved_target = target.resolve()
+        # SEC-1A-06: containment — target must be strictly inside run_dir.
+        if resolved_target == resolved_run or resolved_run not in resolved_target.parents:
+            raise ExecutorUserError(
+                f"executor target {target} escapes run directory {run_dir}"
+            )
+        # SEC-1A-06: ensure traverse on intermediate directories for multi-level paths.
+        ensure_traverse(user, target)
         _grant_writable_tree(user, target, relative)
         # The witness directories live inside `artifacts/` and `tasks/`.  A
         # default ACL on those roots would hand every new `verification/`
@@ -399,11 +420,25 @@ def _revoke_control_plane(user: str, run_dir: Path) -> None:
 
 
 def revoke_run_tree(user: str, run_dir: Path) -> None:
-    """Убрать все ACL исполнителя с дерева прогона после завершения шага."""
+    """Убрать все ACL исполнителя с дерева прогона после завершения шага.
+
+    Обе команды (-R -x и -R -k) выполняются независимо: если первая
+    падает с "Operation not permitted" на чужом файле, вторая всё равно
+    снимет default-ACL. Ошибки собираются и поднимаются в конце.
+    """
     if run_dir.is_symlink():
         raise ExecutorUserError(f"refusing a symlinked run directory: {run_dir}")
-    _setfacl_quiet(["-R", "-x", f"u:{user}", str(run_dir)])
-    _setfacl_quiet(["-R", "-k", str(run_dir)])
+    errors: list[str] = []
+    try:
+        _setfacl_quiet(["-R", "-x", f"u:{user}", str(run_dir)])
+    except ExecutorUserError as exc:
+        errors.append(str(exc))
+    try:
+        _setfacl_quiet(["-R", "-k", str(run_dir)])
+    except ExecutorUserError as exc:
+        errors.append(str(exc))
+    if errors:
+        raise ExecutorUserError("; ".join(errors))
 
 
 def _env_escape(value: str) -> str:
@@ -595,18 +630,12 @@ def setup_executor_user(user: str, operator: str) -> dict[str, Any]:
     if _helper_sha256(HELPER_PATH) != expected_hash:
         # An old helper survives a package upgrade otherwise: setup was only
         # checking `is_file()`, leaving security fixes unapplied at root.
-        # Clean the staging copy up: the recipe below renders a fresh one, so
-        # a failed setup leaves no temporary directory behind.
-        shutil.rmtree(staging, ignore_errors=True)
+        # Keep the staging copy intact: the operator installs it from the
+        # 0700 factory-setup-* directory below (no /tmp predictable path).
         raise ExecutorUserError(
             f"установленный root-helper устарел: {HELPER_PATH} не совпадает с версией пакета.\n"
-            "Обновите его и повторите настройку:\n"
-            f"  {shlex.quote(sys.executable)} -c \"from pathlib import Path; "
-            "from factory.runtime.root_helper import render_helper_script; "
-            "p = Path('/tmp/factory-root-helper'); p.write_text(render_helper_script()); "
-            "p.chmod(0o755)\"\n"
-            "  sudo install -D -m 0755 -o root -g root /tmp/factory-root-helper "
-            f"{HELPER_PATH}\n"
+            "Обновите helper из безопасного staging-каталога и повторите настройку:\n"
+            f"  sudo install -D -m 0755 -o root -g root {shlex.quote(str(helper))} {HELPER_PATH}\n"
             "  factory setup-executor\n"
         )
     try:

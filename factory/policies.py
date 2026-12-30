@@ -79,6 +79,10 @@ def load_policies(path: str | Path | None = None) -> dict[str, Any]:
         return {"schema_version": "1.0", "policies": {}}
     if not target.is_file():
         raise ConfigError(f"policies file is not a regular file: {target}")
+    # Reject NUL bytes in the raw file before YAML parsing
+    raw = target.read_bytes()
+    if b"\x00" in raw:
+        raise ConfigError(f"policies file contains NUL byte: {target}")
     data = _read_yaml(target)
     schema = load_json(SCHEMA_DIR / "policies.schema.json")
     validate_instance(data, schema, str(target))
@@ -106,6 +110,10 @@ def policies_config_errors(path: str | Path | None = None) -> list[str]:  # noqa
             pid = str(policy.get("id"))
             if policy.get("type") == "command":
                 argv = [str(token) for token in policy.get("argv") or []]
+                # Reject NUL bytes in argv
+                for token in argv:
+                    if "\x00" in token:
+                        errors.append(f"{pid}: argv token contains NUL byte: {token!r}")
                 if not is_allowlisted(argv):
                     errors.append(
                         f"{pid}: argv {argv!r} is not allowed by budget.yaml verify_commands"
@@ -115,6 +123,17 @@ def policies_config_errors(path: str | Path | None = None) -> list[str]:  # noqa
                     errors.append(f"{pid}: argv uses a forbidden no-op flag {forbidden!r}")
                 if "cwd_relative" in policy and _safe_relative(str(policy["cwd_relative"])) is None:
                     errors.append(f"{pid}: cwd_relative must stay inside the run")
+                # Reject NaN/Inf timeout_s
+                timeout_raw = policy.get("timeout_s")
+                if timeout_raw is not None:
+                    try:
+                        timeout_val = float(timeout_raw)
+                    except (TypeError, ValueError):
+                        errors.append(f"{pid}: timeout_s is not a number: {timeout_raw!r}")
+                    else:
+                        import math
+                        if not math.isfinite(timeout_val):
+                            errors.append(f"{pid}: timeout_s must be finite, got {timeout_raw!r}")
             else:
                 artifact_id = str(policy.get("artifact") or "")
                 if (
@@ -142,7 +161,15 @@ def policies_config_errors(path: str | Path | None = None) -> list[str]:  # noqa
 
 def _safe_relative(raw: str) -> str | None:
     """A cwd_relative must stay inside the run and never escape it."""
+    if "\x00" in raw:
+        return None
     if Path(raw).is_absolute():
+        return None
+    # Reject Windows drive-relative paths (e.g. C:\foo or C:/foo)
+    if len(raw) >= 2 and raw[1] == ":":
+        return None
+    # Reject backslash paths
+    if "\\" in raw:
         return None
     parts = Path(raw).parts
     if ".." in parts:
@@ -215,6 +242,11 @@ def _eval_sections(
         return [f"{pid}: artifact {artifact_id!r} is not in the artifact registry"]
     spec = entries.get(artifact_id) or {}
     raw = str(spec.get("path") or f"artifacts/{artifact_id}")
+    # Reject absolute paths and NUL bytes in artifact path
+    if "\x00" in raw:
+        return [f"{pid}: artifact {artifact_id!r} path contains NUL byte"]
+    if Path(raw).is_absolute():
+        return [f"{pid}: artifact {artifact_id!r} path must not be absolute: {raw}"]
     if "{" in raw:
         return [
             f"{pid}: artifact {artifact_id!r} uses a templated path {raw!r}; "
@@ -262,7 +294,11 @@ def evaluate_policies(
             failures = _eval_sections(run_dir, policy, registry)
             detail = str(policy["artifact"])
         if failures:
-            (result.failures if required else result.warnings).extend(failures)
+            # Command policies are security-critical: never downgrade to warnings.
+            if policy["type"] == "command":
+                result.failures.extend(failures)
+            else:
+                (result.failures if required else result.warnings).extend(failures)
             status = "FAIL" if required else "WARN"
         else:
             status = "PASS"

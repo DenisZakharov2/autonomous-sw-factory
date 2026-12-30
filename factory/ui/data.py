@@ -14,6 +14,7 @@ from __future__ import annotations
 import errno
 import hashlib
 import json
+import math
 import os
 import re
 import threading
@@ -22,13 +23,14 @@ from collections import OrderedDict
 from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar, cast
 
 from ..config import PACKAGE_ROOT, load_pipeline
 from ..engine import status_summary
 from ..errors import FactoryError, RunError
 from ..journal import EVENT_TYPES, VERDICTS, read_events, verify_chain
 from ..metrics import compute_metrics
+from ..paths import RUN_ID_RE
 from ..paths import run_dir as safe_run_dir
 from ..paths import runs_root as default_runs_root
 from ..plugins import plugins_fingerprint
@@ -39,10 +41,20 @@ from ..usage_report import build_usage_report
 
 
 def _number(value: Any) -> int | float | None:
-    """Extract a numeric value, returning None for non-numeric or boolean."""
+    """Extract a finite numeric value; bool, NaN and Infinity are not numbers."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
     return value
+
+
+def _reject_json_constant(token: str) -> Any:
+    """NaN/Infinity have no JSON spelling; a dashboard file with one is corrupt."""
+    raise ValueError(f"non-finite JSON number {token!r} is not allowed")
+
+
+T = TypeVar("T")
 
 
 TAIL_LIMIT = 50
@@ -93,12 +105,12 @@ def _cache_put(key: str, signature: Any, value: Any) -> None:
             _cache.popitem(last=False)
 
 
-def _cached(key: str, signature: Any, produce: Callable[[], Any]) -> Any:
+def _cached(key: str, signature: Any, produce: Callable[[], T]) -> T:
     with _cache_lock:
         hit = _cache.get(key)
         if hit is not None and hit[0] == signature:
             _cache.move_to_end(key)
-            return hit[1]
+            return cast(T, hit[1])
     value = produce()
     _cache_put(key, signature, value)
     return value
@@ -142,8 +154,15 @@ def project_title(run_path: Path) -> str:
 
 def _tail_lines(path: Path, limit: int) -> list[str]:
     """The last `limit` non-empty lines, read backwards from the end of the file."""
+    if path.is_symlink():
+        return []
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
     try:
-        with path.open("rb") as handle:
+        fd = os.open(path, flags)
+    except OSError:
+        return []
+    with os.fdopen(fd, "rb") as handle:
+        try:
             handle.seek(0, os.SEEK_END)
             remaining = handle.tell()
             block = 64 * 1024
@@ -160,8 +179,8 @@ def _tail_lines(path: Path, limit: int) -> list[str]:
             if remaining > 0:
                 handle.seek(remaining - 1)
                 previous = handle.read(1)
-    except OSError:
-        return []
+        except OSError:
+            return []
     lines = [line for line in data.decode("utf-8", "replace").splitlines() if line.strip()]
     if remaining > 0 and previous != b"\n" and lines:
         lines = lines[1:]
@@ -296,8 +315,8 @@ def _timeseries(run_path: Path, metrics: list[str], bucket: str) -> dict[str, An
                 if not line:
                     continue
                 try:
-                    record = json.loads(line)
-                except json.JSONDecodeError:
+                    record = json.loads(line, parse_constant=_reject_json_constant)
+                except (ValueError, UnicodeDecodeError):
                     continue
                 if isinstance(record, dict):
                     usage_records.append(record)
@@ -328,7 +347,7 @@ def _timeseries(run_path: Path, metrics: list[str], bucket: str) -> dict[str, An
                         totals[metric] = totals.get(metric, 0) + val
                         present.add(metric)
             cumulative: dict[int, dict[str, int | float | None]] = {}
-            running: dict[str, int | float] = {}
+            running: dict[str, float] = {}
             seen: set[str] = set()
             for order_value in sorted(stage_order.values()):
                 for metric in fields:
@@ -344,14 +363,14 @@ def _timeseries(run_path: Path, metrics: list[str], bucket: str) -> dict[str, An
             for event in events:
                 ts = event.get("timestamp_utc")
                 stage = event.get("stage")
-                order_value = stage_order.get(str(stage)) if stage is not None else None
+                stage_order_value = stage_order.get(str(stage)) if stage is not None else None
                 for metric in metrics:
                     if metric not in fields:
                         continue
-                    if order_value is None:
+                    if stage_order_value is None:
                         value: int | float | None = None
                     else:
-                        value = cumulative.get(order_value, {}).get(metric)
+                        value = cumulative.get(stage_order_value, {}).get(metric)
                     points.append({"t": ts, "stage": stage, "metric": metric, "value": value})
 
         elif bucket == "stage":
@@ -359,14 +378,20 @@ def _timeseries(run_path: Path, metrics: list[str], bucket: str) -> dict[str, An
             pipeline = _pipeline()
             stage_order_ids = {s["id"] for s in pipeline["stages"]}
             stage_first_ts: dict[str, str] = {}
-            stage_order: list[str] = []
+            stage_sequence: list[str] = []
             for event in events:
                 stage = event.get("stage")
-                if stage and stage in stage_order_ids and stage not in stage_first_ts:
-                    stage_first_ts[stage] = event.get("timestamp_utc")
-                    stage_order.append(stage)
+                ts = event.get("timestamp_utc")
+                if (
+                    isinstance(stage, str)
+                    and isinstance(ts, str)
+                    and stage in stage_order_ids
+                    and stage not in stage_first_ts
+                ):
+                    stage_first_ts[stage] = ts
+                    stage_sequence.append(stage)
 
-            for stage in stage_order:
+            for stage in stage_sequence:
                 ts = stage_first_ts[stage]
                 for metric in metrics:
                     value = None
@@ -430,7 +455,7 @@ def _usage_for_stage(usage_records: list[dict[str, Any]], stage: str | None, fie
     """Sum usage field for records exactly at the given stage."""
     if not stage:
         return None
-    total = 0
+    total: int | float = 0
     has_value = False
     for record in usage_records:
         if record.get("stage") == stage:
@@ -461,8 +486,8 @@ def tail_events(path: Path, limit: int = TAIL_LIMIT) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     for line in _tail_lines(path, limit):
         try:
-            event = json.loads(line)
-        except json.JSONDecodeError:
+            event = json.loads(line, parse_constant=_reject_json_constant)
+        except (ValueError, UnicodeDecodeError):
             continue
         if isinstance(event, dict):
             rows.append(_event_row(event))
@@ -506,8 +531,8 @@ def read_events_from(path: Path, offset: int) -> tuple[list[dict[str, Any]], int
             if not line.strip():
                 continue
             try:
-                event = json.loads(line.decode("utf-8"))
-            except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+                event = json.loads(line.decode("utf-8"), parse_constant=_reject_json_constant)
+            except (UnicodeDecodeError, ValueError) as exc:
                 raise FactoryError(f"{path}: invalid JSON at byte {position}: {exc}") from exc
             if isinstance(event, dict):
                 events.append(event)
@@ -710,7 +735,7 @@ def _chain_cache(run_path: Path) -> dict[str, Any] | None:
         hit = _cache.get(f"chain:{run_path}")
     if hit is None or hit[0] != signature:
         return None
-    return hit[1]
+    return cast(dict[str, Any], hit[1])
 
 def chain_report(run_id: str, root: str | Path | None = None, refresh: bool = False) -> dict[str, Any]:
     """`verify_chain` on demand (1.8 ms per event), cached by journal `(mtime, size)`."""
@@ -722,7 +747,7 @@ def chain_report(run_id: str, root: str | Path | None = None, refresh: bool = Fa
         with _cache_lock:
             hit = _cache.get(key)
         if hit is not None and hit[0] == signature:
-            return hit[1]
+            return cast(dict[str, Any], hit[1])
     errors = verify_chain(journal, run_path / "state.json")
     seqs = []
     for error in errors:
@@ -742,6 +767,11 @@ def chain_report(run_id: str, root: str | Path | None = None, refresh: bool = Fa
 
 
 def _delta(a_val: Any, b_val: Any) -> dict[str, Any] | None:
+    # bool and non-finite floats are not measurements: never leak them into JSON.
+    if isinstance(a_val, (bool, float)) and _number(a_val) is None:
+        a_val = None
+    if isinstance(b_val, (bool, float)) and _number(b_val) is None:
+        b_val = None
     if a_val is None and b_val is None:
         return None
     if a_val is None:
@@ -776,7 +806,7 @@ def compare_runs(run_id_a: str, run_id_b: str, root: str | Path | None = None) -
     metrics_a = payload_a.get("metrics", {})
     metrics_b = payload_b.get("metrics", {})
     metric_keys = set(metrics_a.keys()) | set(metrics_b.keys())
-    metrics_delta = {}
+    metrics_delta: dict[str, Any] = {}
     for key in sorted(metric_keys):
         delta = _delta(metrics_a.get(key), metrics_b.get(key))
         if delta is not None:
@@ -790,11 +820,11 @@ def compare_runs(run_id_a: str, run_id_b: str, root: str | Path | None = None) -
         set(stages_a.keys()) | set(stages_b.keys()),
         key=lambda stage_id: (stage_order.get(stage_id, 10**6), stage_id),
     )
-    stages_delta = []
+    stages_delta: list[dict[str, Any]] = []
     for stage_id in stage_ids:
         sa = stages_a.get(stage_id)
         sb = stages_b.get(stage_id)
-        stage_delta = {"stage_id": stage_id}
+        stage_delta: dict[str, Any] = {"stage_id": stage_id}
         if sa and sb:
             for field in ("status", "gate_status", "tokens", "seconds", "attempts"):
                 a_val = sa.get(field)
@@ -808,32 +838,32 @@ def compare_runs(run_id_a: str, run_id_b: str, root: str | Path | None = None) -
         elif sa:
             stage_delta["a_status"] = sa.get("status")
             stage_delta["a_gate_status"] = sa.get("gate_status")
-            stage_delta["a_tokens"] = sa.get("tokens")
-            stage_delta["a_seconds"] = sa.get("seconds")
-            stage_delta["a_attempts"] = sa.get("attempts")
+            stage_delta["a_tokens"] = _number(sa.get("tokens"))
+            stage_delta["a_seconds"] = _number(sa.get("seconds"))
+            stage_delta["a_attempts"] = _number(sa.get("attempts"))
         else:
             # sb is guaranteed to exist here (not in sa and not in both)
             stage_delta["b_status"] = sb.get("status") if sb else None
             stage_delta["b_gate_status"] = sb.get("gate_status") if sb else None
-            stage_delta["b_tokens"] = sb.get("tokens") if sb else None
-            stage_delta["b_seconds"] = sb.get("seconds") if sb else None
-            stage_delta["b_attempts"] = sb.get("attempts") if sb else None
+            stage_delta["b_tokens"] = _number(sb.get("tokens")) if sb else None
+            stage_delta["b_seconds"] = _number(sb.get("seconds")) if sb else None
+            stage_delta["b_attempts"] = _number(sb.get("attempts")) if sb else None
         stages_delta.append(stage_delta)
 
     # Traceability delta
     trace_a = payload_a.get("trace", {})
     trace_b = payload_b.get("trace", {})
-    trace_delta = {
+    trace_delta: dict[str, Any] = {
         "a": {
-            "coverage": trace_a.get("coverage"),
-            "covered": trace_a.get("covered"),
-            "total": trace_a.get("total"),
+            "coverage": _number(trace_a.get("coverage")),
+            "covered": _number(trace_a.get("covered")),
+            "total": _number(trace_a.get("total")),
             "uncovered": trace_a.get("uncovered", []),
         },
         "b": {
-            "coverage": trace_b.get("coverage"),
-            "covered": trace_b.get("covered"),
-            "total": trace_b.get("total"),
+            "coverage": _number(trace_b.get("coverage")),
+            "covered": _number(trace_b.get("covered")),
+            "total": _number(trace_b.get("total")),
             "uncovered": trace_b.get("uncovered", []),
         },
     }
@@ -841,27 +871,36 @@ def compare_runs(run_id_a: str, run_id_b: str, root: str | Path | None = None) -
     for field in ("coverage", "covered", "total"):
         av = trace_a.get(field)
         bv = trace_b.get(field)
-        if isinstance(av, (int, float)) and isinstance(bv, (int, float)):
-            delta = bv - av
+        if _number(av) is not None and _number(bv) is not None:
+            a_num = cast(int | float, av)
+            b_num = cast(int | float, bv)
+            value_delta = b_num - a_num
             delta_pct = None
-            if av != 0:
-                delta_pct = round(delta / abs(av) * 100, 1)
-            trace_delta[f"delta_{field}"] = delta
+            if a_num != 0:
+                delta_pct = round(value_delta / abs(a_num) * 100, 1)
+            trace_delta[f"delta_{field}"] = value_delta
             trace_delta[f"delta_{field}_pct"] = delta_pct
 
     # Totals delta (usage)
     usage_a = payload_a.get("usage", {}).get("totals", {})
     usage_b = payload_b.get("usage", {}).get("totals", {})
-    totals_delta = {}
+    totals_delta: dict[str, Any] = {}
     for field in ("tokens", "seconds", "usd", "api_calls", "steps"):
         av = usage_a.get(field)
         bv = usage_b.get(field)
-        if isinstance(av, (int, float)) and isinstance(bv, (int, float)):
-            delta = bv - av
+        if _number(av) is not None and _number(bv) is not None:
+            a_num = cast(int | float, av)
+            b_num = cast(int | float, bv)
+            value_delta = b_num - a_num
             delta_pct = None
-            if av != 0:
-                delta_pct = round(delta / abs(av) * 100, 1)
-            totals_delta[field] = {"a": av, "b": bv, "delta": delta, "delta_pct": delta_pct}
+            if a_num != 0:
+                delta_pct = round(value_delta / abs(a_num) * 100, 1)
+            totals_delta[field] = {
+                "a": a_num,
+                "b": b_num,
+                "delta": value_delta,
+                "delta_pct": delta_pct,
+            }
 
     return {
         "a": {"run_id": run_id_a, "project": payload_a["header"]["project"]},
@@ -913,9 +952,14 @@ def revision(
     in the run payload without passing through the journal.
     """
     run_path = _run_path(run_id, root)
+    state_file = run_path / "state.json"
+    if state_file.is_symlink():
+        return None
     try:
-        state = json.loads((run_path / "state.json").read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        state = json.loads(
+            state_file.read_text(encoding="utf-8"), parse_constant=_reject_json_constant
+        )
+    except (OSError, UnicodeDecodeError, ValueError):
         return None
     if not isinstance(state, dict):
         return None
@@ -1067,8 +1111,8 @@ def _read_artifact(run_path: Path, name: str) -> list[str] | None:
     return lines
 
 
-def _artifact_stamp(run_path: Path, name: str) -> tuple[int, int] | None:
-    """(mtime_ns, size) of an artifact file, or None if missing."""
+def _artifact_stamp(run_path: Path, name: str) -> tuple[int, int, int] | None:
+    """(mtime_ns, size, inode) of an artifact file, or None if missing."""
     return _stamp(_artifact_path(run_path, name))
 
 
@@ -1150,19 +1194,49 @@ def compare_artifact_data(run_id_a: str, run_id_b: str, root: str | Path | None 
     }
 
 
+def _deliverables_stamp(run_path: Path) -> tuple[tuple[str, tuple[int, int, int]], ...]:
+    """Stamps of existing `tasks/*/deliverable.md` files, symlinks skipped."""
+    tasks_dir = run_path / "tasks"
+    if tasks_dir.is_symlink() or not tasks_dir.is_dir():
+        return ()
+    try:
+        entries = sorted(tasks_dir.iterdir(), key=lambda item: item.name)
+    except OSError:
+        return ()
+    stamps: list[tuple[str, tuple[int, int, int]]] = []
+    for task_dir in entries:
+        if task_dir.is_symlink() or not task_dir.is_dir():
+            continue
+        deliverable = task_dir / "deliverable.md"
+        if deliverable.is_symlink() or not deliverable.is_file():
+            continue
+        stamp = _stamp(deliverable)
+        if stamp is not None:
+            stamps.append((task_dir.name, stamp))
+    return tuple(stamps)
+
+
 def _reliability(run_path: Path) -> dict[str, Any]:
     """Reliability probe + budget summary, memoised like the other sections.
 
     `reliability_check` re-verifies the whole hash chain, so it must not run
-    uncached on every poll. The signature covers state, journal and usage
-    ledger stamps; a probe failure degrades to nulls plus `reliability_error`
-    (the dashboard never fails because of the probe, and no fake status is
-    invented outside the reliability-check schema enum).
+    uncached on every poll. The signature covers state, journal, usage ledger,
+    checkpoint.json, stage artifacts, product tests and task deliverables; a
+    probe failure degrades to nulls plus `reliability_error` (the dashboard
+    never fails because of the probe, and no fake status is invented outside
+    the reliability-check schema enum).
     """
+    artifacts = run_path / "artifacts"
     signature = (
         _stamp(run_path / "state.json"),
         _stamp(run_path / "blackbox.jsonl"),
         _stamp(run_path / "runtime" / "usage.jsonl"),
+        _stamp(run_path / "checkpoint.json"),
+        _stamp(artifacts / "spec.md"),
+        _stamp(artifacts / "acceptance.md"),
+        _stamp(artifacts / "traceability.json"),
+        _tests_stamp(run_path),
+        _deliverables_stamp(run_path),
     )
 
     def produce() -> dict[str, Any]:
@@ -1337,10 +1411,15 @@ def _usage_totals(entry: Path) -> dict[str, Any]:
     `role` grouping avoids the pipeline load that `stage` grouping pays for on
     every call; totals do not depend on the grouping.
     """
+
+    def produce() -> dict[str, Any]:
+        report, _warning = build_usage_report(entry.name, group_by="role", root=entry.parent)
+        return cast(dict[str, Any], report["totals"])
+
     return _cached(
         f"totals:{entry}",
         _stamp(entry / "runtime" / "usage.jsonl"),
-        lambda: build_usage_report(entry.name, group_by="role", root=entry.parent)[0]["totals"],
+        produce,
     )
 
 
@@ -1348,10 +1427,12 @@ def _run_row(entry: Path) -> dict[str, Any]:
     """One row of the runs index: `state.json` and `idea.md` only, never a bundle."""
     state_file = entry / "state.json"
     try:
-        state = json.loads(state_file.read_text(encoding="utf-8"))
+        state = json.loads(
+            state_file.read_text(encoding="utf-8"), parse_constant=_reject_json_constant
+        )
         if not isinstance(state, dict):
             raise TypeError("state.json is not a JSON object")
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError, TypeError) as exc:
+    except (OSError, UnicodeDecodeError, ValueError, TypeError) as exc:
         return {
             "run_id": entry.name,
             "project": project_title(entry),
@@ -1363,8 +1444,12 @@ def _run_row(entry: Path) -> dict[str, Any]:
             "updated_at": None,
             "event_count": None,
         }
-    stage = state.get("current_stage")
-    totals = _usage_totals(entry)
+    raw_stage = state.get("current_stage")
+    stage = raw_stage if isinstance(raw_stage, str) else None
+    try:
+        totals = _usage_totals(entry)
+    except (FactoryError, OSError):
+        totals = {}
     stage_statuses = state.get("stage_status")
     stage_status = (
         stage_statuses.get(stage) if isinstance(stage_statuses, dict) and stage else None
@@ -1390,13 +1475,19 @@ def list_runs(root: str | Path | None = None) -> dict[str, Any]:
         for entry in base.iterdir():
             if entry.is_symlink() or not entry.is_dir():
                 continue
+            if not RUN_ID_RE.fullmatch(entry.name):
+                continue
             if not (entry / "state.json").is_file():
                 continue
             if (entry / "state.json").is_symlink():
                 continue
             stamps.append(f"{entry.name}={_stamp(entry / 'state.json')}{_stamp(entry / 'runtime' / 'usage.jsonl')}")
             signature = (_stamp(entry / "state.json"), _stamp(entry / "runtime" / "usage.jsonl"))
-            rows.append(_cached(f"row:{entry}", signature, lambda e=entry: _run_row(e)))
+
+            def load_row(path: Path = entry) -> dict[str, Any]:
+                return _run_row(path)
+
+            rows.append(_cached(f"row:{entry}", signature, load_row))
     rows.sort(key=lambda row: str(row.get("updated_at") or ""), reverse=True)
     return {
         "runs": rows,
@@ -1422,6 +1513,7 @@ def portfolio_summary(root: str | Path | None = None) -> dict[str, Any]:
             entry for entry in base.iterdir()
             if not entry.is_symlink()
             and entry.is_dir()
+            and RUN_ID_RE.fullmatch(entry.name)
             and (entry / "state.json").is_file()
             and not (entry / "state.json").is_symlink()
         )
@@ -1439,12 +1531,16 @@ def portfolio_summary(root: str | Path | None = None) -> dict[str, Any]:
         active = 0
         for entry in entries:
             try:
-                state = json.loads((entry / "state.json").read_text(encoding="utf-8"))
-            except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+                state = json.loads(
+                    (entry / "state.json").read_text(encoding="utf-8"),
+                    parse_constant=_reject_json_constant,
+                )
+            except (OSError, UnicodeDecodeError, ValueError):
                 continue
             if not isinstance(state, dict):
                 continue
-            stage_id = state.get("current_stage")
+            raw_stage = state.get("current_stage")
+            stage_id = raw_stage if isinstance(raw_stage, str) else None
             stage_statuses = state.get("stage_status")
             if not isinstance(stage_statuses, dict):
                 stage_statuses = {}
@@ -1465,7 +1561,10 @@ def portfolio_summary(root: str | Path | None = None) -> dict[str, Any]:
             status = "complete" if stage_id is None and not blocked else ("blocked" if blocked else "active")
             if status == "active":
                 active += 1
-            totals = _usage_totals(entry)
+            try:
+                totals = _usage_totals(entry)
+            except (FactoryError, OSError):
+                totals = {}
             tokens = totals.get("tokens") or 0
             usd = totals.get("usd") or 0.0
             total_tokens += tokens

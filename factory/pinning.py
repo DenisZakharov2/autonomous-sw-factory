@@ -43,7 +43,7 @@ def default_lock_path(package_root: Path | None = None) -> Path:
     return (package_root or PACKAGE_ROOT) / LOCK_NAME
 
 
-def pinned_files(package_root: Path) -> list[Path]:
+def pinned_files(package_root: Path) -> list[Path]:  # noqa: C901
     """Every pinned file under `package_root`, sorted by relative posix path."""
     root = Path(package_root)
     found: list[Path] = []

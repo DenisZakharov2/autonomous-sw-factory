@@ -5,8 +5,11 @@ import argparse
 
 
 def cmd_ui(args: argparse.Namespace) -> int:
+    from ...errors import FactoryError
     from ...ui.server import serve
 
+    if not 0 <= args.port <= 65535:
+        raise FactoryError(f"--port must be between 0 and 65535, got {args.port}")
     return serve(
         runs_dir=args.runs_dir,
         host=args.host,

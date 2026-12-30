@@ -443,7 +443,7 @@ class WorktreeWorkspace:
                 _reject_symlink_chain(worktree, source)
                 raw_target = self.run_dir / rel_norm
                 _reject_symlink_chain(self.run_dir, raw_target)
-                target = raw_target.resolve()
+                target = raw_target
                 if os.path.lexists(source):
                     payload = _read_regular(source)
                     backups.append((target, current))

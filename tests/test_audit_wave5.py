@@ -273,9 +273,13 @@ def test_setup_executor_cleans_staging_on_stale_helper(tmp_path, monkeypatch):
     monkeypatch.setattr(isolation, "helper_installed", lambda: True)
     monkeypatch.setattr(isolation, "render_helper_script", lambda: "new helper")
     monkeypatch.setattr(isolation.tempfile, "mkdtemp", fake_mkdtemp)
-    with pytest.raises(isolation.ExecutorUserError, match="устарел"):
+    with pytest.raises(isolation.ExecutorUserError, match="устарел") as exc:
         isolation.setup_executor_user("factory-executor", "alice")
-    assert not staging.exists()
+    # SEC-1A-02: the stale-helper path keeps the 0700 staging directory so the
+    # operator can install the freshly rendered helper from it.
+    helper = staging / "factory-root-helper"
+    assert helper.read_text(encoding="utf-8") == "new helper"
+    assert str(helper) in str(exc.value)
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="root helper runs on Linux only")

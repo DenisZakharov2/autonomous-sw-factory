@@ -46,7 +46,6 @@ import shlex
 import shutil
 import stat
 import subprocess
-import sys
 import tempfile
 from collections.abc import Iterator
 from pathlib import Path
@@ -114,12 +113,16 @@ def privileged(args: list[str], input: bytes | None = None) -> None:
             f"root-helper не установлен: {HELPER_PATH}. "
             "Выполните `factory setup-executor`."
         )
-    completed = subprocess.run(
-        ["pkexec", "--disable-internal-agent", str(HELPER_PATH), *args],  # noqa: S607
-        capture_output=True,
-        input=input,
-        check=False,
-    )
+    try:
+        completed = subprocess.run(
+            ["pkexec", "--disable-internal-agent", str(HELPER_PATH), *args],  # noqa: S607
+            capture_output=True,
+            input=input,
+            check=False,
+            timeout=300,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise ExecutorUserError(f"root-helper {' '.join(args)} timed out") from exc
     if completed.returncode != 0:
         detail = (completed.stderr or completed.stdout or b"").decode("utf-8", "replace").strip()
         raise ExecutorUserError(

@@ -133,13 +133,12 @@ def _product_check_block(run_dir: Path) -> str:
         cwd=run_dir,
         env=env,
         capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
         timeout=120,
         check=False,
     )
-    output = (completed.stdout or "") + (completed.stderr or "")
+    output = (completed.stdout or b"").decode("utf-8", "replace") + (
+        completed.stderr or b""
+    ).decode("utf-8", "replace")
     lines = [line.strip() for line in output.splitlines() if line.strip()]
     claimed = lines[-1] if lines else "OK"
     return (

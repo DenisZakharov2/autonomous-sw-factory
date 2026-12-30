@@ -39,6 +39,7 @@ def cmd_run(args: argparse.Namespace) -> int:  # noqa: C901
     span_recorder = (
         SpanRecorder(args.spans_path) if getattr(args, "spans_path", None) else None
     )
+    executor = _build_executor(args)
 
     root = _runs_root(args)
     run_dir = safe_run_dir(args.run_id, root)
@@ -78,7 +79,6 @@ def cmd_run(args: argparse.Namespace) -> int:  # noqa: C901
                 f"run {args.run_id!r} already exists; "
                 f"{', '.join(conflicts)} only apply when creating a new run"
             )
-    executor = _build_executor(args)
     if not args.json:
         print(f"RUN {args.run_id} executor={args.executor} max_steps={args.max_steps}")
 

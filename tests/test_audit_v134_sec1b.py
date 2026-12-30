@@ -3,29 +3,25 @@ from __future__ import annotations
 
 import json
 import os
-import stat
-import tempfile
 from pathlib import Path
 
 import pytest
 
 from factory.errors import ConfigError, JournalError, QuarantineError
-from factory.runtime.base import RuntimeFailure
-from factory.pinning import build_lock, check_lock, load_lock, pinned_files, write_lock
 from factory.paths import write_bytes_nofollow
+from factory.pinning import load_lock, pinned_files, write_lock
+from factory.plugins import discover_plugins, plugin_role_cards
+from factory.policies import evaluate_policies, policies_config_errors
 from factory.quarantine import (
     add_lock_entry,
     decide,
-    hash_skill_dir,
     purge_quarantined_skill,
     quarantine_skill,
     scan_skill,
     verify_lock,
 )
-from factory.policies import evaluate_policies, policies_config_errors
-from factory.plugins import discover_plugins, plugin_role_cards, plugins_root
+from factory.runtime.base import RuntimeFailure
 from factory.runtime.staging import reject_symlink_chain
-
 
 # =============================================================================
 # SEC-1B-03: paths.py write_bytes_nofollow Windows anchor/symlink/tmp fixes
@@ -374,7 +370,7 @@ stages: {}
             lock_path=lock_path,
             runner=capturing_runner,
         )
-        assert False, "Expected QuarantineError"
+        assert False, "Expected QuarantineError"  # noqa: B011
     except QuarantineError as exc:
         assert "changed during scan" in str(exc), f"Unexpected message: {exc}"
 
@@ -498,7 +494,7 @@ stages: {}
 
     try:
         scan_skill(skill_dir, no_llm=True, runner=failing_runner)
-        assert False, "Expected QuarantineError"
+        assert False, "Expected QuarantineError"  # noqa: B011
     except QuarantineError as exc:
         assert "not valid JSON" in str(exc) or "OSError" in str(exc)
 
@@ -766,16 +762,13 @@ def test_policies_eval_sections_strict_utf8(tmp_path: Path) -> None:
 # SEC-1B-06: plugins.py fixes
 # =============================================================================
 
-def test_plugins_discover_fail_closed_on_explicit_missing_dir(tmp_path: Path) -> None:
+def test_plugins_discover_fail_closed_on_explicit_missing_dir(
+    tmp_path: Path, monkeypatch
+) -> None:
     """discover_plugins must fail closed when explicit FACTORY_PLUGINS_DIR is missing."""
-    import os
-    os.environ["FACTORY_PLUGINS_DIR"] = str(tmp_path / "nonexistent")
-
-    try:
-        with pytest.raises(ConfigError, match="not found"):
-            discover_plugins()
-    finally:
-        del os.environ["FACTORY_PLUGINS_DIR"]
+    monkeypatch.setenv("FACTORY_PLUGINS_DIR", str(tmp_path / "nonexistent"))
+    with pytest.raises(ConfigError, match="not found"):
+        discover_plugins()
 
 
 def test_plugins_discover_fail_closed_on_file_instead_of_dir(tmp_path: Path) -> None:
@@ -851,22 +844,15 @@ stages: {}
         plugin_role_cards(plugins_root)
 
 
-def test_plugins_default_dir_missing_returns_empty() -> None:
+def test_plugins_default_dir_missing_returns_empty(
+    tmp_path: Path, monkeypatch
+) -> None:
     """discover_plugins must return [] when default ~/.factory/plugins doesn't exist."""
-    import os
-    # Ensure FACTORY_PLUGINS_DIR is not set
-    if "FACTORY_PLUGINS_DIR" in os.environ:
-        del os.environ["FACTORY_PLUGINS_DIR"]
-
-    # Mock home to a temp path without .factory/plugins
-    with tempfile.TemporaryDirectory() as tmp_home:
-        os.environ["HOME"] = tmp_home
-        try:
-            result = discover_plugins()
-            assert result == []
-        finally:
-            if "HOME" in os.environ:
-                del os.environ["HOME"]
+    monkeypatch.delenv("FACTORY_PLUGINS_DIR", raising=False)
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    assert discover_plugins() == []
 
 
 # =============================================================================

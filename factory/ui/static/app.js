@@ -66,6 +66,7 @@ const STATUS = {
   ACCEPTED_RISK: { ico: "◷", label: "риск принят", cls: "warn" },
   DRAFT: { ico: "○", label: "draft", cls: "idle" }
 };
+const getStatus = (k) => (k != null && Object.prototype.hasOwnProperty.call(STATUS, k) ? STATUS[k] : null);
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (value) => String(value == null ? "" : value)
@@ -91,7 +92,7 @@ function applyDataStyles(root) {
 
 function statusBadge(value, id) {
   const attr = id ? ` id="${id}"` : "";
-  const st = STATUS[value];
+  const st = getStatus(value);
   if (!st) return `<span class="badge idle"${attr}><span class="ico">·</span><span>${esc(value || "—")}</span></span>`;
   return `<span class="badge ${st.cls}"${attr}><span class="ico">${st.ico}</span><span>${esc(st.label)}</span></span>`;
 }
@@ -355,9 +356,10 @@ function scheduleRuns() {
 function renderRuns(data) {
   const runs = data.runs || [];
   const params = new URLSearchParams(location.search);
-  const q = (params.get("q") || "").toLowerCase();
+  const qRaw = params.get("q") || "";
+  const q = qRaw.toLowerCase();
   const rqInput = $("#runs-q");
-  if (rqInput && rqInput.value !== (params.get("q") || "")) rqInput.value = params.get("q") || "";
+  if (rqInput && rqInput.value !== qRaw) rqInput.value = qRaw;
   let filtered = runs;
   if (q) {
     filtered = runs.filter((r) => {
@@ -416,7 +418,7 @@ function renderRuns(data) {
   if (!sorted.length) {
     $("#runs-body").innerHTML = `<div class="empty">ничего не найдено — <a href="#" id="runs-reset">сбросить</a></div>`;
     const r = $("#runs-reset");
-    if (r) r.addEventListener("click", (e) => { e.preventDefault(); history.replaceState(null, "", location.pathname); loadRuns(); });
+    if (r) r.addEventListener("click", (e) => { e.preventDefault(); history.replaceState(null, "", location.pathname); if (runsData) renderRuns(runsData); else { runsEtag = null; loadRuns(); } });
     return;
   }
   $("#runs-body").innerHTML = header;
@@ -449,9 +451,9 @@ function renderRuns(data) {
       const np = new URLSearchParams(location.search);
       np.set("sort", key);
       np.set("dir", ndir);
-      np.set("q", q);
+      if (qRaw) np.set("q", qRaw); else np.delete("q");
       history.replaceState(null, "", "?" + np.toString());
-      loadRuns();
+      if (runsData) renderRuns(runsData); else loadRuns();
     });
   }
   if (runSel) {
@@ -497,7 +499,7 @@ function renderStages(data) {
     body.innerHTML = `<table><thead><tr><th>Стадия</th><th>Статус</th><th>Гейт</th><th>Попытки</th>
       <th class="num">Токены</th><th class="num">Секунды</th></tr></thead><tbody>
       ${data.stages.map((stage) => {
-        const st = STATUS[stage.status] || { ico: "○", label: stage.status || "—", cls: "idle" };
+        const st = getStatus(stage.status) || { ico: "○", label: stage.status || "—", cls: "idle" };
         const cls = stage.applicable ? st.cls : "idle";
         return `<tr data-stage="${esc(stage.id)}" class="stage-row"><td class="mono">${esc(stage.id)}</td>
           <td>${stage.applicable
@@ -510,7 +512,7 @@ function renderStages(data) {
     return;
   }
   body.innerHTML = `<div class="chips">${data.stages.map((stage) => {
-    const st = STATUS[stage.status] || { ico: "○", label: stage.status || "—", cls: "idle" };
+    const st = getStatus(stage.status) || { ico: "○", label: stage.status || "—", cls: "idle" };
     const active = data.header.current_stage === stage.id;
     const cls = [stage.applicable ? st.cls : "idle na", active ? "active" : ""].join(" ").trim();
     const gate = `${stage.gate}${stage.gate_status ? " · " + stage.gate_status : ""}`;
@@ -532,7 +534,7 @@ function renderNow(data) {
   const eventHtml = last ? `<div class="now-event">
       <div class="line1"><span class="seq">#${esc(last.seq)}</span>
         <span class="mono">${esc(last.event_type)}</span>
-        ${last.verdict ? `<span class="badge ${(STATUS[last.verdict] || {}).cls || "idle"}"><span class="ico">${(STATUS[last.verdict] || {}).ico || "·"}</span><span>${esc(last.verdict)}</span></span>` : ""}
+        ${last.verdict ? `<span class="badge ${(getStatus(last.verdict) || {}).cls || "idle"}"><span class="ico">${(getStatus(last.verdict) || {}).ico || "·"}</span><span>${esc(last.verdict)}</span></span>` : ""}
         <span class="muted nowrap ml-auto">${esc(shortTime(last.timestamp_utc))}</span></div>
       <div class="meaning">${esc(last.meaning || "—")}</div>
       <div class="meta">роль <span class="mono">${esc(last.role || "—")}</span>
@@ -541,7 +543,7 @@ function renderNow(data) {
       ${last.action ? `<div class="meta">действие: ${esc(last.action)}</div>` : ""}
     </div>` : '<div class="empty">событий пока нет</div>';
   const counters = Object.entries(now.task_counts).sort().map(([status, count]) => {
-    const st = STATUS[status] || { ico: "·", cls: "idle" };
+    const st = getStatus(status) || { ico: "·", cls: "idle" };
     return `<span class="counter ${st.cls}"><span>${st.ico}</span><span class="muted">${esc(status)}</span><b>${count}</b></span>`;
   }).join("");
   body.innerHTML = `<div class="now-grid">
@@ -560,7 +562,7 @@ function renderTasks(data) {
   body.innerHTML = `<table><thead><tr><th>Задача</th><th>Владелец</th><th>REQ</th><th>Статус</th>
     <th class="num">Попытки</th><th>Lease</th><th>Отказы</th><th>Файлы</th></tr></thead><tbody>
     ${data.tasks.map((task) => {
-      const st = STATUS[task.status] || { ico: "○", label: task.status, cls: "idle" };
+      const st = getStatus(task.status) || { ico: "○", label: task.status, cls: "idle" };
       const files = task.allowed_files || [];
       const shown = files.slice(0, 2).map((f) => `<span class="tag" title="${esc(f)}">${esc(f)}</span>`).join("");
       const more = files.length > 2 ? `<span class="tag">+${files.length - 2}</span>` : "";
@@ -600,7 +602,7 @@ function renderUsage(data) {
     ["tokens_billable", "к оплате"], ["tokens", "всего токенов"], ["seconds", "секунды"]
   ].map(([key, label]) =>
     `<div class="stat"><div class="k">${label}</div><div class="v">${key === "seconds" ? secondsLabel(totals[key]) : numCell(totals[key])}</div></div>`).join("");
-  const usd = totals.usd == null || totals.usd === 0 ? '<span class="muted">не измерено</span>' : `$${Number(totals.usd).toFixed(4)}`;
+  const usd = totals.usd == null ? '<span class="muted">не измерено</span>' : `$${Number(totals.usd).toFixed(4)}`;
   body.innerHTML = `
     ${budgetRow("лимит токенов", totals.tokens || 0, budget.tokens, (v) => num(v))}
     ${budgetRow("лимит минут", (totals.seconds || 0) / 60, budget.minutes, (v) => Number(v).toFixed(0))}
@@ -1046,7 +1048,7 @@ function journalRowHtml(event) {
     <td class="mono">${esc(event.stage || "—")}</td>
     <td class="mono">${esc(event.role || "—")}</td>
     <td class="mono">${esc(event.event_type)}</td>
-    <td>${event.verdict ? `<span class="badge ${(STATUS[event.verdict] || {}).cls || "idle"}"><span class="ico">${(STATUS[event.verdict] || {}).ico || "·"}</span><span>${esc(event.verdict)}</span></span>` : '<span class="muted">—</span>'}</td>
+    <td>${event.verdict ? `<span class="badge ${(getStatus(event.verdict) || {}).cls || "idle"}"><span class="ico">${(getStatus(event.verdict) || {}).ico || "·"}</span><span>${esc(event.verdict)}</span></span>` : '<span class="muted">—</span>'}</td>
     <td><span class="cut-text" title="${esc(event.meaning || "")}">${esc(event.meaning || "")}</span></td></tr>`;
 }
 
@@ -1701,6 +1703,11 @@ function renderCompareMetrics(metrics) {
   const pct = (v) => v == null ? "не измерено" : `${Math.round(v * 100)}%`;
   const minutes = (v) => v == null ? "не измерено" : `${Number(v).toFixed(1)} мин`;
   const usd = (v) => v == null ? "не измерено" : `$${Number(v).toFixed(2)}`;
+  const reasons = (v) => {
+    if (v == null) return "не измерено";
+    if (!Array.isArray(v)) return String(v);
+    return v.map((r) => (r && typeof r === "object" ? `${r.reason_code ?? ""} × ${r.count ?? ""}` : String(r))).join(", ");
+  };
   const fmt = {
     first_pass_rate: pct,
     rework_rate: pct,
@@ -1711,6 +1718,7 @@ function renderCompareMetrics(metrics) {
     cost_per_artifact_usd: usd,
     verification_coverage: pct,
     traceability_coverage: pct,
+    top_reject_reasons: reasons,
   };
   const labels = {
     first_pass_rate: "первый проход",
@@ -1744,7 +1752,7 @@ function renderCompareTotals(totals) {
   const fmt = {
     tokens: (v) => num(v),
     seconds: (v) => secondsLabel(v),
-    usd: (v) => v == null || v === 0 ? "не измерено" : `$${Number(v).toFixed(4)}`,
+    usd: (v) => v == null ? "не измерено" : `$${Number(v).toFixed(4)}`,
     api_calls: (v) => num(v),
     steps: (v) => num(v),
   };
@@ -1796,8 +1804,8 @@ function renderCompareStages(stages) {
     const dSecPct = s.delta_seconds_pct;
     const dAtt = s.delta_attempts;
     const dAttPct = s.delta_attempts_pct;
-    const aSt = STATUS[aStatus] || { ico: "○", cls: "idle" };
-    const bSt = STATUS[bStatus] || { ico: "○", cls: "idle" };
+    const aSt = getStatus(aStatus) || { ico: "○", cls: "idle" };
+    const bSt = getStatus(bStatus) || { ico: "○", cls: "idle" };
     return `<tr>
       <td class="mono">${esc(s.stage_id)}</td>
       <td><span class="badge ${aSt.cls}"><span class="ico">${aSt.ico}</span><span>${esc(aStatus)}</span></span></td>
@@ -1837,7 +1845,7 @@ function renderCompareTrace(trace) {
         <div><div class="muted fs-11">A</div><div class="big">${esc(aCov)}</div></div>
         <div class="bar"><span data-pct="${a.coverage ? (a.coverage * 100) : 0}"></span></div>
         <div><div class="muted fs-11">B</div><div class="big">${esc(bCov)}</div></div>
-        <div class="muted fs-12">${deltaBadge(dCov, dCovPct)}</div>
+        <div class="muted fs-12">${deltaBadge(dCov == null ? null : Math.round(dCov * 1000) / 10, dCovPct)}</div>
       </div>
       <div class="muted mt-4">${esc(a.covered || 0)} из ${esc(a.total || 0)} → ${esc(b.covered || 0)} из ${esc(b.total || 0)} ${deltaBadge(dCovered, dCoveredPct)} · всего ${deltaBadge(dTotal, dTotalPct)}</div>
     </div>
@@ -2085,7 +2093,12 @@ function boot() {
   startEventStream();
   ticker = setInterval(tick, 1000);
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible" && !paused) poll();
+    if (document.visibilityState === "hidden") {
+      if (eventSource) { eventSource.close(); eventSource = null; }
+    } else if (document.visibilityState === "visible" && !paused) {
+      startEventStream();
+      poll();
+    }
   });
 }
 

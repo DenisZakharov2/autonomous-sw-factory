@@ -423,6 +423,7 @@ def _ensure_user(user: str) -> None:
             user,
         ],
         check=False,
+        timeout=60,
     )
     if completed.returncode != 0:
         raise HelperError(f"useradd {user} failed with status {completed.returncode}")
@@ -451,6 +452,7 @@ def _grant_env_root_access(user: str) -> None:
         check=False,
         capture_output=True,
         text=True,
+        timeout=60,
     )
     if completed.returncode != 0:
         detail = (completed.stderr or completed.stdout or "").strip()
@@ -565,9 +567,13 @@ def _retire_legacy() -> None:
         return
     fd = _open_nofollow(path, os.O_RDONLY)
     try:
-        text = _read_limited(fd, 65536).decode("utf-8", errors="replace")
+        raw = _read_limited(fd, 65536)
     finally:
         os.close(fd)
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise HelperError(f"refusing to remove an unreadable polkit rule: {path}: {exc}") from exc
     if "org.freedesktop.systemd1.manage-units" not in text and 'indexOf("run-")' not in text:
         raise HelperError("refusing to remove a polkit rule that is not the factory transient-unit rule")
     path.unlink()

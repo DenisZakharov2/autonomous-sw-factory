@@ -238,7 +238,7 @@ def _invokes_go_test(argv: list[str]) -> bool:
     )
 
 
-def _forbidden_execution_flag(argv: list[str]) -> str | None:
+def _forbidden_execution_flag(argv: list[str]) -> str | None:  # noqa: C901
     bundled = _invokes_short_flag_runner(argv)
     go_test = _invokes_go_test(argv)
     for part in argv:
@@ -457,15 +457,12 @@ def _run(  # noqa: C901
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
         )
     except OSError as exc:
         return None, "", f"cannot be started: {exc}"
     except subprocess.SubprocessError as exc:
         return None, "", f"failed: {exc}"
-    chunks: list[str] = []
+    chunks: list[bytes] = []
     drained = {"total": 0, "truncated": False}
 
     def drain() -> None:
@@ -501,7 +498,7 @@ def _run(  # noqa: C901
     with contextlib.suppress(OSError):
         if proc.stdout is not None:
             proc.stdout.close()
-    output = "".join(chunks)
+    output = b"".join(chunks).decode("utf-8", "replace")
     if drained["truncated"]:
         output += "\n[host replay: output truncated]\n"
     if timed_out:

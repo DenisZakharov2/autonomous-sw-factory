@@ -12,6 +12,7 @@ import contextlib
 import hashlib
 import json
 import secrets
+import socket
 import threading
 import time
 import webbrowser
@@ -51,6 +52,15 @@ SSE_SOCKET_TIMEOUT_S = 30.0
 # Each SSE connection keeps a handler thread and a file descriptor for as
 # long as the tab is open; without a cap a client could exhaust both.
 SSE_MAX_CONNECTIONS = 16
+
+# Plain HTTP requests get a bounded socket read timeout and a global
+# connection cap, so a stalled or flooding client cannot pin threads/FDs.
+REQUEST_TIMEOUT_S = 30.0
+MAX_CONNECTIONS = 64
+
+# A CSV export is bounded so a huge `limit` cannot trigger an OverflowError
+# in slice indexing or build an unbounded response.
+EXPORT_LIMIT_MAX = 1_000_000
 
 # CSP template with nonce placeholder. The nonce is generated per-request.
 CSP_TEMPLATE = (
@@ -165,6 +175,10 @@ class DashboardHandler(BaseHTTPRequestHandler):
     server_version = "factory-ui"
     sys_version = ""
 
+    def setup(self) -> None:
+        super().setup()
+        self.request.settimeout(REQUEST_TIMEOUT_S)
+
     # -- plumbing ---------------------------------------------------------
     @property
     def runs_dir(self) -> str | None:
@@ -179,7 +193,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
         return bound
 
     def _host_allowed(self) -> bool:
-        return _allowed_host(self.headers.get("Host"), self.bound_host)
+        hosts = self.headers.get_all("Host") or []
+        return len(hosts) == 1 and _allowed_host(hosts[0], self.bound_host)
 
     def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
         """A local dashboard polled every 2 s does not need an access log."""
@@ -210,7 +225,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
             self.wfile.write(body)
 
     def _json(self, status: HTTPStatus, payload: dict[str, Any], etag: str | None = None) -> None:
-        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        body = json.dumps(payload, ensure_ascii=False, allow_nan=False).encode("utf-8")
         self._send(status, body, etag=etag)
 
     def _not_modified(self, etag: str) -> bool:
@@ -464,6 +479,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
             from_seq = self._journal_max_seq(run_path)
 
         server = self.server
+        assert isinstance(server, DashboardServer)
         with server.sse_lock:
             if server.sse_active >= SSE_MAX_CONNECTIONS:
                 return self._json(
@@ -525,7 +541,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
         lines = []
         if isinstance(seq, int):
             lines.append(f"id: {seq}")
-        lines.append("data: " + json.dumps(event, ensure_ascii=False, separators=(",", ":")))
+        lines.append("data: " + json.dumps(event, ensure_ascii=False, allow_nan=False, separators=(",", ":")))
         self.wfile.write(("\n".join(lines) + "\n\n").encode("utf-8"))
         self.wfile.flush()
 
@@ -827,12 +843,31 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 )
             raw = (query.get("limit") or [""])[0].strip()
             if raw:
-                if not (raw.isascii() and raw.isdigit()) or int(raw) < 1:
+                if not (raw.isascii() and raw.isdigit()):
                     return self._json(
                         HTTPStatus.BAD_REQUEST,
                         {"error": f"limit must be a positive integer, got {raw!r}", "limit": raw},
                     )
-                limit = int(raw)
+                try:
+                    limit = int(raw)
+                except ValueError:
+                    return self._json(
+                        HTTPStatus.BAD_REQUEST,
+                        {"error": f"limit must be a positive integer, got {raw!r}", "limit": raw},
+                    )
+                if limit < 1:
+                    return self._json(
+                        HTTPStatus.BAD_REQUEST,
+                        {"error": f"limit must be a positive integer, got {raw!r}", "limit": raw},
+                    )
+                if limit > EXPORT_LIMIT_MAX:
+                    return self._json(
+                        HTTPStatus.BAD_REQUEST,
+                        {
+                            "error": f"limit must be between 1 and {EXPORT_LIMIT_MAX}",
+                            "limit": raw,
+                        },
+                    )
             elif filters:
                 # The export must match the screen: when filters are active the
                 # payload limit applies.
@@ -904,12 +939,33 @@ class DashboardServer(ThreadingHTTPServer):
     daemon_threads = True
     runs_dir: str | None = None
     bound_host: str | None = None
+    MAX_CONNECTIONS = MAX_CONNECTIONS
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         self.sse_lock = threading.Lock()
         self.sse_active = 0
         self.stopping = threading.Event()
+        self._slots = threading.BoundedSemaphore(self.MAX_CONNECTIONS)
+
+    def process_request(self, request: Any, client_address: Any) -> None:
+        if not self._slots.acquire(blocking=False):
+            # Excess connections are closed instead of spawning another thread.
+            with contextlib.suppress(OSError):
+                request.shutdown(socket.SHUT_WR)
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except BaseException:
+            self._slots.release()
+            raise
+
+    def process_request_thread(self, request: Any, client_address: Any) -> None:
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._slots.release()
 
     def shutdown(self) -> None:
         self.stopping.set()

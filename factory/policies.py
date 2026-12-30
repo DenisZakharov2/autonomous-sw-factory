@@ -264,7 +264,9 @@ def _eval_sections(
     if not target.is_file():
         return [f"{pid}: artifact is missing: {raw}"]
     try:
-        text = target.read_text(encoding="utf-8", errors="replace")
+        text = target.read_text(encoding="utf-8")
+    except UnicodeDecodeError as exc:
+        return [f"{pid}: cannot read {raw}: invalid UTF-8: {exc}"]
     except OSError as exc:
         return [f"{pid}: cannot read {raw}: {exc}"]
     missing = check_sections(text, [str(section) for section in policy["sections"]])

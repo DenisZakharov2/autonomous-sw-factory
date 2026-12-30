@@ -178,10 +178,9 @@ def scan_skill(
         ]
         if no_llm:
             command.append("--no-llm")
-        run = runner or subprocess.run
         try:
             if runner is not None:
-                completed = run(
+                completed = runner(
                     command,
                     capture_output=True,
                     text=True,
@@ -190,7 +189,7 @@ def scan_skill(
                     report_path=report_path,
                 )
             else:
-                completed = run(
+                completed = subprocess.run(
                     command,
                     capture_output=True,
                     text=True,
@@ -427,7 +426,7 @@ def remove_lock_entry(path: Path, name: str) -> None:
         write_lock(path, data)
 
 
-def purge_quarantined_skill(skill_dir: Path) -> bool:
+def purge_quarantined_skill(skill_dir: Path) -> bool:  # noqa: C901
     """Delete a rejected skill only when it is a strict child of a .quarantine dir.
 
     Checks that no intermediate component is a symlink to prevent

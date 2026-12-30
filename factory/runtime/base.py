@@ -106,8 +106,8 @@ def run_bounded_subprocess(
     return subprocess.CompletedProcess(
         cmd,
         returncode,
-        b"".join(out_chunks).decode("utf-8", errors="replace"),
-        b"".join(err_chunks).decode("utf-8", errors="replace"),
+        b"".join(out_chunks).decode("utf-8", "replace"),
+        b"".join(err_chunks).decode("utf-8", "replace"),
     )
 
 

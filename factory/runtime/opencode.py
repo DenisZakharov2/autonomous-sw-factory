@@ -221,12 +221,12 @@ class OpenCodeExecutor:
                 stop_note = f"stop_unit failed: {stop_exc}"
                 stopped = False
         stdout = (
-            exc.stdout.decode("utf-8", errors="replace")
+            exc.stdout.decode("utf-8", "replace")
             if isinstance(exc.stdout, bytes)
             else (exc.stdout or "")
         )
         stderr = (
-            exc.stderr.decode("utf-8", errors="replace")
+            exc.stderr.decode("utf-8", "replace")
             if isinstance(exc.stderr, bytes)
             else (exc.stderr or "")
         )

@@ -69,8 +69,9 @@ def _tracked_files(root: Path) -> list[Path]:
             capture_output=True,
             text=True,
             check=True,
+            timeout=60,
         )
-    except (subprocess.CalledProcessError, FileNotFoundError, OSError):
+    except (subprocess.CalledProcessError, FileNotFoundError, OSError, subprocess.TimeoutExpired):
         return []
     files: list[Path] = []
     root_resolved = root.resolve()

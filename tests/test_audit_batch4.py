@@ -359,7 +359,13 @@ def test_sta09_fetch_gh_issues_uses_safe_decoding_and_timeout():
     fetch_gh_issues("o/r", runner=runner)
     assert seen["timeout"] == 60
     assert seen["encoding"] == "utf-8"
-    assert seen["errors"] == "replace"
+    assert "errors" not in seen  # strict UTF-8: invalid output is refused, not replaced
+
+    def bad_runner(command, **kwargs):  # noqa: ARG001
+        raise UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte")
+
+    with pytest.raises(RunError, match="UTF-8"):
+        fetch_gh_issues("o/r", runner=bad_runner)
 
 
 def test_sta09_load_issues_file_refuses_symlink(tmp_path):

@@ -16,6 +16,7 @@ services:
     environment:
       FACTORY_RUNS_ROOT: /data/runs
       FACTORY_CHECKPOINT_DIR: /data/checkpoints
+      XDG_CACHE_HOME: /tmp/cache
     volumes:
       - factory-runs:/data/runs:ro
       - factory-spans:/data/spans:ro
@@ -23,6 +24,7 @@ services:
     read_only: true
     tmpfs:
       - /tmp
+      - /home/factory
     cap_drop:
       - ALL
     security_opt:
@@ -53,6 +55,7 @@ services:
       FACTORY_APPROVAL_KEY: "${FACTORY_APPROVAL_KEY:-}"
       FACTORY_JOURNAL_KEY: "${FACTORY_JOURNAL_KEY:-}"
       FACTORY_BACKUP_KEY: "${FACTORY_BACKUP_KEY:-}"
+      XDG_CACHE_HOME: /tmp/cache
     volumes:
       - factory-runs:/data/runs
       - factory-spans:/data/spans
@@ -63,6 +66,7 @@ services:
     read_only: true
     tmpfs:
       - /tmp
+      - /home/factory
     cap_drop:
       - ALL
     security_opt:

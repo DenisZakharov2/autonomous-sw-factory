@@ -6,6 +6,7 @@ first (TDD) and fail before the matching fix lands in the source module.
 """
 from __future__ import annotations
 
+import contextlib
 import os
 import platform
 import tempfile
@@ -14,13 +15,11 @@ from unittest.mock import patch
 
 import pytest
 
-from factory.runtime.base import RuntimeFailure
-from factory.runtime import root_helper, isolation, sandbox
 from factory.host_verify import _forbidden_execution_flag, replay_report
-from factory.credential_proxy import _Handler
-from factory.runtime.root_helper import HelperError
+from factory.runtime import isolation, root_helper, sandbox
+from factory.runtime.base import RuntimeFailure
 from factory.runtime.isolation import ExecutorUserError
-
+from factory.runtime.root_helper import HelperError
 
 # =============================================================================
 # SEC-1A-01 — _effective_ids must use setresuid/setresgid (not seteuid/setegid)
@@ -103,16 +102,14 @@ def test_run_as_rejects_unsupported_arch_before_pid_path(tmp_path: Path) -> None
          patch.object(root_helper, "_drop_privileges"), \
          patch.object(root_helper, "_clear_capabilities"), \
          patch.object(root_helper, "_close_inherited_fds"), \
-         patch.object(root_helper, "_open_nofollow", side_effect=OSError("ephemeral")):
-        try:
-            root_helper._run_as(
-                "factory-executor",
-                str(tmp_path / "env.env"),
-                str(pid_path),
-                ["/usr/bin/true"],
-            )
-        except HelperError:
-            pass
+         patch.object(root_helper, "_open_nofollow", side_effect=OSError("ephemeral")), \
+         contextlib.suppress(HelperError):
+        root_helper._run_as(
+            "factory-executor",
+            str(tmp_path / "env.env"),
+            str(pid_path),
+            ["/usr/bin/true"],
+        )
 
     assert not pid_path.exists(), "pid file left behind on pre-setuid error"
 
@@ -137,9 +134,9 @@ def test_setup_executor_hash_mismatch_no_tmp_helper(tmp_path: Path, monkeypatch)
          patch.object(isolation, "_helper_sha256", return_value="deadbeef"), \
          patch.object(tempfile, "mkdtemp", return_value=str(staging)), \
          patch.object(Path, "write_text"), \
-         patch.object(Path, "chmod"):
-        with pytest.raises(ExecutorUserError, match="устарел"):
-            isolation.setup_executor_user("factory-executor", "operator")
+         patch.object(Path, "chmod"), \
+         pytest.raises(ExecutorUserError, match="устарел"):
+        isolation.setup_executor_user("factory-executor", "operator")
 
 
 def test_setup_executor_error_message_no_tmp_path(tmp_path: Path, monkeypatch) -> None:
@@ -157,12 +154,12 @@ def test_setup_executor_error_message_no_tmp_path(tmp_path: Path, monkeypatch) -
          patch.object(isolation, "_helper_sha256", return_value="deadbeef"), \
          patch.object(tempfile, "mkdtemp", return_value=str(staging)), \
          patch.object(Path, "write_text"), \
-         patch.object(Path, "chmod"):
-        with pytest.raises(ExecutorUserError) as exc:
-            isolation.setup_executor_user("factory-executor", "operator")
+         patch.object(Path, "chmod"), \
+         pytest.raises(ExecutorUserError) as exc:
+        isolation.setup_executor_user("factory-executor", "operator")
 
     msg = str(exc.value)
-    assert "/tmp/factory-root-helper" not in msg
+    assert "/tmp/factory-root-helper" not in msg  # noqa: S108
     assert "factory-setup" in msg or str(staging) in msg
 
 
@@ -237,9 +234,11 @@ def test_setfacl_quiet_still_raises_on_real_error(tmp_path: Path) -> None:
             stdout = ""
         return CP()
 
-    with patch.object(isolation, "_run", side_effect=fake_run):
-        with pytest.raises(ExecutorUserError, match="Invalid argument"):
-            isolation.revoke_run_tree("factory-executor", tmp_path / "run")
+    with (
+        patch.object(isolation, "_run", side_effect=fake_run),
+        pytest.raises(ExecutorUserError, match="Invalid argument"),
+    ):
+        isolation.revoke_run_tree("factory-executor", tmp_path / "run")
 
     assert len(k_calls) >= 1, "-R -k must still be attempted"
 
@@ -269,9 +268,11 @@ def test_grant_run_tree_rejects_escape_to_run_root(tmp_path: Path) -> None:
     run_dir.mkdir()
     (run_dir / "runtime" / "agent").mkdir(parents=True)
 
-    with patch.object(isolation, "_executor_write_dirs", return_value=("runtime/agent", ".")):
-        with pytest.raises(ExecutorUserError, match="escapes|root"):
-            isolation.grant_run_tree("factory-executor", run_dir)
+    with (
+        patch.object(isolation, "_executor_write_dirs", return_value=("runtime/agent", ".")),
+        pytest.raises(ExecutorUserError, match="escapes|root"),
+    ):
+        isolation.grant_run_tree("factory-executor", run_dir)
 
 
 # =============================================================================

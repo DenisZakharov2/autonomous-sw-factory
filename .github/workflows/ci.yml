@@ -89,10 +89,23 @@ jobs:
         run: node --check factory/ui/static/app.js
       - name: Text hygiene
         run: python scripts/check_text_hygiene.py
+      - name: Safety invariants
+        run: python scripts/check_safety_invariants.py
       - name: Nano fixture sync
         run: python scripts/sync_nano_fixture.py --check
       - name: Mypy
         run: mypy
+
+  docker:
+    needs: lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Build container image
+        run: docker build -t autonomous-sw-factory:ci .
+      - name: Smoke test doctor on read-only rootfs
+        run: docker run --rm --read-only --tmpfs /tmp autonomous-sw-factory:ci doctor
 
   eval:
     runs-on: ubuntu-latest

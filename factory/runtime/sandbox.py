@@ -271,9 +271,6 @@ def sandbox_capability(network: bool = True) -> tuple[bool, str]:
             argv,
             stdin=subprocess.DEVNULL,
             capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
             timeout=10,
             check=False,
         )
@@ -283,7 +280,9 @@ def sandbox_capability(network: bool = True) -> tuple[bool, str]:
         return False, f"bubblewrap probe could not run: {exc}"
     if completed.returncode == 0:
         return True, ""
-    detail = _probe_tail(completed.stderr or "") or _probe_tail(completed.stdout or "")
+    stderr_text = (completed.stderr or b"").decode("utf-8", "replace")
+    stdout_text = (completed.stdout or b"").decode("utf-8", "replace")
+    detail = _probe_tail(stderr_text) or _probe_tail(stdout_text)
     return False, detail or f"bubblewrap exited {completed.returncode}"
 
 
@@ -393,7 +392,7 @@ def _xdg_extra_masks(home: Path) -> list[Path]:  # noqa: C901
 
 
 
-def _system_override_mask_args(home: Path) -> list[str]:
+def _system_override_mask_args(_home: Path) -> list[str]:
     """bwrap options masking operator-overridden paths that fall under SYSTEM_ROOTS.
 
     If FACTORY_POLICIES_FILE, FACTORY_CHECKPOINT_DIR, etc. point into /etc, /opt,

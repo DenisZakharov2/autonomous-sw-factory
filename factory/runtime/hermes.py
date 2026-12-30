@@ -311,12 +311,12 @@ class HermesExecutor:
             stop_note = self._stop_executor(context)
             exited = not stop_note
             stdout = (
-                exc.stdout.decode("utf-8", errors="replace")
+                exc.stdout.decode("utf-8", "replace")
                 if isinstance(exc.stdout, bytes)
                 else (exc.stdout or "")
             )
             stderr = (
-                exc.stderr.decode("utf-8", errors="replace")
+                exc.stderr.decode("utf-8", "replace")
                 if isinstance(exc.stderr, bytes)
                 else (exc.stderr or "")
             )

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import csv
 import io
+import json
 import re
 from collections.abc import Iterable, Sequence
 from datetime import datetime, timezone
@@ -109,17 +110,22 @@ def _xml_safe(value: Any) -> Any:
 def _cell(value: Any) -> Any:
     """`null` is an empty cell; a list is one cell joined with `; `.
 
-    Strings with a leading formula character (after whitespace) are apostrophe-escaped
-    against CSV/Excel formula injection (CWE-1236).
+    Non-scalar values are serialized to text.  XML-forbidden control bytes are
+    dropped before the formula-prefix check, so a stripped control byte cannot
+    reveal an active formula; strings with a leading formula character (after
+    whitespace) are apostrophe-escaped against CSV/Excel injection (CWE-1236).
     """
     if value is None:
         return ""
     if isinstance(value, (list, tuple)):
         value = "; ".join(str(item) for item in value)
+    elif not isinstance(value, (str, int, float, bool)):
+        value = json.dumps(value, ensure_ascii=False, sort_keys=True, default=str)
     if isinstance(value, str):
-        text = str(value)
-        if text[:1] in ("\t", "\r") or text.lstrip(" \t\r\n").startswith(_FORMULA_PREFIXES):
+        text = _xml_safe(value)
+        if text[:1] in ("\t", "\r", "\n") or text.lstrip(" \t\r\n").startswith(_FORMULA_PREFIXES):
             return "'" + text
+        return text
     return value
 
 
@@ -135,11 +141,15 @@ def csv_bytes(fields: Sequence[str], rows: Iterable[dict[str, Any]]) -> bytes:
     return ("\ufeff" + buffer.getvalue()).encode("utf-8")
 
 
-_FILENAME_FORBIDDEN = ('"', "\r", "\n", "/", "\\")
+_FILENAME_FORBIDDEN = ('"', "\r", "\n", "/", "\\", ";")
 
 
 def _check_filename_part(value: str, label: str) -> str:
-    if any(char in value for char in _FILENAME_FORBIDDEN) or ".." in value:
+    if (
+        any(char in value for char in _FILENAME_FORBIDDEN)
+        or ".." in value
+        or any(ord(char) < 0x20 or ord(char) == 0x7F for char in value)
+    ):
         raise ValueError(f"{label} contains characters unsafe for a download filename")
     return value
 
@@ -290,7 +300,9 @@ def xlsx_bytes(sheets: dict[str, Table]) -> bytes:
         for cell in sheet[1]:
             cell.font = font(bold=True)
         for row in _rows(fields, rows):
-            sheet.append([None if value == "" else _xml_safe(value) for value in row])
+            # `_cell` already applied `_xml_safe` before escaping; a second
+            # pass could only hide a formula the first pass missed.
+            sheet.append([None if value == "" else value for value in row])
     buffer = io.BytesIO()
     book.save(buffer)
     return buffer.getvalue()

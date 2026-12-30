@@ -332,7 +332,7 @@ def test_ensure_user_creates_a_marked_account(monkeypatch):
             raise KeyError(name)
         return _pwd_record()
 
-    def fake_run(argv, check=False):  # noqa: ARG001
+    def fake_run(argv, check=False, **_kwargs):  # noqa: ARG001
         calls.append(list(argv))
         state["exists"] = True
         return subprocess.CompletedProcess(argv, 0)
@@ -351,7 +351,9 @@ def test_ensure_user_reports_a_useradd_failure(monkeypatch):
 
     _patch_pwd(monkeypatch, KeyError("factory-executor"))
     monkeypatch.setattr(
-        subprocess, "run", lambda argv, check=False: subprocess.CompletedProcess(argv, 9)  # noqa: ARG005
+        subprocess,
+        "run",
+        lambda argv, check=False, **_kwargs: subprocess.CompletedProcess(argv, 9),  # noqa: ARG005
     )
     with pytest.raises(HelperError, match="useradd"):
         _ensure_user("factory-executor")
@@ -364,14 +366,14 @@ def test_run_as_command_must_live_under_usr_or_opt(monkeypatch):
     monkeypatch.setattr(root_helper, "_root_owned", lambda path: True)  # noqa: ARG005
     monkeypatch.setattr(root_helper, "_root_owned_chain", lambda path: True)  # noqa: ARG005
     assert root_helper._validate_command(["/usr/bin/bwrap", "--version"]) == Path("/usr/bin/bwrap")
-    # Validation resolves the path before checking the prefix; /opt exists on
-    # the host and the ownership predicates are mocked above.
-    assert root_helper._validate_command(["/opt"]) == Path("/opt")
+    # SEC-1A-09: commands must be regular executable files, not directories.
+    with pytest.raises(HelperError, match="not a regular file"):
+        root_helper._validate_command(["/opt"])
     with pytest.raises(HelperError, match="must not contain"):
         root_helper._validate_command(["/usr/../etc/passwd"])
     with pytest.raises(HelperError, match="does not exist"):
         root_helper._validate_command(["/opt/factory/bin/tool"])
-    with pytest.raises(HelperError, match="/usr/ or /opt/"):
+    with pytest.raises(HelperError, match="not executable"):
         root_helper._validate_command(["/etc/passwd"])
     with pytest.raises(HelperError, match="does not exist"):
         root_helper._validate_command(["/home/operator/.local/bin/hermes"])

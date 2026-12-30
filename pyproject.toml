@@ -40,6 +40,9 @@ dev = [
 xlsx = [
   "openpyxl>=3.1",
 ]
+fuzz = [
+  "hypothesis>=6.100",
+]
 
 [project.scripts]
 factory = "factory.cli:main"
@@ -72,6 +75,10 @@ files = [
   "factory/checkpoint.py",
   "factory/backup.py",
   "factory/policies.py",
+  "factory/gh_import.py",
+  "factory/ui/export.py",
+  "factory/ui/data.py",
+  "factory/ui/server.py",
   "factory/engine/",
 ]
 ignore_missing_imports = true
@@ -103,5 +110,5 @@ ignore = ["S101", "S603"]
 max-complexity = 12
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["S101", "ARG001"]
+"tests/**" = ["S101", "ARG001", "S105", "S106", "S108", "S607"]
 "factory/runtime/fixtures/**" = ["ALL"]

@@ -775,7 +775,7 @@ def test_compose_ui_mounts_checkpoints_and_has_healthcheck():
     assert cli["read_only"] is True
     assert cli["environment"]["FACTORY_JOURNAL_KEY"] == "${FACTORY_JOURNAL_KEY:-}"
     assert cli["environment"]["FACTORY_BACKUP_KEY"] == "${FACTORY_BACKUP_KEY:-}"
-    assert cli["tmpfs"] == ["/tmp"]  # noqa: S108 - compose tmpfs mount, not a host path
+    assert cli["tmpfs"] == ["/tmp", "/home/factory"]  # noqa: S108 - compose tmpfs mount, not a host path
 
 
 def test_ci_lint_checks_ui_script_and_actions_are_pinned():

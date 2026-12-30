@@ -23,9 +23,9 @@ from typing import Any
 from .artifacts import extract_req_ids, unsafe_producer_path
 from .config import load_pipeline
 from .engine.common import VERIFIER
-from .engine.core import _import_plan_state
-from .errors import RunError
-from .journal import run_lock
+from .engine.core import _import_plan_state, _invalidate_review_gate
+from .errors import JournalError, RunError
+from .journal import _reject_json_constant, run_lock
 from .paths import run_dir as safe_run_dir
 from .paths import safe_write_text, validate_task_id
 from .pipeline import effective_roles
@@ -241,8 +241,25 @@ def import_issues(  # noqa: C901
                 for field in ("owner", "reqs", "allowed_files", "deps")
             )
         }
+        # Refuse symlinks before the journal is touched: a failure while writing
+        # meta/deliverable afterwards must not leave blackbox.jsonl ahead of state.
+        from .runtime.base import RuntimeFailure
+        from .runtime.staging import reject_symlink_chain
+
+        for task_id in metas:
+            task_dir = run_dir / "tasks" / task_id
+            for candidate in (task_dir, task_dir / "meta.json", task_dir / "deliverable.md"):
+                try:
+                    reject_symlink_chain(run_dir, candidate)
+                except RuntimeFailure as exc:
+                    raise JournalError(str(exc)) from exc
         created = _import_plan_state(run_dir, state, parsed) if parsed else []
         created_ids = {str(task["task_id"]) for task in created}
+        if created or changed_pending:
+            # New or changed work invalidates a partial review cycle; save the
+            # state anchor before any task file write.
+            _invalidate_review_gate(state, pipeline, "s4_build")
+            save_state(run_dir, state)
 
         updated_ids: set[str] = set()
         for task_id, meta in metas.items():
@@ -254,7 +271,7 @@ def import_issues(  # noqa: C901
             old = old_tasks[task_id]
             if old is None:
                 safe_write_text(meta_path, meta_text)
-                if not deliverable.exists():
+                if not deliverable.is_symlink() and not deliverable.exists():
                     task = new_tasks[task_id]
                     safe_write_text(deliverable, _deliverable_skeleton(task, meta))
                 continue
@@ -269,13 +286,12 @@ def import_issues(  # noqa: C901
             if meta_changed or task_id in changed_pending:
                 safe_write_text(meta_path, meta_text)
                 updated_ids.add(task_id)
-            if not deliverable.exists():
+            if not deliverable.is_symlink() and not deliverable.exists():
                 # Skeleton only: filling it in is the producer's work, and a
                 # re-import must never clobber a started deliverable.
                 task = new_tasks[task_id]
                 safe_write_text(deliverable, _deliverable_skeleton(task, meta))
 
-        save_state(run_dir, state)
         return {
             "created": sorted(created_ids),
             "updated": sorted(updated_ids),
@@ -290,15 +306,19 @@ def load_issues_file(path: str | Path) -> list[Any]:
     if source.is_symlink():
         raise RunError(f"issues file must not be a symlink: {source}")
     try:
-        data = json.loads(source.read_text(encoding="utf-8"))
+        data = json.loads(
+            source.read_text(encoding="utf-8"), parse_constant=_reject_json_constant
+        )
     except FileNotFoundError:
         raise RunError(f"issues file not found: {source}") from None
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+    except (OSError, UnicodeDecodeError, ValueError) as exc:
         raise RunError(f"cannot read issues file {source}: {exc}") from None
     if isinstance(data, list):
         return data
-    if isinstance(data, dict) and isinstance(data.get("issues"), list):
-        return data["issues"]
+    if isinstance(data, dict):
+        issues = data.get("issues")
+        if isinstance(issues, list):
+            return issues
     raise RunError(f"{source}: expected a JSON list of issues or an object with an 'issues' list")
 
 
@@ -306,13 +326,15 @@ def fetch_gh_issues(
     repo: str,
     *,
     limit: int = 200,
-    runner: Callable[..., subprocess.CompletedProcess] | None = None,
+    runner: Callable[..., subprocess.CompletedProcess[str]] | None = None,
 ) -> list[Any]:
     """Fetch open issues via the gh CLI (explicit opt-in; network on request)."""
     if not isinstance(repo, str) or not REPO_RE.fullmatch(repo):
         raise RunError(f"repo must look like owner/name, got {repo!r}")
     if any(part in {".", ".."} for part in repo.split("/")):
         raise RunError(f"repo must look like owner/name, got {repo!r}")
+    if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
+        raise RunError(f"limit must be a positive integer, got {limit!r}")
     command = [
         "gh", "issue", "list", "--repo", repo, "--state", "open",
         "--limit", str(limit), "--json", "number,title,body,labels,url,state",
@@ -324,7 +346,6 @@ def fetch_gh_issues(
             capture_output=True,
             text=True,
             encoding="utf-8",
-            errors="replace",
             timeout=60,
             check=False,
         )
@@ -332,14 +353,16 @@ def fetch_gh_issues(
         raise RunError("gh CLI not found: install gh or import from a JSON file with --from-file") from None
     except subprocess.TimeoutExpired:
         raise RunError(f"gh issue list timed out for {repo!r}") from None
+    except UnicodeDecodeError:
+        raise RunError(f"gh output is not valid UTF-8 for {repo!r}") from None
     except OSError as exc:
         raise RunError(f"gh issue list failed to start: {exc}") from None
     if completed.returncode != 0:
         detail = (completed.stderr or completed.stdout or "").strip()[-500:]
         raise RunError(f"gh issue list failed for {repo!r}: {detail}")
     try:
-        data = json.loads(completed.stdout or "[]")
-    except json.JSONDecodeError as exc:
+        data = json.loads(completed.stdout or "[]", parse_constant=_reject_json_constant)
+    except ValueError as exc:
         raise RunError(f"gh returned invalid JSON for {repo!r}: {exc}") from None
     if not isinstance(data, list):
         raise RunError(f"gh returned a non-list payload for {repo!r}")

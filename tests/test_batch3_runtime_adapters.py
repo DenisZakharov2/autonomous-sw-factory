@@ -521,7 +521,7 @@ def test_staging_promote_byte_limit(tmp_path):
         staged=big / "huge.bin",
         kind="file",
     )
-    with pytest.raises(RuntimeFailure, match="слишком велика"):
+    with pytest.raises(RuntimeFailure, match="larger than|слишком велика"):
         promote([entry], run_dir=run_dir, project=tmp_path)
 
 
@@ -719,7 +719,7 @@ def test_adapter_timeout_decodes_non_utf8_output(tmp_path, monkeypatch, module_n
             cmd=["adapter"], timeout=1, output=b"\xff\xfe", stderr=b"bad\xff"
         )
 
-    monkeypatch.setattr(module.subprocess, "run", raise_timeout)
+    monkeypatch.setattr(module, "run_bounded_subprocess", raise_timeout)
     executor = (
         module.HermesExecutor() if module_name.endswith("hermes") else module.OpenCodeExecutor()
     )

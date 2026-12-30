@@ -108,11 +108,13 @@ class Fingerprint:
         self,
         later: Fingerprint,
         allowed_paths: frozenset[str] | set[str] = frozenset(),
+        *,
+        allowed_exact: frozenset[str] | set[str] = frozenset(),
     ) -> list[str]:
         problems: list[str] = []
 
         def allowed(name: str) -> bool:
-            return any(
+            return name in allowed_exact or any(
                 name == item or name.startswith(f"{item.rstrip('/')}/")
                 for item in allowed_paths
             )

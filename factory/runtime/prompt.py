@@ -8,14 +8,17 @@ history starts arguing with it instead of working.
 from __future__ import annotations
 
 import contextlib
+import os
 from pathlib import Path
 from typing import Any
 
 from ..artifacts import plan_rows, validate_stage
-from ..config import PACKAGE_ROOT, load_pipeline
+from ..config import PACKAGE_ROOT, load_pipeline, project_root
 from ..logging import get_logger
 from ..pipeline import effective_roles
 from ..state import find_stage, load_state
+from .base import RuntimeFailure
+from .staging import reject_symlink_chain
 
 ROLE_CARD_LIMIT = 4500
 TEMPLATE_LIMIT = 2200
@@ -45,15 +48,46 @@ def _demote_headings(text: str) -> str:
     return "\n".join(out)
 
 
-def _first_line(path: Path) -> str:
-    try:
-        for line in path.read_text(encoding="utf-8").splitlines():
-            stripped = line.strip().lstrip("#").strip()
-            if stripped:
-                return stripped[:SUMMARY_LIMIT]
-    except (OSError, UnicodeDecodeError):
-        return ""
+def _first_line(text: str) -> str:
+    for line in text.splitlines():
+        stripped = line.strip().lstrip("#").strip()
+        if stripped:
+            return stripped[:SUMMARY_LIMIT]
     return ""
+
+
+def _read_run_file(base: Path, candidate: Path) -> str | None:
+    """Read a host file under `base`, refusing symlinks and escapes.
+
+    `build_prompt` runs in the host process, outside the sandbox: a
+    symlinked idea or accepted artifact must not pull a host secret into
+    the prompt.  Returns None when the path is refused, missing or not a
+    regular file.
+    """
+    try:
+        base_abs = Path(os.path.abspath(base))
+        candidate_abs = Path(os.path.abspath(candidate))
+        reject_symlink_chain(base_abs, candidate_abs)
+        if candidate.is_symlink() or not candidate.is_file():
+            return None
+        if not candidate.resolve().is_relative_to(base.resolve()):
+            return None
+        return candidate.read_text(encoding="utf-8")
+    except (RuntimeFailure, OSError, UnicodeDecodeError):
+        return None
+
+
+def _fenced_block(text: str, language: str = "") -> str:
+    """A Markdown fence longer than any backtick run in `text`."""
+    longest = run = 0
+    for char in text:
+        if char == "`":
+            run += 1
+            longest = max(longest, run)
+        else:
+            run = 0
+    fence = "`" * max(3, longest + 1)
+    return f"{fence}{language}\n{text}\n{fence}"
 
 
 def _role_card(role: str) -> tuple[str, str]:
@@ -96,10 +130,11 @@ def _accepted_context(run_dir: Path, order: dict[str, Any], registry: dict[str, 
             continue
         for artifact_id in stage["artifacts"]:
             spec = registry["artifacts"][artifact_id]
-            path = run_dir / str(spec["path"])
-            if not path.is_file():
+            base = project_root() if spec.get("root") else run_dir
+            text = _read_run_file(base, base / str(spec["path"]))
+            if text is None:
                 continue
-            summary = _first_line(path)
+            summary = _first_line(text)
             lines.append(f"- `{spec['path']}` — {summary or 'без заголовка'}")
             if len(lines) >= ACCEPTED_LIMIT:
                 return lines
@@ -173,11 +208,9 @@ def build_prompt(  # noqa: C901
             lines.append("")
 
     idea_path = run_dir / "idea.md"
-    if idea_path.is_file():
-        try:
-            idea_text = _clip(idea_path.read_text(encoding="utf-8"), 2000)
-        except (OSError, UnicodeDecodeError):
-            idea_text = ""
+    idea_raw = _read_run_file(run_dir, idea_path)
+    if idea_raw:
+        idea_text = _clip(idea_raw, 2000)
         if idea_text:
             lines.append("# Идея продукта (вход от человека)")
             lines.append(idea_text)
@@ -191,20 +224,16 @@ def build_prompt(  # noqa: C901
     # Eval runs carry the case frame in `constraints.md` (copied by the eval
     # harness).  It is absent for a normal run, so no empty heading appears.
     constraints_path = run_dir / CONSTRAINTS_FILE
-    if constraints_path.is_file():
-        try:
-            constraints = constraints_path.read_text(encoding="utf-8").strip()
-        except (OSError, UnicodeDecodeError):
-            constraints = ""
-        if constraints:
-            lines.append("# Ограничения кейса")
-            lines.append(_clip(_demote_headings(constraints), CONSTRAINTS_LIMIT))
-            lines.append("")
-            lines.append(
-                "Это рамки кейса, а не режима: число `REQ`, состав задач и роли "
-                "стадии проверяются, поэтому следуй им буквально."
-            )
-            lines.append("")
+    constraints = (_read_run_file(run_dir, constraints_path) or "").strip()
+    if constraints:
+        lines.append("# Ограничения кейса")
+        lines.append(_clip(_demote_headings(constraints), CONSTRAINTS_LIMIT))
+        lines.append("")
+        lines.append(
+            "Это рамки кейса, а не режима: число `REQ`, состав задач и роли "
+            "стадии проверяются, поэтому следуй им буквально."
+        )
+        lines.append("")
 
     accepted = _accepted_context(run_dir, order, registry)
     if accepted:
@@ -331,9 +360,7 @@ def build_prompt(  # noqa: C901
                         template_text = ""
                     if template_text:
                         lines.append(f"Шаблон `factory/{template}`:")
-                        lines.append("```markdown")
-                        lines.append(template_text)
-                        lines.append("```")
+                        lines.append(_fenced_block(template_text, "markdown"))
             lines.append("")
     else:
         lines.append("# Чего не хватает у тебя")
@@ -392,9 +419,7 @@ def build_prompt(  # noqa: C901
                         f"- {r['path']}:{r['start_line']}-{r['end_line']} "
                         f"(score={r['score']:.2f})"
                     )
-                    lines.append("```")
-                    lines.append(r["text"].strip()[:500])
-                    lines.append("```")
+                    lines.append(_fenced_block(r["text"].strip()[:500]))
                 lines.append("")
     except Exception:  # noqa: S110 - RAG уточняющий: без него промпт собирается без репозиторного контекста
         log.warning("RAG context unavailable for prompt", exc_info=True)
@@ -409,16 +434,21 @@ def build_prompt(  # noqa: C901
         # agent it could rewrite nothing.
         pending_paths: list[str] = []
         for spec in order.get("artifacts") or []:
-            path = str(spec.get("resolved_path") or spec.get("path") or "")
+            if spec.get("root"):
+                # Корневой артефакт адресуется путём реестра (`skills-lock.json`),
+                # чтобы lookup в specs_by_path нашёл его и подставил staging.
+                path = str(spec.get("path") or "")
+            else:
+                path = str(spec.get("resolved_path") or spec.get("path") or "")
             if not path or spec.get("per_task"):
                 continue
             if str(spec.get("owner") or "") not in {"", role}:
                 # Артефакт другой роли — на этом шаге его править нельзя.
                 continue
             candidate = Path(path)
-            if candidate.is_absolute():
+            if not spec.get("root") and candidate.is_absolute():
                 with contextlib.suppress(ValueError):
-                    path = candidate.relative_to(run_dir).as_posix()
+                    path = candidate.relative_to(run_dir.resolve()).as_posix()
             pending_paths.append(path)
     verification_order = bool(order.get("artifacts")) and all(
         spec.get("report") == "verification" for spec in order.get("artifacts") or []

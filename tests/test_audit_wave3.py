@@ -256,11 +256,12 @@ def test_replay_deleted_staging_fallback_blocks_witness(tmp_path):
 
 def test_replay_refuses_normalized_runtime_paths():
     for area, path in (
-        ("run", "_root/runtime/usage.jsonl"),
+        ("staging", "_root/runtime/usage.jsonl"),
         ("run", "runtime/usage.jsonl"),
-        ("staging", "_root/runtime/agent/out/x"),
+        ("staging", "runtime/agent/out/x"),
+        ("staging", "_root/_root/state.json"),
     ):
-        with pytest.raises(RuntimeFailure, match="protected"):
+        with pytest.raises(RuntimeFailure, match="protected|invalid"):
             _refuse_protected(area, path)
 
 
@@ -432,7 +433,7 @@ def test_hermes_removes_stale_usage_before_running(run_env, monkeypatch):
         observed.append(usage_path.exists())
         return Completed()
 
-    monkeypatch.setattr(hermes.subprocess, "run", fake_run)
+    monkeypatch.setattr(hermes, "run_bounded_subprocess", fake_run)
     result = hermes.HermesExecutor(binary="hermes", timeout=5).execute(order, context)
     assert result.exit_code == 0
     assert observed == [False]
@@ -464,7 +465,7 @@ def test_hermes_keeps_pid_file_when_stop_fails(run_env, monkeypatch):
     def timeout(*args, **kwargs):  # noqa: ARG001
         raise hermes.subprocess.TimeoutExpired(cmd=["hermes"], timeout=1)
 
-    monkeypatch.setattr(hermes.subprocess, "run", timeout)
+    monkeypatch.setattr(hermes, "run_bounded_subprocess", timeout)
     executor = hermes.HermesExecutor(
         binary="hermes", timeout=1, executor_user="factory-executor"
     )

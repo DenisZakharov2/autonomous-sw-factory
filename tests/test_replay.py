@@ -285,9 +285,8 @@ def test_protected_path_in_cassette_fails_closed(tmp_path):
 
 def test_traversal_path_in_cassette_fails_closed(tmp_path):
     entry = _file_entry("../escape.txt", b"escape\n")
-    executor = ReplayExecutor(_cassette(tmp_path, [_step(files=[entry])]))
     with pytest.raises(RuntimeFailure, match="escapes"):
-        executor.execute(ORDER, _context(tmp_path, ORDER))
+        ReplayExecutor(_cassette(tmp_path, [_step(files=[entry])]))
     assert not (tmp_path / "escape.txt").exists()
 
 

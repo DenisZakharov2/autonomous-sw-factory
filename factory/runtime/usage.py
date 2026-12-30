@@ -26,6 +26,7 @@ USAGE_NUMERIC_FIELDS = (
     "tokens_in",
     "tokens_out",
     "cache_read",
+    "api_calls",
     "usd",
 )
 
@@ -102,7 +103,13 @@ class UsageLedger:
         _validate_record(record)
         entry = {"timestamp_utc": utc_now(), **record}
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        line = json.dumps(entry, ensure_ascii=False, sort_keys=True) + "\n"
+        try:
+            line = (
+                json.dumps(entry, ensure_ascii=False, sort_keys=True, allow_nan=False)
+                + "\n"
+            )
+        except ValueError as exc:
+            raise FactoryError(f"usage record is not valid JSON: {exc}") from exc
         # Параллельные задачи пишут в один файл: блокировка не даст перекрыть
         # записи, а write_bytes_nofollow держит O_NOFOLLOW на самом файле.
         with _locked(self.path.with_name(self.path.name + ".lock")):
@@ -110,17 +117,29 @@ class UsageLedger:
         return entry
 
     def records(self) -> list[dict[str, Any]]:
+        if self.path.is_symlink():
+            raise FactoryError(f"usage ledger must not be a symlink: {self.path}")
         if not self.path.exists():
             return []
         rows: list[dict[str, Any]] = []
-        for line in self.path.read_text(encoding="utf-8").splitlines():
+        for raw_line in self.path.read_bytes().splitlines():
+            try:
+                line = raw_line.decode("utf-8")
+            except UnicodeDecodeError:
+                log.warning("usage line skipped: invalid UTF-8: %r", raw_line[:200])
+                continue
             line = line.strip()
             if not line:
                 continue
             try:
-                rows.append(json.loads(line))
+                row = json.loads(line)
             except json.JSONDecodeError:
                 log.warning("usage line skipped: damaged JSON: %r", line[:200])
+                continue
+            if not isinstance(row, dict):
+                log.warning("usage line skipped: not a JSON object: %r", line[:200])
+                continue
+            rows.append(row)
         return rows
 
     def next_step(self) -> int:

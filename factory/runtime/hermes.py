@@ -26,13 +26,20 @@ import contextlib
 import json
 import math
 import os
+import stat
 import subprocess
 import time
 from pathlib import Path
 from typing import Any
 
 from ..credential_proxy import CredentialProxy, start_credential_proxy
-from .base import ExecutionResult, RunContext, RuntimeFailure, safe_write_text
+from .base import (
+    ExecutionResult,
+    RunContext,
+    RuntimeFailure,
+    run_bounded_subprocess,
+    safe_write_text,
+)
 from .sandbox import sandbox_command, sandbox_env
 
 MAX_USAGE_BYTES = 1024 * 1024
@@ -43,24 +50,48 @@ def _reject_constant(value: str) -> Any:
 
 
 def _read_usage(path: Path) -> dict[str, Any]:
-    if path.is_symlink() or not path.is_file():
+    try:
+        if hasattr(os, "O_NOFOLLOW"):
+            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+        else:
+            if path.is_symlink():
+                return {}
+            fd = os.open(path, os.O_RDONLY)
+    except OSError:
         return {}
     try:
-        with path.open("rb") as stream:
-            raw = stream.read(MAX_USAGE_BYTES + 1)
-        if len(raw) > MAX_USAGE_BYTES:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
             return {}
+        chunks: list[bytes] = []
+        total = 0
+        while total <= MAX_USAGE_BYTES:
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                break
+            chunks.append(chunk)
+            total += len(chunk)
+        raw = b"".join(chunks)
+    except OSError:
+        return {}
+    finally:
+        os.close(fd)
+    if len(raw) > MAX_USAGE_BYTES:
+        return {}
+    try:
         data = json.loads(raw.decode("utf-8"), parse_constant=_reject_constant)
-    except (ValueError, OSError):
+    except ValueError:
         return {}
     return data if isinstance(data, dict) else {}
 
 
 def _number(value: Any) -> int | float | None:
-    """A numeric usage field; booleans are not token counts."""
+    """A numeric usage field; booleans and negative numbers are not counts."""
     if not isinstance(value, (int, float)) or isinstance(value, bool):
         return None
     if isinstance(value, float) and not math.isfinite(value):
+        return None
+    if value < 0:
         return None
     return value
 
@@ -267,16 +298,12 @@ class HermesExecutor:
         started = time.monotonic()
         exited = False
         try:
-            completed = subprocess.run(
+            completed = run_bounded_subprocess(
                 cmd,
-                cwd=str(context.run_dir),
+                cwd=context.run_dir,
                 env=env,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
                 timeout=self.timeout,
-                check=False,
+                new_session=os.name == "posix" and not self.executor_user,
             )
             exited = True
         except subprocess.TimeoutExpired as exc:

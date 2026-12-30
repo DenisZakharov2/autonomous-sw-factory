@@ -17,6 +17,8 @@ from ..journal import read_events, sha256_file, utc_now
 from ..paths import write_bytes_nofollow
 from ..state import load_state
 from ..verify import verify_run
+from .base import RuntimeFailure
+from .staging import reject_symlink_chain
 
 STAGE_NAME_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
 EVIDENCE_SEQUENCE_RE = re.compile(r"^(?:step|human)-(\d+)-")
@@ -61,12 +63,18 @@ class EvidenceStore:
         return stage
 
     def _write(self, name: str, payload: dict[str, Any]) -> Path:
-        self.directory.mkdir(parents=True, exist_ok=True)
-        path = self.directory / name
-        if path.resolve().parent != self.directory.resolve():
-            raise JournalError(f"evidence path escapes {self.directory}: {name!r}")
+        run_root = self.run_dir.resolve()
+        directory = run_root / self.directory.relative_to(self.run_dir)
+        try:
+            reject_symlink_chain(run_root, directory)
+        except RuntimeFailure as exc:
+            raise JournalError(str(exc)) from exc
+        directory.mkdir(parents=True, exist_ok=True)
+        path = directory / name
+        if path.resolve().parent != directory.resolve():
+            raise JournalError(f"evidence path escapes {directory}: {name!r}")
         content = (json.dumps({"timestamp_utc": utc_now(), **payload}, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
-        write_bytes_nofollow(path, content, append=False)
+        write_bytes_nofollow(path, content, append=False, anchor=run_root)
         return path
 
     def write_step(self, step: int, order: dict[str, Any], payload: dict[str, Any]) -> Path:

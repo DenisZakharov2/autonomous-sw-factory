@@ -13,7 +13,6 @@ file copied by the batch is restored and the task is not submitted.
 """
 from __future__ import annotations
 
-import contextlib
 import copy
 import os
 import shutil
@@ -37,7 +36,11 @@ from .loop import _context_limit_tokens, _estimate_prompt_tokens
 from .prompt import build_prompt
 from .staging import (
     IGNORED_DIR_NAMES,
+    IGNORED_FILE_SUFFIXES,
+    MAX_PROMOTE_BYTES,
+    MAX_PROMOTE_FILES,
     PreparedStaging,
+    _force_rmtree,
     _read_regular,
     staging_root,
 )
@@ -254,18 +257,6 @@ class ParallelBatch:
         return all(item.ok for item in self.outcomes)
 
 
-def _force_rmtree(path: Path) -> None:
-    """Remove a tree even when git marked files read-only (Windows)."""
-
-    def onerror(func, target, _exc_info):
-        with contextlib.suppress(OSError):
-            os.chmod(target, stat.S_IWRITE)
-        with contextlib.suppress(OSError):
-            func(target)
-
-    shutil.rmtree(path, onerror=onerror)
-
-
 class WorktreeWorkspace:
     """A seed repository plus one detached worktree per task."""
 
@@ -287,8 +278,23 @@ class WorktreeWorkspace:
         _git(self.seed, "init", "-q")
         _git(self.seed, "config", "user.email", "factory@localhost")
         _git(self.seed, "config", "user.name", "factory runtime")
+        # The host git config (gpgsign, autocrlf, global hooks/excludes) must
+        # not change what a worktree commit and merge compare.
+        _git(self.seed, "config", "commit.gpgsign", "false")
+        _git(self.seed, "config", "core.autocrlf", "false")
+        _git(self.seed, "config", "core.safecrlf", "false")
+        _git(self.seed, "config", "core.hooksPath", os.devnull)
+        _git(self.seed, "config", "core.excludesFile", "")
         _git(self.seed, "add", "-A")
-        _git(self.seed, "commit", "-q", "--allow-empty", "-m", "factory worktree base")
+        _git(
+            self.seed,
+            "commit",
+            "-q",
+            "--no-gpg-sign",
+            "--allow-empty",
+            "-m",
+            "factory worktree base",
+        )
         self.commit = _git(self.seed, "rev-parse", "HEAD").strip()
 
     def create(self, task_id: str) -> Path:
@@ -325,18 +331,36 @@ class WorktreeWorkspace:
             if len(entry) <= 3:
                 continue
             raw = entry[3:]
-            if raw:
-                changed.append(raw)
+            if not raw:
+                continue
+            parts = Path(raw).parts
+            if any(part in IGNORED_DIR_NAMES for part in parts):
+                continue
+            if Path(raw).suffix in IGNORED_FILE_SUFFIXES:
+                continue
+            changed.append(raw)
         return sorted(dict.fromkeys(changed))
 
+    def _allowed_entry_is_dir(self, entry: str) -> bool:
+        if _entry_is_dir(entry):
+            return True
+        candidate = self.run_dir / entry
+        return (
+            candidate.is_dir()
+            and not candidate.is_symlink()
+            and not Path(entry).suffix
+        )
+
     def merge_checks(
-        self, task: dict[str, Any], worktree: Path, changed: list[str]  # noqa: ARG002
+        self, task: dict[str, Any], worktree: Path, changed: list[str]
     ) -> list[tuple[Path, bytes | None, bytes | None]]:
         """Проверка всех изменений задачи перед любой записью.
 
         Возвращает (цель, базовый хеш, текущее содержимое) на каждую
-        переменную.  Любой конфликт или выход за Allowed Files выбрасывает
-        RuntimeFailure до того, как в run_dir попадёт хотя бы один байт.
+        переменную.  Любой конфликт, выход за Allowed Files или
+        недопустимый файл в worktree (симлинк, жёсткая ссылка, каталог,
+        спецфайл, размер сверх лимита) выбрасывает RuntimeFailure до того,
+        как в run_dir попадёт хотя бы один байт.
         """
         allowed = [normalise_allowed(item) for item in task.get("allowed_files") or []]
         deliverable = f"tasks/{task['task_id']}/deliverable.md"
@@ -345,10 +369,7 @@ class WorktreeWorkspace:
             if normalised != deliverable and not any(
                 normalised == entry.rstrip("/")
                 or (
-                    (
-                        _entry_is_dir(entry)
-                        or (self.run_dir / entry).is_dir()
-                    )
+                    self._allowed_entry_is_dir(entry)
                     and normalised.startswith(entry.rstrip("/") + "/")
                 )
                 for entry in allowed
@@ -358,15 +379,44 @@ class WorktreeWorkspace:
                 )
 
         checks: list[tuple[Path, bytes | None, bytes | None]] = []
+        file_total = 0
+        byte_total = 0
         for relative in changed:
             normalised = normalise_allowed(relative)
+            source = worktree / normalised
+            _reject_symlink_chain(worktree, source)
+            if os.path.lexists(source):
+                if file_total >= MAX_PROMOTE_FILES:
+                    raise RuntimeFailure(
+                        "партия promote слишком велика: "
+                        f"больше {MAX_PROMOTE_FILES} файлов "
+                        f"(лимит {MAX_PROMOTE_FILES} / {MAX_PROMOTE_BYTES})"
+                    )
+                remaining = MAX_PROMOTE_BYTES - byte_total
+                if remaining < 0:
+                    raise RuntimeFailure(
+                        "партия promote слишком велика: "
+                        f"{byte_total} байт (лимит {MAX_PROMOTE_BYTES})"
+                    )
+                payload = _read_regular(source, max_bytes=remaining)
+                file_total += 1
+                byte_total += len(payload)
+
             raw_target = self.run_dir / normalised
             _reject_symlink_chain(self.run_dir, raw_target)
             target = raw_target.resolve()
             if not _is_within(target, self.run_dir.resolve()):
                 raise RuntimeFailure(f"merge target escapes the run: {target}")
+            try:
+                target_info = target.lstat()
+            except FileNotFoundError:
+                target_info = None
+            if target_info is not None and not stat.S_ISREG(target_info.st_mode):
+                raise RuntimeFailure(
+                    f"worktree merge target is not a regular file: {normalised}"
+                )
+            current = _read_regular(target) if target_info is not None else None
             base = self.base_bytes(normalised)
-            current = target.read_bytes() if target.is_file() else None
             if base is None and current is not None:
                 raise RuntimeFailure(
                     f"worktree merge conflict: {normalised} appeared in the run after the base commit"
@@ -387,16 +437,18 @@ class WorktreeWorkspace:
         """Переносит проверенные файлы задачи в run_dir и возвращает бэкапы."""
         backups: list[tuple[Path, bytes | None]] = []
         try:
-            for relative, (target, _base, current) in zip(changed, checks, strict=False):
+            for relative, (_target, _base, current) in zip(changed, checks, strict=False):
                 rel_norm = normalise_allowed(relative)
                 source = worktree / rel_norm
                 _reject_symlink_chain(worktree, source)
-                _reject_symlink_chain(self.run_dir, self.run_dir / rel_norm)
-                if source.is_file():
+                raw_target = self.run_dir / rel_norm
+                _reject_symlink_chain(self.run_dir, raw_target)
+                target = raw_target.resolve()
+                if os.path.lexists(source):
                     payload = _read_regular(source)
                     backups.append((target, current))
                     target.parent.mkdir(parents=True, exist_ok=True)
-                    write_bytes_nofollow(target, payload)
+                    write_bytes_nofollow(target, payload, anchor=self.run_dir)
                 elif target.exists():
                     backups.append((target, current))
                     target.unlink()
@@ -411,8 +463,7 @@ class WorktreeWorkspace:
         """Проверить и перенести файлы задачи (обёртка над merge_checks/apply_merge)."""
         return self.apply_merge(self.merge_checks(task, worktree, changed), changed, worktree)
 
-    @staticmethod
-    def rollback(backups: list[tuple[Path, bytes | None]]) -> None:
+    def rollback(self, backups: list[tuple[Path, bytes | None]]) -> None:
         for target, previous in reversed(backups):
             try:
                 if previous is None:
@@ -420,7 +471,7 @@ class WorktreeWorkspace:
                         target.unlink()
                 else:
                     target.parent.mkdir(parents=True, exist_ok=True)
-                    write_bytes_nofollow(target, previous)
+                    write_bytes_nofollow(target, previous, anchor=self.run_dir)
             except (OSError, FactoryError):
                 continue
 

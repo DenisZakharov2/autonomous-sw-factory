@@ -416,7 +416,7 @@ def test_opencode_execute_starts_proxy_and_passes_its_env(tmp_path, monkeypatch,
         seen["kind"] = kind
         return proxy
 
-    def fake_run(cmd, cwd=None, env=None, capture_output=None, text=None, timeout=None, check=None, **kwargs):  # noqa: ARG001
+    def fake_run(cmd, *, cwd=None, env=None, timeout=None, **kwargs):  # noqa: ARG001
         seen["cmd"] = cmd
         seen["env"] = env
         return subprocess_module.CompletedProcess(
@@ -427,7 +427,7 @@ def test_opencode_execute_starts_proxy_and_passes_its_env(tmp_path, monkeypatch,
         )
 
     monkeypatch.setattr(opencode_module, "start_credential_proxy", fake_start)
-    monkeypatch.setattr(opencode_module.subprocess, "run", fake_run)
+    monkeypatch.setattr(opencode_module, "run_bounded_subprocess", fake_run)
     executor = OpenCodeExecutor(sandbox=True, model="operator-model", timeout=30)
     result = executor.execute(context.order, context)
     assert result.exit_code == 0, result.stderr

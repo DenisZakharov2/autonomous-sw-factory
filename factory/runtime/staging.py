@@ -23,6 +23,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from ..errors import FactoryError
 from ..paths import write_bytes_nofollow
 from .base import RuntimeFailure
 
@@ -364,7 +365,8 @@ def _read_regular(path: Path, *, max_bytes: int = MAX_FILE_BYTES) -> bytes:
     """
     try:
         if hasattr(os, "O_NOFOLLOW"):
-            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+            flags = os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_NONBLOCK", 0)
+            fd = os.open(path, flags)
         else:
             # Windows lacks O_NOFOLLOW: symlinks require admin/developer mode,
             # so the race is not practically exploitable here.  Guard with
@@ -530,7 +532,7 @@ def _ensure_parents(anchor: Path, parent: Path) -> None:
 
 def _write(target: Path, payload: bytes, anchor: Path) -> None:
     _ensure_parents(anchor, target.parent)
-    write_bytes_nofollow(target, payload)
+    write_bytes_nofollow(target, payload, anchor=anchor)
 
 
 def promote(plan: Sequence[StagedPath], *, run_dir: Path, project: Path) -> list[Path]:  # noqa: C901
@@ -565,11 +567,15 @@ def promote(plan: Sequence[StagedPath], *, run_dir: Path, project: Path) -> list
                 if base is not None and "" in base:
                     deletions.append((target, anchor))
                 continue
-            payload = _read_regular(staged)
+            payload = _read_regular(
+                staged, max_bytes=max(0, MAX_PROMOTE_BYTES - byte_total)
+            )
             if base is not None and base.get("") == _digest(payload):
                 continue
             consider(target, payload, anchor)
         elif entry.kind == "pattern":
+            if staged.exists() and not staged.is_dir():
+                raise RuntimeFailure(f"expected a directory in staging: {staged}")
             if not staged.is_dir():
                 if base is not None and not staged.exists():
                     for name in base:
@@ -578,16 +584,16 @@ def promote(plan: Sequence[StagedPath], *, run_dir: Path, project: Path) -> list
                 continue
             seen: set[str] = set()
             for source in sorted(staged.iterdir()):
-                if source.is_symlink():
-                    # Симлинк под маской шаблона — попытка подмены, а не
-                    # пропуск: fail-closed.
-                    raise RuntimeFailure(f"refusing to promote a symlinked file: {source}")
-                if not source.is_file():
-                    continue
                 if not fnmatch.fnmatch(source.name, entry.pattern or "*"):
                     continue
+                if source.is_dir() and not source.is_symlink():
+                    continue
+                # Всё остальное (файл, симлинк, FIFO, сокет) проверяет
+                # _read_regular: спецфайл под маской шаблона — fail-closed.
                 seen.add(source.name)
-                payload = _read_regular(source)
+                payload = _read_regular(
+                    source, max_bytes=max(0, MAX_PROMOTE_BYTES - byte_total)
+                )
                 if base is not None and base.get(source.name) == _digest(payload):
                     continue
                 consider(target / source.name, payload, anchor)
@@ -637,7 +643,7 @@ def promote(plan: Sequence[StagedPath], *, run_dir: Path, project: Path) -> list
                         continue
                     deletions.append((source_file, anchor))
 
-    backups: list[tuple[Path, bytes | None]] = []
+    backups: list[tuple[Path, bytes | None, Path]] = []
     promoted: list[Path] = []
     try:
         for target, payload, anchor in writes:
@@ -650,7 +656,7 @@ def promote(plan: Sequence[StagedPath], *, run_dir: Path, project: Path) -> list
             previous = _read_regular(target) if target.is_file() else None
             if previous == payload:
                 continue
-            backups.append((target, previous))
+            backups.append((target, previous, anchor))
             _write(target, payload, anchor)
             promoted.append(target)
 
@@ -662,20 +668,20 @@ def promote(plan: Sequence[StagedPath], *, run_dir: Path, project: Path) -> list
                 raise RuntimeFailure(f"refusing to delete a symlink: {target}")
             if not target.is_file():
                 continue
-            backups.append((target, _read_regular(target)))
+            backups.append((target, _read_regular(target), anchor))
             target.unlink()
     except Exception:
         # Откат уже записанных файлов и удаление созданных — партия не
         # оставляет после себя битого цикла записи.
-        for target, previous in reversed(backups):
+        for target, previous, anchor in reversed(backups):
             try:
                 if previous is None:
                     if target.exists() and not target.is_symlink():
                         target.unlink()
                 else:
-                    target.parent.mkdir(parents=True, exist_ok=True)
-                    write_bytes_nofollow(target, previous)
-            except OSError:
+                    _ensure_parents(anchor, target.parent)
+                    write_bytes_nofollow(target, previous, anchor=anchor)
+            except (OSError, FactoryError):
                 continue
         raise
     return promoted

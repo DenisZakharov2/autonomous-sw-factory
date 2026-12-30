@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import math
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -36,7 +37,7 @@ from ..engine import (
     verification_policy,
     verification_report,
 )
-from ..errors import FactoryError, RunError
+from ..errors import ConfigError, FactoryError, JournalError, RunError
 from ..journal import sha256_file
 from ..logging import get_logger
 from ..observability import SpanHandle, SpanRecorder, record_span, start_span
@@ -470,6 +471,17 @@ def _ready_build_tasks(state: dict[str, Any]) -> list[dict[str, Any]]:
     ]
 
 
+def _usage_number(value: Any) -> int | float | None:
+    """Adapter usage is untrusted: record only finite non-negative numbers."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
+    if value < 0:
+        return None
+    return value
+
+
 def _record_parallel_usage(
     ledger: UsageLedger, outcomes: list[Any], *, executor_name: str
 ) -> None:
@@ -485,13 +497,13 @@ def _record_parallel_usage(
                 "executor": executor_name,
                 "exit_code": 0 if outcome.ok else 1,
                 "seconds": outcome.seconds,
-                "tokens_total": usage.get("tokens_total"),
-                "tokens_in": usage.get("tokens_in"),
-                "tokens_out": usage.get("tokens_out"),
-                "cache_read": usage.get("cache_read"),
-                "api_calls": usage.get("api_calls"),
+                "tokens_total": _usage_number(usage.get("tokens_total")),
+                "tokens_in": _usage_number(usage.get("tokens_in")),
+                "tokens_out": _usage_number(usage.get("tokens_out")),
+                "cache_read": _usage_number(usage.get("cache_read")),
+                "api_calls": _usage_number(usage.get("api_calls")),
                 "model": usage.get("model"),
-                "usd": usage.get("usd"),
+                "usd": _usage_number(usage.get("usd")),
                 "prompt_chars": outcome.prompt_chars,
                 "summary": (outcome.error or "worktree task merged")[:500],
                 "transcript": outcome.transcript,
@@ -692,11 +704,17 @@ def _run_loop_impl(  # noqa: C901
                 # tampering of immutable control files (idea.md, checkpoint.json,
                 # usage.jsonl) and external sibling entries in runs_root.
                 after_parallel = Fingerprint.capture(run_dir)
-                parallel_allowed = {
-                    f"tasks/{item.task_id}" for item in batch.outcomes
-                } | {"state.json", "blackbox.jsonl", "blackbox.lock", "AUDIT_TRAIL.md"}
                 parallel_drift = before_parallel.drift(
-                    after_parallel, allowed_paths=parallel_allowed
+                    after_parallel,
+                    allowed_paths={
+                        "state.json",
+                        "blackbox.jsonl",
+                        "blackbox.lock",
+                        "AUDIT_TRAIL.md",
+                    },
+                    # The merge may create the task directory itself, but not
+                    # its verification subtree: an exact match, not a prefix.
+                    allowed_exact={f"tasks/{item.task_id}" for item in batch.outcomes},
                 )
                 _record_parallel_usage(
                     ledger,
@@ -881,6 +899,10 @@ def _run_loop_impl(  # noqa: C901
                     evidence=gate_evidence,
                     root=root,
                 )
+            except (ConfigError, JournalError) as exc:
+                # A broken config or journal is not the producer's fault: stop
+                # without rejecting the stage back to rework.
+                return stop_with_error(step, order, stage_id, "gate_failed", exc)
             except FactoryError as exc:
                 # A verifier that cannot approve must reject, so the stage goes
                 # back to the producer with the engine's own words as evidence.
@@ -926,7 +948,10 @@ def _run_loop_impl(  # noqa: C901
                     return stop_with_error(step, order, stage_id, "error", exc)
                 evidence = errors[:2]
             else:
-                task_accept(run_id, str(order["task_id"]), root=root)
+                try:
+                    task_accept(run_id, str(order["task_id"]), root=root)
+                except FactoryError as exc:
+                    return stop_with_error(step, order, stage_id, "error", exc)
                 evidence = []
             continue
 
@@ -1101,13 +1126,13 @@ def _run_loop_impl(  # noqa: C901
                 "executor": getattr(executor, "name", type(executor).__name__),
                 "exit_code": result.exit_code,
                 "seconds": round(elapsed, 3),
-                "tokens_total": usage.get("tokens_total"),
-                "tokens_in": usage.get("tokens_in"),
-                "tokens_out": usage.get("tokens_out"),
-                "cache_read": usage.get("cache_read"),
-                "api_calls": usage.get("api_calls"),
+                "tokens_total": _usage_number(usage.get("tokens_total")),
+                "tokens_in": _usage_number(usage.get("tokens_in")),
+                "tokens_out": _usage_number(usage.get("tokens_out")),
+                "cache_read": _usage_number(usage.get("cache_read")),
+                "api_calls": _usage_number(usage.get("api_calls")),
                 "model": usage.get("model"),
-                "usd": usage.get("usd"),
+                "usd": _usage_number(usage.get("usd")),
                 "prompt_chars": len(prompt),
                 "stdout_chars": len(result.stdout or ""),
                 "stderr_chars": len(result.stderr or ""),
@@ -1129,7 +1154,7 @@ def _run_loop_impl(  # noqa: C901
                 allowed_drift.add(relative.as_posix())
                 if relative.parent != Path("."):
                     allowed_drift.add(relative.parent.as_posix())
-        if stage_id == "s_in":
+        if stage_id == "s_in" and not _is_verification_order(order):
             allowed_drift.add("backups")
         drift = before.drift(after, allowed_paths=allowed_drift)
         if drift:

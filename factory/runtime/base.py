@@ -6,12 +6,109 @@ executor in tests and a real one on a workstation.
 """
 from __future__ import annotations
 
+import contextlib
+import os
+import signal
+import subprocess
+import threading
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
 
 from ..errors import FactoryError
 from ..paths import safe_write_text  # noqa: F401  (re-export)
+
+MAX_SUBPROCESS_OUTPUT_BYTES = 8 * 1024 * 1024
+
+
+def _drain(stream: Any, limit: int, chunks: list[bytes]) -> None:
+    """Read a pipe to EOF, keeping at most `limit` bytes.
+
+    The child must never block on a full pipe, so every byte is consumed;
+    bytes past the cap are discarded instead of buffered in host memory.
+    """
+    total = 0
+    try:
+        while True:
+            chunk = stream.read(65536)
+            if not chunk:
+                break
+            if total < limit:
+                chunks.append(chunk[: limit - total])
+            total += len(chunk)
+    except (OSError, ValueError):
+        pass
+    finally:
+        with contextlib.suppress(OSError):
+            stream.close()
+
+
+def run_bounded_subprocess(
+    cmd: Sequence[str],
+    *,
+    cwd: str | Path,
+    env: dict[str, str] | None,
+    timeout: float,
+    max_output_bytes: int = MAX_SUBPROCESS_OUTPUT_BYTES,
+    new_session: bool = False,
+) -> subprocess.CompletedProcess[str]:
+    """Run a command with bounded stdout/stderr and a hard timeout.
+
+    `subprocess.run(capture_output=True)` buffers unbounded output in host
+    memory and kills only the direct child on timeout.  Two drain threads
+    keep the pipes empty while storing at most `max_output_bytes` per
+    stream; on timeout the whole process group is signalled when
+    `new_session` created one, so --no-sandbox children do not outlive the
+    step.  Raises `subprocess.TimeoutExpired` with bytes in `output`/`stderr`.
+    """
+    proc = subprocess.Popen(
+        cmd,
+        cwd=str(cwd),
+        env=env,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        start_new_session=new_session,
+    )
+    out_chunks: list[bytes] = []
+    err_chunks: list[bytes] = []
+    out_thread = threading.Thread(
+        target=_drain, args=(proc.stdout, max_output_bytes, out_chunks), daemon=True
+    )
+    err_thread = threading.Thread(
+        target=_drain, args=(proc.stderr, max_output_bytes, err_chunks), daemon=True
+    )
+    out_thread.start()
+    err_thread.start()
+    try:
+        returncode = proc.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        if new_session and hasattr(os, "killpg"):
+            with contextlib.suppress(OSError):
+                os.killpg(proc.pid, signal.SIGTERM)
+            try:
+                proc.wait(timeout=1.0)
+            except subprocess.TimeoutExpired:
+                with contextlib.suppress(OSError):
+                    os.killpg(proc.pid, signal.SIGKILL)
+                proc.wait()
+        else:
+            proc.kill()
+            proc.wait()
+        out_thread.join(timeout=5)
+        err_thread.join(timeout=5)
+        raise subprocess.TimeoutExpired(
+            cmd, timeout, output=b"".join(out_chunks), stderr=b"".join(err_chunks)
+        ) from None
+    out_thread.join()
+    err_thread.join()
+    return subprocess.CompletedProcess(
+        cmd,
+        returncode,
+        b"".join(out_chunks).decode("utf-8", errors="replace"),
+        b"".join(err_chunks).decode("utf-8", errors="replace"),
+    )
 
 
 class RuntimeFailure(FactoryError):

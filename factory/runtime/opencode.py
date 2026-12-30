@@ -25,7 +25,13 @@ from pathlib import Path
 from typing import Any
 
 from ..credential_proxy import CredentialProxy, start_credential_proxy
-from .base import ExecutionResult, RunContext, RuntimeFailure, safe_write_text
+from .base import (
+    ExecutionResult,
+    RunContext,
+    RuntimeFailure,
+    run_bounded_subprocess,
+    safe_write_text,
+)
 from .sandbox import sandbox_command, sandbox_env
 
 MAX_USAGE_LINE_CHARS = 1024 * 1024
@@ -38,7 +44,9 @@ def _reject_constant(value: str) -> Any:
 def _finite_number(value: Any) -> bool:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return False
-    return not isinstance(value, float) or math.isfinite(value)
+    if isinstance(value, float) and not math.isfinite(value):
+        return False
+    return value >= 0
 
 
 def _parse_usage(stdout: str) -> dict[str, Any]:  # noqa: C901
@@ -289,16 +297,12 @@ class OpenCodeExecutor:
         started = time.monotonic()
         exited = False
         try:
-            completed = subprocess.run(
+            completed = run_bounded_subprocess(
                 cmd,
-                cwd=str(context.run_dir),
+                cwd=context.run_dir,
                 env=env,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
                 timeout=self.timeout,
-                check=False,
+                new_session=os.name == "posix" and not self.executor_user,
             )
             exited = True
         except subprocess.TimeoutExpired as exc:

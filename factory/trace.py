@@ -12,7 +12,7 @@ import ast
 import json
 import os
 import re
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any
 
 from .artifacts import _acceptance_rows, _row_has_req, artifact_path, extract_req_ids, plan_rows
@@ -75,6 +75,8 @@ PY_CLASS_RE = re.compile(r"^[ \t]*class[ \t]+([A-Za-z_]\w*)\b", re.MULTILINE)
 
 def load_traceability(run_dir: Path) -> dict[str, Any]:
     path = run_dir / "artifacts" / "traceability.json"
+    if path.is_symlink():
+        raise RunError(f"traceability must not be a symlink: {path}")
     if not path.exists():
         raise RunError(f"traceability not found: {path}")
     data = load_json(path)
@@ -108,7 +110,14 @@ def _reference_path(run_dir: Path, file_part: str) -> Path | None:
     `resolve()` is deliberately not used: a symlink inside the run must not be
     followed out of it, so containment is decided on the written path only.
     """
-    if not file_part:
+    if not file_part or "\x00" in file_part or "\\" in file_part:
+        return None
+    relative = Path(file_part)
+    if (
+        relative.is_absolute()
+        or ".." in relative.parts
+        or PureWindowsPath(file_part).drive
+    ):
         return None
     root = Path(os.path.normpath(str(run_dir)))
     candidate = Path(os.path.normpath(str(run_dir / file_part)))
@@ -330,19 +339,30 @@ def _tests_root(run_dir: Path) -> Path:
 
 def build_matrix(run_dir: Path) -> dict[str, Any]:
     spec = run_dir / "artifacts" / "spec.md"
+    if spec.is_symlink():
+        raise RunError(f"spec must not be a symlink: {spec}")
     if not spec.exists():
         raise RunError(f"spec not found: {spec}")
-    reqs = sorted(extract_req_ids(spec.read_text(encoding="utf-8")))
+    spec_text, spec_error = _read_utf8(spec)
+    if spec_text is None:
+        raise RunError(f"cannot read spec {spec}: {spec_error}")
+    reqs = sorted(extract_req_ids(spec_text))
     trace = load_traceability(run_dir)["requirements"]
     tests_present = any(
         root.exists()
+        and not root.is_symlink()
         and any(
-            item.is_file() and "__pycache__" not in item.relative_to(root).parts
+            item.is_file()
+            and not item.is_symlink()
+            and item.suffix not in {".pyc", ".pyo"}
+            and "__pycache__" not in item.relative_to(root).parts
             for item in root.rglob("*")
         )
         for root in _code_roots(run_dir)
     )
     acceptance = run_dir / "artifacts" / "acceptance.md"
+    if acceptance.is_symlink():
+        raise RunError(f"acceptance must not be a symlink: {acceptance}")
     acceptance_exists = acceptance.exists()
     acceptance_text = ""
     if acceptance_exists:

@@ -235,7 +235,10 @@ def verify_run(run_dir: Path, stage_id: str | None = None, require_gate: bool = 
         errors.append(str(exc))
     # Check every accepted stage, not only the requested one: tampering with an
     # earlier accepted artifact must not be masked by verifying a later stage.
-    errors.extend(artifact_integrity_errors(run_dir, state, events))
+    try:
+        errors.extend(artifact_integrity_errors(run_dir, state, events))
+    except FactoryError as exc:
+        errors.append(str(exc))
     errors.extend(verification_policy_errors(state, events))
     policy = str(state.get("verification_policy") or "") or None
     if stage_id:
@@ -243,11 +246,14 @@ def verify_run(run_dir: Path, stage_id: str | None = None, require_gate: bool = 
             stage = find_stage(pipeline, stage_id)
         except RunError as exc:
             return errors + [str(exc)]
-        errors.extend(
-            validate_stage(
-                run_dir, stage, registry, state["tasks"], verification_policy=policy
+        try:
+            errors.extend(
+                validate_stage(
+                    run_dir, stage, registry, state["tasks"], verification_policy=policy
+                )
             )
-        )
+        except FactoryError as exc:
+            errors.append(str(exc))
         if require_gate:
             gate = state["gate_status"].get(stage["gate"]["id"], {})
             if gate.get("status") != "approved":
@@ -259,25 +265,31 @@ def verify_run(run_dir: Path, stage_id: str | None = None, require_gate: bool = 
     else:
         stage = current_stage(state, pipeline)
         if stage:
-            errors.extend(
-                validate_stage(
-                    run_dir, stage, registry, state["tasks"], verification_policy=policy
+            try:
+                errors.extend(
+                    validate_stage(
+                        run_dir, stage, registry, state["tasks"], verification_policy=policy
+                    )
                 )
-            )
+            except FactoryError as exc:
+                errors.append(str(exc))
         else:
             for accepted in stage_list(pipeline):
                 if accepted["id"] == "s_in" and state["mode"] != "brownfield":
                     continue
                 if state["stage_status"].get(accepted["id"]) == "accepted":
-                    errors.extend(
-                        validate_stage(
-                            run_dir,
-                            accepted,
-                            registry,
-                            state["tasks"],
-                            verification_policy=policy,
+                    try:
+                        errors.extend(
+                            validate_stage(
+                                run_dir,
+                                accepted,
+                                registry,
+                                state["tasks"],
+                                verification_policy=policy,
+                            )
                         )
-                    )
+                    except FactoryError as exc:
+                        errors.append(str(exc))
     return errors
 
 
@@ -369,6 +381,13 @@ def _read_root_helper(path: Path, limit: int) -> bytes:
             raise ValueError(
                 f"root-helper is too large ({info.st_size} bytes; limit is {limit})"
             )
+        if os.name == "posix":
+            if info.st_uid != 0:
+                raise ValueError(f"root-helper must be owned by root: {path}")
+            if info.st_mode & 0o022:
+                raise ValueError(
+                    f"root-helper must not be group/world writable: {path}"
+                )
         data = stream.read(limit + 1)
     if len(data) > limit:
         raise ValueError(f"root-helper is too large (limit is {limit} bytes)")

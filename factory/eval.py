@@ -14,16 +14,18 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import io
 import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tarfile
 from collections.abc import Iterator
 from datetime import datetime, timezone
-from pathlib import Path, PurePosixPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 
 from .artifacts import artifact_path, pattern_paths
@@ -36,9 +38,10 @@ from .observability import SpanRecorder
 from .paths import _read_utf8, safe_write_text, validate_run_id
 from .paths import run_dir as safe_run_dir
 from .paths import runs_root as default_runs_root
-from .runtime.base import Executor
+from .runtime.base import Executor, RuntimeFailure
 from .runtime.isolation import executor_user_scope
 from .runtime.loop import run_loop
+from .runtime.staging import reject_symlink_chain
 from .runtime.usage import UsageLedger
 from .state import load_state
 from .trace import build_matrix
@@ -179,6 +182,10 @@ def _seed_member_errors(  # noqa: C901
             seen_names.add(normalized_name)
         if "\\" in member.name:
             errors.append(f"seed archive member uses a backslash: {member.name}")
+        if "\x00" in member.name:
+            errors.append(f"seed archive member contains NUL: {member.name!r}")
+        if PureWindowsPath(member.name).drive:
+            errors.append(f"seed archive member has a drive prefix: {member.name}")
         if path.is_absolute() or ".." in path.parts:
             errors.append(f"seed archive member escapes the run: {member.name}")
         if path.parts and path.parts[0] in SEED_PROTECTED:
@@ -209,7 +216,7 @@ def _make_seed_dirs(root: Path, parts: tuple[str, ...]) -> None:
         current.mkdir(exist_ok=True)
 
 
-def _seed_into(run_dir: Path, seed: dict[str, Any]) -> None:
+def _seed_into(run_dir: Path, seed: dict[str, Any]) -> None:  # noqa: C901
     """Validate and extract the case seed from one tarfile handle.
 
     Validation and extraction share a single open archive so a file swapped
@@ -217,12 +224,34 @@ def _seed_into(run_dir: Path, seed: dict[str, Any]) -> None:
     counter follows what is actually read, not the size headers.
     """
     archive = seed["archive"]
+    if archive.is_symlink():
+        raise ConfigError(f"seed archive must not be a symlink: {archive}")
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
     try:
-        with tarfile.open(archive, "r:gz") as tar:
+        descriptor = os.open(archive, flags)
+    except OSError as exc:
+        raise ConfigError(f"cannot read seed archive {archive}: {exc}") from exc
+    try:
+        with os.fdopen(descriptor, "rb") as stream:
+            info = os.fstat(stream.fileno())
+            if not stat.S_ISREG(info.st_mode):
+                raise ConfigError(f"seed archive is not a regular file: {archive}")
+            data = stream.read()
+    except OSError as exc:
+        raise ConfigError(f"cannot read seed archive {archive}: {exc}") from exc
+    digest = hashlib.sha256(data).hexdigest()
+    try:
+        with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as tar:
             members = tar.getmembers()
             errors = _seed_member_errors(members, seed)
             if errors:
                 raise ConfigError("seed cannot be used: " + "; ".join(errors))
+            expected = str(seed["manifest"].get("sha256") or "")
+            if digest != expected:
+                raise ConfigError(
+                    f"seed archive sha256 mismatch for {archive}: archive is {digest}, "
+                    f"manifest says {expected or 'nothing'}"
+                )
             _extract_members(tar, run_dir.resolve(), members)
     except (OSError, tarfile.TarError) as exc:
         raise ConfigError(f"cannot read seed archive {archive}: {exc}") from exc
@@ -234,12 +263,20 @@ def _seed_into(run_dir: Path, seed: dict[str, Any]) -> None:
     git = shutil.which("git")
     if git is None:
         raise ConfigError("seed requires git history but git is not installed")
-    completed = subprocess.run(
-        [git, "-C", str(run_dir), "rev-parse", "HEAD"],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    env = _sanitized_eval_env()
+    env["GIT_CONFIG_NOSYSTEM"] = "1"
+    env["GIT_CONFIG_GLOBAL"] = os.devnull
+    try:
+        completed = subprocess.run(
+            [git, "-C", str(run_dir), "rev-parse", "HEAD"],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=30,
+            env=env,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise ConfigError(f"cannot read seed git history: {exc}") from exc
     actual = (completed.stdout or "").strip()
     if completed.returncode != 0 or actual != manifest["commit"]:
         raise ConfigError(
@@ -256,7 +293,12 @@ def _extract_members(  # noqa: C901
         rel = _normalised_member(member.name)
         if not rel.parts or rel.as_posix() == ".":
             continue
-        if rel.is_absolute() or ".." in rel.parts:
+        if (
+            "\x00" in member.name
+            or PureWindowsPath(member.name).drive
+            or rel.is_absolute()
+            or ".." in rel.parts
+        ):
             raise ConfigError(f"seed archive member escapes the run: {member.name}")
         if member.issym() or member.islnk():
             raise ConfigError(f"seed archive contains a link: {member.name}")
@@ -275,9 +317,14 @@ def _extract_members(  # noqa: C901
         source = tar.extractfile(member)
         if source is None:
             raise ConfigError(f"seed archive member is not a regular file: {member.name}")
+        mode = 0o755 if member.mode & 0o111 else 0o644
         flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
-        fd = os.open(target, flags, 0o644)
+        fd = os.open(target, flags, mode)
         try:
+            if hasattr(os, "fchmod"):
+                os.fchmod(fd, mode)
+            else:  # Windows has no fchmod; chmod the path we just created
+                os.chmod(target, mode)
             out = os.fdopen(fd, "wb")
         except OSError:
             os.close(fd)
@@ -293,7 +340,6 @@ def _extract_members(  # noqa: C901
                         f"seed archive extracts more than {SEED_MAX_BYTES} bytes"
                     )
                 out.write(chunk)
-        os.chmod(target, 0o644)
 
 
 def _case_constraints(case_dir: Path) -> str | None:
@@ -303,6 +349,8 @@ def _case_constraints(case_dir: Path) -> str | None:
     the same as no file, so no empty section ever reaches a prompt.
     """
     path = case_dir / CONSTRAINTS_NAME
+    if path.is_symlink():
+        raise ConfigError(f"{CONSTRAINTS_NAME} must not be a symlink: {path}")
     if not path.is_file():
         return None
     try:
@@ -312,9 +360,13 @@ def _case_constraints(case_dir: Path) -> str | None:
     return text if text.strip() else None
 
 
-def load_case(case_dir: Path) -> dict[str, Any]:
+def load_case(case_dir: Path) -> dict[str, Any]:  # noqa: C901
     """Load and validate one case; every missing or malformed part is an error."""
     case_file = case_dir / "case.json"
+    if case_dir.is_symlink():
+        raise ConfigError(f"eval case directory must not be a symlink: {case_dir}")
+    if case_file.is_symlink():
+        raise ConfigError(f"case.json must not be a symlink: {case_file}")
     if not case_file.is_file():
         raise ConfigError(f"missing case.json in {case_dir}")
     case = load_json(case_file)
@@ -323,6 +375,8 @@ def load_case(case_dir: Path) -> dict[str, Any]:
         raise ConfigError(f"case id {case['id']!r} does not match directory {case_dir.name!r}")
     validate_run_id(case["id"])
     idea_file = case_dir / "idea.md"
+    if idea_file.is_symlink():
+        raise ConfigError(f"idea.md must not be a symlink: {idea_file}")
     if not idea_file.is_file():
         raise ConfigError(f"missing idea.md in {case_dir}")
     idea_text, idea_error = _read_utf8(idea_file)
@@ -336,11 +390,15 @@ def load_case(case_dir: Path) -> dict[str, Any]:
     if not idea:
         raise ConfigError(f"idea.md is empty in {case_dir}")
     expected_file = case_dir / "expected.json"
+    if expected_file.is_symlink():
+        raise ConfigError(f"expected.json must not be a symlink: {expected_file}")
     if not expected_file.is_file():
         raise ConfigError(f"missing expected.json in {case_dir}")
     expected = load_json(expected_file)
     validate_against_schema(expected, "eval-expected.schema.json", str(expected_file))
     checks_dir = case_dir / "checks"
+    if checks_dir.is_symlink():
+        raise ConfigError(f"checks directory must not be a symlink: {checks_dir}")
     return {
         "dir": case_dir,
         "case": case,
@@ -649,7 +707,11 @@ def _product_tests(run_dir: Path, spec: dict[str, Any] | None) -> dict[str, Any]
 def _run_checks(run_dir: Path, checks_dir: Path | None) -> dict[str, Any]:  # noqa: C901
     if checks_dir is None:
         return {"ran": False, "ok": True, "files": []}
+    if checks_dir.is_symlink():
+        raise ConfigError(f"checks directory must not be a symlink: {checks_dir}")
     target = run_dir / "checks"
+    if target.is_symlink():
+        raise ConfigError(f"checks target must not be a symlink: {target}")
     target.mkdir(parents=True, exist_ok=True)
     target_root = target.resolve()
     checks_root = checks_dir.resolve()
@@ -657,11 +719,17 @@ def _run_checks(run_dir: Path, checks_dir: Path | None) -> dict[str, Any]:  # no
     for source in sorted(checks_dir.rglob("*.py")):
         if "__pycache__" in source.relative_to(checks_dir).parts:
             continue
-        if source.is_symlink():
-            raise ConfigError(f"checks must not contain symlinks: {source}")
+        try:
+            reject_symlink_chain(checks_dir, source)
+        except RuntimeFailure as exc:
+            raise ConfigError(str(exc)) from exc
         if checks_root not in source.resolve().parents:
             raise ConfigError(f"checks file escapes {checks_dir}: {source}")
         destination = target / source.relative_to(checks_dir)
+        try:
+            reject_symlink_chain(target, destination)
+        except RuntimeFailure as exc:
+            raise ConfigError(str(exc)) from exc
         destination.parent.mkdir(parents=True, exist_ok=True)
         if destination.is_symlink() or target_root not in destination.resolve().parents:
             raise ConfigError(f"checks destination escapes {target}: {destination}")
@@ -756,7 +824,10 @@ def _artifact_errors(
         if not path.exists():
             errors.append(f"missing artifact: {artifact_id} ({spec['path']})")
         elif spec.get("directory") and not any(
-            item.is_file() and "__pycache__" not in item.relative_to(path).parts
+            item.is_file()
+            and not item.is_symlink()
+            and item.suffix not in {".pyc", ".pyo"}
+            and "__pycache__" not in item.relative_to(path).parts
             for item in path.rglob("*")
         ):
             errors.append(f"directory artifact is empty: {artifact_id}")
@@ -1097,6 +1168,10 @@ def compare_case_to_baseline(
 
 
 def _load_baseline(path: Path) -> dict[str, Any] | None:
+    if ".." in path.parts:
+        raise ConfigError(f"baseline path must not contain '..': {path}")
+    if path.is_symlink():
+        raise ConfigError(f"baseline must not be a symlink: {path}")
     if not path.is_file():
         return None
     data = load_json(path)
@@ -1109,6 +1184,10 @@ def write_baseline(
     results: list[dict[str, Any]],
     existing: dict[str, Any] | None = None,
 ) -> None:
+    if ".." in path.parts:
+        raise ConfigError(f"baseline path must not contain '..': {path}")
+    if path.is_symlink():
+        raise ConfigError(f"baseline must not be a symlink: {path}")
     cases = dict((existing or {}).get("cases") or {})
     cases.update({result["case"]: _baseline_record(result) for result in results})
     payload = {
@@ -1121,7 +1200,9 @@ def write_baseline(
     from .paths import write_bytes_nofollow
 
     write_bytes_nofollow(
-        path, (json.dumps(payload, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+        path,
+        (json.dumps(payload, indent=2, ensure_ascii=False) + "\n").encode("utf-8"),
+        anchor=path.parent,
     )
 
 

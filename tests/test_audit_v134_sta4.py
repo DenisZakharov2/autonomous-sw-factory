@@ -1,12 +1,21 @@
-"""Regression tests for Wave 2 Batch 4 findings (STA-4-01 .. STA-4-03, 06, 07)."""
+"""Regression tests for Batch 4 findings (STA-4-01 .. STA-4-10)."""
 from __future__ import annotations
 
+import hashlib
+import io
 import json
+import os
+import shutil
+import stat
+import tarfile
 from pathlib import Path
 
 import pytest
 from conftest import verification_report_text
 
+import factory.backup as backup_module
+import factory.mcp_server as mcp_server
+import factory.verify.core as verify_core
 from factory import checkpoint as checkpoint_module
 from factory.artifacts import (
     _field_value,
@@ -23,8 +32,17 @@ from factory.artifacts import (
     verification_verdict,
 )
 from factory.checkpoint import checkpoint_state, load_key, sign_run, verify_checkpoint
+from factory.config import load_artifacts
 from factory.engine import init_run
 from factory.errors import ConfigError, JournalError, RunError
+from factory.eval import (
+    _artifact_errors,
+    _load_baseline,
+    _run_checks,
+    _seed_into,
+    load_case,
+    write_baseline,
+)
 from factory.journal import (
     GENESIS_PREV_HASH,
     _load_state_file,
@@ -35,8 +53,13 @@ from factory.journal import (
     record_event,
     verify_chain,
 )
+from factory.reliability import reliability_check
+from factory.runtime import isolation
+from factory.runtime import root_helper as root_helper_module
 from factory.runtime.base import RuntimeFailure
 from factory.runtime.loop import _writable_entries
+from factory.trace import _test_problem, build_matrix, load_traceability
+from factory.verify import verify_run
 
 # =============================================================================
 # STA-4-01 — collect_artifact_entries root_paths bypass
@@ -458,3 +481,598 @@ def test_write_atomic_passes_parent_anchor(tmp_path: Path, monkeypatch) -> None:
     target.parent.mkdir()
     checkpoint_module._write_atomic(target, {"a": 1}, 0o600)
     assert captured["anchor"] == target.parent
+
+
+# =============================================================================
+# STA-4-04 — backup brownfield roots, output symlinks, signature order, NaN
+# =============================================================================
+
+_BACKUP_KEY = b"k" * 32
+_EXAMPLE = Path(__file__).resolve().parent.parent / "examples" / "nano-todo"
+
+
+def _write_brownfield_intake(run_dir: Path) -> None:
+    artifacts = run_dir / "artifacts"
+    artifacts.mkdir(parents=True, exist_ok=True)
+    sections = {
+        "onboarding-plan.md": (
+            "## 1. Исходное состояние",
+            "## 2. Бэкап",
+            "## 3. Восстановление",
+            "## 4. Untouchable Paths",
+        ),
+        "restore-drill.md": (
+            "## 1. Метод",
+            "## 2. Команды",
+            "## 3. Результат",
+            "## 4. Вывод",
+        ),
+        "brownfield-audit.md": (
+            "## 1. Границы скана",
+            "## 2. Найденное",
+            "## 3. Риски",
+        ),
+    }
+    for name, headings in sections.items():
+        body = "\n\n".join(f"{heading}\ntext" for heading in headings) + "\n"
+        (artifacts / name).write_text(body, encoding="utf-8")
+
+
+def test_sta4_04_brownfield_docs_and_readme_survive_backup_restore(
+    tmp_path: Path, monkeypatch
+) -> None:
+    runs = tmp_path / "runs"
+    run_dir, _state, _event = init_run(
+        "bf-docs",
+        "brownfield",
+        root=runs,
+        artifact_paths={
+            "product_src": "src",
+            "product_tests": "tests",
+            "product_docs": "docs/guide.md",
+            "product_readme": "README.md",
+        },
+    )
+    _write_brownfield_intake(run_dir)
+    (run_dir / "README.md").write_text("# Demo\n", encoding="utf-8")
+    (run_dir / "docs").mkdir()
+    (run_dir / "docs" / "guide.md").write_text("# Guide\n", encoding="utf-8")
+
+    bundle = tmp_path / "bf-docs.backup"
+    backup_module.create_backup("bf-docs", bundle, root=runs, key=_BACKUP_KEY)
+
+    restored_root = tmp_path / "restored"
+    backup_module.restore_bundle(bundle, root=restored_root, key=_BACKUP_KEY)
+    restored = restored_root / "bf-docs"
+    assert (restored / "README.md").read_text(encoding="utf-8") == "# Demo\n"
+    assert (restored / "docs" / "guide.md").read_text(encoding="utf-8") == "# Guide\n"
+    monkeypatch.setenv("FACTORY_ROOT", str(restored))
+    assert verify_run(restored) == []
+
+
+def test_sta4_04_create_backup_rejects_dotdot_and_symlinked_output_parent(
+    tmp_path: Path,
+) -> None:
+    runs = tmp_path / "runs"
+    runs.mkdir()
+    init_run("run-01", "nano", root=runs)
+    real = tmp_path / "real-output"
+    real.mkdir()
+    link = tmp_path / "link-output"
+    try:
+        link.symlink_to(real, target_is_directory=True)
+    except OSError:
+        pytest.skip("symlinks unavailable")
+
+    with pytest.raises(RunError, match="symlink"):
+        backup_module.create_backup("run-01", link / "bundle", root=runs, key=_BACKUP_KEY)
+    with pytest.raises(RunError, match="\\.\\."):
+        backup_module.create_backup(
+            "run-01", tmp_path / "a" / ".." / "bundle", root=runs, key=_BACKUP_KEY
+        )
+
+
+def test_sta4_04_verify_bundle_checks_signature_before_payload_hash(
+    tmp_path: Path, monkeypatch
+) -> None:
+    runs = tmp_path / "runs"
+    runs.mkdir()
+    init_run("run-01", "nano", root=runs)
+    bundle = tmp_path / "bundle"
+    backup_module.create_backup("run-01", bundle, root=runs, key=_BACKUP_KEY)
+    (bundle / backup_module.SIGNATURE).write_text("0" * 64 + "\n", encoding="utf-8")
+    calls: list[Path] = []
+    original = backup_module._sha256
+
+    def counted(path: Path) -> str:
+        calls.append(path)
+        return original(path)
+
+    monkeypatch.setattr(backup_module, "_sha256", counted)
+    with pytest.raises(RunError, match="signature does not match"):
+        backup_module.verify_bundle(bundle, key=_BACKUP_KEY)
+    assert calls == []
+
+
+def _signed_bundle(
+    base: Path,
+    members: dict[str, bytes],
+    *,
+    key: bytes = _BACKUP_KEY,
+) -> Path:
+    base.mkdir(parents=True, exist_ok=True)
+    payload = base / backup_module.PAYLOAD
+    with tarfile.open(payload, "w:gz") as tar:
+        for name, data in members.items():
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
+    manifest = {
+        "format": backup_module.FORMAT,
+        "run_id": "run-01",
+        "payload_sha256": hashlib.sha256(payload.read_bytes()).hexdigest(),
+        "file_count": len(members),
+    }
+    (base / backup_module.MANIFEST).write_text(json.dumps(manifest), encoding="utf-8")
+    (base / backup_module.SIGNATURE).write_text(
+        backup_module._signature(key, manifest) + "\n", encoding="utf-8"
+    )
+    return base
+
+
+def test_sta4_04_verify_bundle_rejects_nan_manifest(tmp_path: Path) -> None:
+    bundle = _signed_bundle(tmp_path / "bundle", {"x.txt": b"x"})
+    (bundle / backup_module.MANIFEST).write_text(
+        '{"format": "factory-backup-v1", "run_id": "run-01", '
+        f'"payload_sha256": "{"a" * 64}", "file_count": NaN}}\n',
+        encoding="utf-8",
+    )
+    with pytest.raises(RunError, match="not valid JSON"):
+        backup_module.verify_bundle(bundle, key=_BACKUP_KEY)
+
+
+def test_sta4_04_restore_bundle_rejects_nan_state(tmp_path: Path) -> None:
+    bundle = _signed_bundle(
+        tmp_path / "bundle",
+        {"state.json": b'{"run_id": "run-01", "event_count": NaN}\n'},
+    )
+    restored = tmp_path / "restored"
+    restored.mkdir()
+    with pytest.raises(RunError, match="restored state.json is not valid JSON"):
+        backup_module.restore_bundle(bundle, root=restored, key=_BACKUP_KEY)
+
+
+def test_sta4_04_verify_bundle_rejects_windows_drive_member(tmp_path: Path) -> None:
+    bundle = _signed_bundle(tmp_path / "bundle", {"C:evil.txt": b"x"})
+    with pytest.raises(RunError, match="unsafe path"):
+        backup_module.verify_bundle(bundle, key=_BACKUP_KEY)
+
+
+# =============================================================================
+# STA-4-05 — verify_run survives symlinked artifacts; root-helper uid/mode
+# =============================================================================
+
+
+def test_sta4_05_verify_run_reports_symlinked_artifact_without_crashing(
+    tmp_path: Path, monkeypatch
+) -> None:
+    runs = tmp_path / "runs"
+    runs.mkdir()
+    run_dir = runs / "nano-todo"
+    shutil.copytree(_EXAMPLE, run_dir)
+    monkeypatch.setenv("FACTORY_ROOT", str(run_dir))
+    spec = run_dir / "artifacts" / "spec.md"
+    target = tmp_path / "spec-target.md"
+    target.write_text(spec.read_text(encoding="utf-8"), encoding="utf-8")
+    spec.unlink()
+    try:
+        spec.symlink_to(target)
+    except OSError:
+        pytest.skip("symlinks unavailable")
+    errors = verify_run(run_dir)
+    assert errors
+    assert any("symlink" in error for error in errors), errors
+
+
+def test_sta4_05_executor_boundary_errors_refuses_writable_helper(
+    tmp_path: Path, monkeypatch
+) -> None:
+    helper = tmp_path / "factory-root-helper"
+    helper.write_text(root_helper_module.render_helper_script(), encoding="utf-8")
+    helper.chmod(0o777)
+    monkeypatch.setattr(isolation, "HELPER_PATH", helper)
+    monkeypatch.setattr(isolation, "LEGACY_POLKIT_RULE", tmp_path / "absent.rules")
+    errors = verify_core._executor_boundary_errors()
+    assert errors
+    assert any("root-helper" in error for error in errors), errors
+
+
+@pytest.mark.parametrize(
+    ("uid", "extra_mode", "message"),
+    [(0, 0o022, "group/world writable"), (1000, 0, "owned by root")],
+)
+def test_sta4_05_read_root_helper_checks_posix_owner_and_mode(
+    tmp_path: Path, monkeypatch, uid: int, extra_mode: int, message: str
+) -> None:
+    if os.name != "posix":
+        pytest.skip("POSIX ownership check")
+    helper = tmp_path / "factory-root-helper"
+    helper.write_text("echo hi\n", encoding="utf-8")
+    real_fstat = os.fstat
+
+    def fake_fstat(fd: int):
+        info = real_fstat(fd)
+        return os.stat_result(
+            (
+                info.st_mode | extra_mode,
+                info.st_ino,
+                info.st_dev,
+                info.st_nlink,
+                uid,
+                0,
+                info.st_size,
+                info.st_atime,
+                info.st_mtime,
+                info.st_ctime,
+            )
+        )
+
+    monkeypatch.setattr(verify_core.os, "fstat", fake_fstat)
+    with pytest.raises(ValueError, match=message):
+        verify_core._read_root_helper(helper, 1024)
+
+
+# =============================================================================
+# STA-4-08 — eval symlinks, seed TOCTOU, exec mode, baseline and checks
+# =============================================================================
+
+
+def _eval_case_dir(tmp_path: Path, name: str = "case") -> Path:
+    case_dir = tmp_path / name
+    case_dir.mkdir()
+    (case_dir / "case.json").write_text(
+        json.dumps(
+            {
+                "schema_version": "1.0.0",
+                "id": name,
+                "mode": "nano",
+                "title": "symlink case",
+                "max_steps": 5,
+            }
+        ),
+        encoding="utf-8",
+    )
+    (case_dir / "idea.md").write_text("idea\n", encoding="utf-8")
+    (case_dir / "expected.json").write_text(
+        json.dumps({"schema_version": "1.0.0", "status": "complete"}),
+        encoding="utf-8",
+    )
+    return case_dir
+
+
+@pytest.mark.parametrize("part", ["case.json", "idea.md", "expected.json", "constraints.md"])
+def test_sta4_08_load_case_rejects_symlinked_inputs(tmp_path: Path, part: str) -> None:
+    case_dir = _eval_case_dir(tmp_path)
+    target = tmp_path / "outside.txt"
+    target.write_text("outside\n", encoding="utf-8")
+    link = case_dir / part
+    if link.exists() or link.is_symlink():
+        link.unlink()
+    try:
+        link.symlink_to(target)
+    except OSError:
+        pytest.skip("symlinks unavailable")
+    with pytest.raises(ConfigError, match="symlink"):
+        load_case(case_dir)
+
+
+def test_sta4_08_load_case_rejects_symlinked_directories(tmp_path: Path) -> None:
+    real_checks = tmp_path / "real-checks"
+    real_checks.mkdir()
+    case_dir = _eval_case_dir(tmp_path)
+    try:
+        (case_dir / "checks").symlink_to(real_checks, target_is_directory=True)
+    except OSError:
+        pytest.skip("symlinks unavailable")
+    with pytest.raises(ConfigError, match="symlink"):
+        load_case(case_dir)
+
+    real_case = _eval_case_dir(tmp_path, "real-case")
+    link = tmp_path / "linked-case"
+    link.symlink_to(real_case, target_is_directory=True)
+    with pytest.raises(ConfigError, match="symlink"):
+        load_case(link)
+
+
+def test_sta4_08_seed_into_verifies_digest_and_preserves_exec_mode(
+    tmp_path: Path,
+) -> None:
+    archive = tmp_path / "repo.tar.gz"
+    with tarfile.open(archive, "w:gz") as tar:
+        info = tarfile.TarInfo("run.sh")
+        data = b"#!/bin/sh\necho ok\n"
+        info.size = len(data)
+        info.mode = 0o755
+        tar.addfile(info, io.BytesIO(data))
+    case_dir = _eval_case_dir(tmp_path, "seeded")
+    seed_dir = case_dir / "seed"
+    seed_dir.mkdir()
+    stored = seed_dir / "repo.tar.gz"
+    shutil.copy2(archive, stored)
+    manifest = {
+        "schema_version": "1.0.0",
+        "source": "https://example.invalid/repo",
+        "commit": "0" * 40,
+        "archive": "repo.tar.gz",
+        "sha256": hashlib.sha256(stored.read_bytes()).hexdigest(),
+        "require_git": False,
+    }
+    (seed_dir / "seed.json").write_text(json.dumps(manifest), encoding="utf-8")
+    bundle = load_case(case_dir)
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    _seed_into(run_dir, bundle["seed"])
+    assert stat.S_IMODE((run_dir / "run.sh").stat().st_mode) == 0o755
+
+    replacement = tmp_path / "replacement.tar.gz"
+    with tarfile.open(replacement, "w:gz") as tar:
+        info = tarfile.TarInfo("Cargo.toml")
+        data = b'[package]\nname = "demo"\n'
+        info.size = len(data)
+        tar.addfile(info, io.BytesIO(data))
+    shutil.copy2(replacement, stored)
+    with pytest.raises(ConfigError, match="sha256 mismatch"):
+        _seed_into(run_dir, bundle["seed"])
+
+
+def test_sta4_08_seed_into_rejects_symlinked_archive(tmp_path: Path) -> None:
+    archive = tmp_path / "repo.tar.gz"
+    with tarfile.open(archive, "w:gz") as tar:
+        info = tarfile.TarInfo("Cargo.toml")
+        data = b"x\n"
+        info.size = len(data)
+        tar.addfile(info, io.BytesIO(data))
+    link = tmp_path / "link.tar.gz"
+    try:
+        link.symlink_to(archive)
+    except OSError:
+        pytest.skip("symlinks unavailable")
+    seed = {
+        "archive": link,
+        "manifest": {"sha256": hashlib.sha256(archive.read_bytes()).hexdigest()},
+    }
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    with pytest.raises(ConfigError, match="symlink"):
+        _seed_into(run_dir, seed)
+
+
+def test_sta4_08_baseline_paths_reject_symlink_and_dotdot(tmp_path: Path) -> None:
+    target = tmp_path / "real.json"
+    target.write_text("{}", encoding="utf-8")
+    link = tmp_path / "baseline.json"
+    try:
+        link.symlink_to(target)
+    except OSError:
+        pytest.skip("symlinks unavailable")
+    with pytest.raises(ConfigError, match="symlink"):
+        _load_baseline(link)
+    with pytest.raises(ConfigError, match="symlink"):
+        write_baseline(link, [])
+    traversal = tmp_path / "sub" / ".." / "baseline.json"
+    with pytest.raises(ConfigError, match="\\.\\."):
+        _load_baseline(traversal)
+    with pytest.raises(ConfigError, match="\\.\\."):
+        write_baseline(traversal, [])
+
+
+def test_sta4_08_run_checks_rejects_symlinked_roots(tmp_path: Path) -> None:
+    checks = tmp_path / "checks"
+    checks.mkdir()
+    link = tmp_path / "checks-link"
+    try:
+        link.symlink_to(checks, target_is_directory=True)
+    except OSError:
+        pytest.skip("symlinks unavailable")
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    with pytest.raises(ConfigError, match="symlink"):
+        _run_checks(run_dir, link)
+
+    real_target = tmp_path / "real-checks-target"
+    real_target.mkdir()
+    (run_dir / "checks").symlink_to(real_target, target_is_directory=True)
+    with pytest.raises(ConfigError, match="symlink"):
+        _run_checks(run_dir, checks)
+
+
+def test_sta4_08_artifact_errors_directory_skips_symlinks_and_pyc(tmp_path: Path) -> None:
+    run, state, _event = init_run("run-01", "nano", root=tmp_path)
+    src = run / "product" / "src"
+    src.mkdir(parents=True, exist_ok=True)
+    (src / "stale.pyc").write_bytes(b"x")
+    outside = tmp_path / "outside.py"
+    outside.write_text("x = 1\n", encoding="utf-8")
+    try:
+        (src / "link.py").symlink_to(outside)
+    except OSError:
+        pytest.skip("symlinks unavailable")
+    errors = _artifact_errors(
+        run, state, {"artifacts": ["product_src"]}, load_artifacts()
+    )
+    assert any("directory artifact is empty" in error for error in errors), errors
+
+
+# =============================================================================
+# STA-4-09 — trace path checks, symlinks and UTF-8 errors
+# =============================================================================
+
+
+def test_sta4_09_reference_path_rejects_traversal_absolute_nul_and_drive(
+    tmp_path: Path,
+) -> None:
+    run, _state, _event = init_run("run-01", "nano", root=tmp_path)
+    tests = run / "product" / "tests"
+    tests.mkdir(parents=True, exist_ok=True)
+    (tests / "test_a.py").write_text("def test_a():\n    pass\n", encoding="utf-8")
+    for reference in (
+        "product/tests/sub/../test_a.py",
+        str(tests / "test_a.py"),
+        "product/tests/a\x00.py",
+        "product\\tests\\test_a.py",
+        "C:product/tests/test_a.py",
+    ):
+        assert _test_problem(run, reference) is not None, reference
+
+
+def test_sta4_09_load_traceability_rejects_symlink(tmp_path: Path) -> None:
+    run, _state, _event = init_run("run-01", "nano", root=tmp_path)
+    artifacts = run / "artifacts"
+    artifacts.mkdir(parents=True, exist_ok=True)
+    target = tmp_path / "trace.json"
+    target.write_text(
+        json.dumps(
+            {
+                "schema_version": "1.0.0",
+                "requirements": {
+                    "REQ-001": {
+                        "spec": "x",
+                        "tasks": [],
+                        "tests": [],
+                        "acceptance": "x",
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    try:
+        (artifacts / "traceability.json").symlink_to(target)
+    except OSError:
+        pytest.skip("symlinks unavailable")
+    with pytest.raises(RunError, match="symlink"):
+        load_traceability(run)
+
+
+def test_sta4_09_build_matrix_rejects_bad_spec_utf8(tmp_path: Path) -> None:
+    run, _state, _event = init_run("run-01", "nano", root=tmp_path)
+    artifacts = run / "artifacts"
+    artifacts.mkdir(parents=True, exist_ok=True)
+    (artifacts / "spec.md").write_bytes(b"\xff\xfe\x00bad")
+    with pytest.raises(RunError):
+        build_matrix(run)
+
+
+def _write_minimal_traceability(run: Path) -> None:
+    artifacts = run / "artifacts"
+    artifacts.mkdir(parents=True, exist_ok=True)
+    (artifacts / "spec.md").write_text("REQ-001\n", encoding="utf-8")
+    (artifacts / "traceability.json").write_text(
+        json.dumps(
+            {
+                "schema_version": "1.0.0",
+                "requirements": {
+                    "REQ-001": {
+                        "spec": "x",
+                        "tasks": [],
+                        "tests": [],
+                        "acceptance": "x",
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+
+def test_sta4_09_build_matrix_rejects_symlinked_acceptance(tmp_path: Path) -> None:
+    run, _state, _event = init_run("run-01", "nano", root=tmp_path)
+    _write_minimal_traceability(run)
+    target = tmp_path / "acceptance.md"
+    target.write_text("# Acceptance\n", encoding="utf-8")
+    try:
+        (run / "artifacts" / "acceptance.md").symlink_to(target)
+    except OSError:
+        pytest.skip("symlinks unavailable")
+    with pytest.raises(RunError, match="symlink"):
+        build_matrix(run)
+
+
+# =============================================================================
+# STA-4-10 — MCP verify diagnostics, strict JSON-RPC, reliability FAIL
+# =============================================================================
+
+
+def test_sta4_10_tool_verify_keeps_errors_when_checkpoint_state_fails(
+    tmp_path: Path, monkeypatch
+) -> None:
+    runs = tmp_path / "runs"
+    runs.mkdir()
+    run_dir = runs / "nano-todo"
+    shutil.copytree(_EXAMPLE, run_dir)
+    monkeypatch.setenv("FACTORY_ROOT", str(run_dir))
+    checkpoint_dir = tmp_path / "checkpoints"
+    checkpoint_dir.mkdir()
+    (checkpoint_dir / "nano-todo.json").write_text("not json\n", encoding="utf-8")
+    monkeypatch.setenv("FACTORY_CHECKPOINT_DIR", str(checkpoint_dir))
+    spec = run_dir / "artifacts" / "spec.md"
+    spec.write_text(spec.read_text(encoding="utf-8") + "\ntampered\n", encoding="utf-8")
+
+    envelope = mcp_server._tool_verify({"run_id": "nano-todo"}, str(runs))
+    assert envelope["ok"] is False
+    assert envelope["details"]["checkpoint"]["status"] == "error"
+    assert any("checkpoint" in error for error in envelope["errors"])
+    assert any("tampered" in error for error in envelope["errors"]), envelope["errors"]
+
+
+def test_sta4_10_serve_rejects_nan_and_writes_strict_json() -> None:
+    stream_in = io.StringIO('{"jsonrpc": "2.0", "id": NaN, "method": "ping"}\n')
+    stream_out = io.StringIO()
+    mcp_server.serve(stream_in, stream_out)
+    text = stream_out.getvalue().strip()
+    assert text
+
+    def reject(token: str):
+        raise ValueError(token)
+
+    response = json.loads(text, parse_constant=reject)
+    assert response["error"]["code"] == -32700
+    assert response["id"] is None
+
+
+def test_sta4_10_reliability_tampered_artifact_escalates_to_fail(
+    tmp_path: Path, monkeypatch
+) -> None:
+    runs = tmp_path / "runs"
+    runs.mkdir()
+    run_dir = runs / "nano-todo"
+    shutil.copytree(_EXAMPLE, run_dir)
+    monkeypatch.setenv("FACTORY_ROOT", str(run_dir))
+    monkeypatch.setenv("FACTORY_CHECKPOINT_DIR", str(tmp_path / "checkpoints"))
+    clean = reliability_check("nano-todo", root=runs)
+    assert clean["overall_status"] == "PASS"
+    spec = run_dir / "artifacts" / "spec.md"
+    spec.write_text(spec.read_text(encoding="utf-8") + "\ntampered\n", encoding="utf-8")
+    report = reliability_check("nano-todo", root=runs)
+    assert report["overall_status"] == "FAIL"
+    assert "escalate" in report["next_recommended_action"]
+
+
+def test_sta4_10_reliability_symlinked_current_artifact_is_schema_fail(
+    tmp_path: Path, monkeypatch
+) -> None:
+    run, _state, _event = init_run("run-01", "nano", root=tmp_path)
+    monkeypatch.setenv("FACTORY_CHECKPOINT_DIR", str(tmp_path / "checkpoints"))
+    artifacts = run / "artifacts"
+    artifacts.mkdir(parents=True, exist_ok=True)
+    target = tmp_path / "outside.md"
+    target.write_text("# Brief\n", encoding="utf-8")
+    try:
+        (artifacts / "interview-brief.md").symlink_to(target)
+    except OSError:
+        pytest.skip("symlinks unavailable")
+
+    result = reliability_check("run-01", root=tmp_path)
+    schema = next(check for check in result["checks"] if check["name"] == "schema_valid")
+    assert schema["status"] == "FAIL"
+    assert "symlink" in schema["details"]

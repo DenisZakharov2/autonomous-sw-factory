@@ -230,6 +230,10 @@ artifacts:
     template: templates/user-guide.tmpl
     owner: "21-technical-writer"
     required_sections: ["## 1. Начало", "## 2. Основные действия", "## 3. Ошибки"]
+  product_docs:
+    path: product/docs/
+    owner: "21-technical-writer"
+    directory: true
   metrics:
     path: artifacts/metrics.json
     schema: schemas/metrics.schema.json

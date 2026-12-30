@@ -33,7 +33,11 @@ def _check_recorded_artifacts(
             if latest[recorded] is not entry:
                 continue
         expected = str(entry.get("sha256", ""))
-        target = resolve_recorded_path(run_dir, recorded, root_paths=root_paths)
+        try:
+            target = resolve_recorded_path(run_dir, recorded, root_paths=root_paths)
+        except FactoryError as exc:
+            errors.append(f"{label}: invalid artifact path {recorded}: {exc}")
+            continue
         if not target.exists():
             errors.append(f"{label}: artifact is missing: {recorded}")
             continue

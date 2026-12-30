@@ -27,14 +27,14 @@ import zlib
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import datetime, timezone
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any
 from uuid import uuid4
 
 from . import __version__
 from .checkpoint import _refuse_key_inside_run, key_id, load_key
 from .errors import ConfigError, RunError
-from .journal import _locked, canonical_json, run_lock, verify_chain
+from .journal import _locked, _reject_json_constant, canonical_json, run_lock, verify_chain
 from .paths import ensure_within, run_dir, validate_run_id
 
 FORMAT = "factory-backup-v1"
@@ -118,7 +118,7 @@ def _included_roots(run_path: Path) -> tuple[str, ...]:
 
     roots = list(INCLUDED_GLOBS)
     artifacts = load_run_artifacts(run_path).get("artifacts") or {}
-    for key in ("product_src", "product_tests"):
+    for key in ("product_src", "product_tests", "product_docs", "product_readme"):
         spec = artifacts.get(key) or {}
         if spec.get("root"):
             continue
@@ -239,9 +239,12 @@ def create_backup(
     _refuse_key_inside_run(run_path, key_file)
     secret = key if key is not None else load_backup_key(key_file)
     raw_output = Path(output).expanduser()
-    if raw_output.is_symlink():
-        raise RunError(f"backup output must not be a symlink: {raw_output}")
-    target = raw_output.resolve()
+    if ".." in raw_output.parts:
+        raise RunError(f"backup output must not contain '..': {raw_output}")
+    target = Path(os.path.abspath(raw_output))
+    for candidate in (target, *target.parents):
+        if candidate.is_symlink():
+            raise RunError(f"backup output must not traverse a symlink: {candidate}")
     if target.exists():
         raise RunError(f"backup output already exists: {target}")
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -311,8 +314,11 @@ def verify_bundle(  # noqa: C901
         if not artifact.is_file():
             raise RunError(f"backup bundle is missing {name}: {base}")
     try:
-        manifest = json.loads((base / MANIFEST).read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        manifest = json.loads(
+            (base / MANIFEST).read_text(encoding="utf-8"),
+            parse_constant=_reject_json_constant,
+        )
+    except (OSError, UnicodeDecodeError, ValueError) as exc:
         raise RunError(f"backup manifest is not valid JSON: {exc}") from exc
     if not isinstance(manifest, dict) or manifest.get("format") != FORMAT:
         raise RunError(f"unsupported backup format: {manifest.get('format')!r}")
@@ -323,9 +329,6 @@ def verify_bundle(  # noqa: C901
     digest = str(manifest.get("payload_sha256", ""))
     if not _HEX64.fullmatch(digest):
         raise RunError("backup manifest has no valid payload_sha256")
-    actual = _sha256(base / PAYLOAD)
-    if not hmac.compare_digest(digest, actual):
-        raise RunError("backup payload hash does not match its manifest")
     secret = key if key is not None else load_backup_key(key_file)
     expected = _signature(secret, manifest)
     try:
@@ -334,6 +337,9 @@ def verify_bundle(  # noqa: C901
         raise RunError(f"backup signature cannot be read: {exc}") from exc
     if not hmac.compare_digest(expected, supplied):
         raise RunError("backup signature does not match its manifest and payload")
+    actual = _sha256(base / PAYLOAD)
+    if not hmac.compare_digest(digest, actual):
+        raise RunError("backup payload hash does not match its manifest")
     max_files = 20_000
     max_member_bytes = 256 * 1024 * 1024
     max_total_bytes = 2 * 1024 * 1024 * 1024
@@ -346,6 +352,8 @@ def verify_bundle(  # noqa: C901
             normalised = posixpath.normpath(name)
             if (
                 not name
+                or "\x00" in name
+                or PureWindowsPath(name).drive
                 or name.startswith("/")
                 or "\\" in name
                 or ".." in name.split("/")
@@ -408,6 +416,8 @@ def _extract_payload(payload: Path, staging: Path, manifest: dict[str, Any]) -> 
             normalised = posixpath.normpath(name)
             if (
                 not name
+                or "\x00" in name
+                or PureWindowsPath(name).drive
                 or name.startswith("/")
                 or "\\" in name
                 or ".." in name.split("/")
@@ -521,8 +531,11 @@ def restore_bundle(  # noqa: C901
             if state_path.is_symlink():
                 raise RunError("restored state.json must not be a symlink")
             try:
-                restored_state = json.loads(state_path.read_text(encoding="utf-8"))
-            except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+                restored_state = json.loads(
+                    state_path.read_text(encoding="utf-8"),
+                    parse_constant=_reject_json_constant,
+                )
+            except (OSError, UnicodeDecodeError, ValueError) as exc:
                 raise RunError(f"restored state.json is not valid JSON: {exc}") from exc
             if not isinstance(restored_state, dict):
                 raise RunError("restored state.json must be a JSON object")

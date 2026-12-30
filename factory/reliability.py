@@ -163,7 +163,12 @@ def _presence_and_schema(  # noqa: C901
         if not policy_allows(spec, state.get("verification_policy")):
             continue
         if spec.get("directory"):
-            path = artifact_path(run_dir, spec, stage_id=stage["id"])
+            try:
+                path = artifact_path(run_dir, spec, stage_id=stage["id"])
+            except FactoryError as exc:
+                errors.append(str(exc))
+                missing.append(artifact_id)
+                continue
             present = path.is_dir() and any(
                 item.is_file()
                 and not item.is_symlink()
@@ -174,7 +179,12 @@ def _presence_and_schema(  # noqa: C901
             if not present:
                 missing.append(artifact_id)
             continue
-        paths, complete = _spec_paths(run_dir, spec, stage["id"], tasks)
+        try:
+            paths, complete = _spec_paths(run_dir, spec, stage["id"], tasks)
+        except FactoryError as exc:
+            errors.append(str(exc))
+            missing.append(artifact_id)
+            continue
         if not complete:
             missing.append(artifact_id)
         if paths:
@@ -191,15 +201,19 @@ def _presence_and_schema(  # noqa: C901
         if contract_spec:
             spec = dict(contract_spec)
             spec["id"] = "api_contract"
-            contract = artifact_path(run_dir, spec, stage_id=stage["id"])
-            if contract.is_file() and not contract.is_symlink():
-                try:
-                    contract_text = contract.read_text(encoding="utf-8")
-                except (OSError, UnicodeDecodeError) as exc:
-                    errors.append(f"{contract.name}: cannot read api contract: {exc}")
-                else:
-                    if re.search(r"\b(TODO|FIXME)\b", contract_text):
-                        errors.append(f"{contract.name}: api contract still has TODO/FIXME markers")
+            try:
+                contract = artifact_path(run_dir, spec, stage_id=stage["id"])
+            except FactoryError as exc:
+                errors.append(str(exc))
+            else:
+                if contract.is_file() and not contract.is_symlink():
+                    try:
+                        contract_text = contract.read_text(encoding="utf-8")
+                    except (OSError, UnicodeDecodeError) as exc:
+                        errors.append(f"{contract.name}: cannot read api contract: {exc}")
+                    else:
+                        if re.search(r"\b(TODO|FIXME)\b", contract_text):
+                            errors.append(f"{contract.name}: api contract still has TODO/FIXME markers")
     if stage["id"] == "s15_quarantine":
         from .quarantine import verify_lock
 
@@ -213,9 +227,13 @@ def _presence_and_schema(  # noqa: C901
     if stage["id"] == "s6_security":
         sbom_spec = (registry.get("artifacts") or {}).get("sbom")
         if sbom_spec:
-            sbom_path = artifact_path(run_dir, sbom_spec, stage_id=stage["id"])
-            if sbom_path.is_file():
-                errors.extend(validate_sbom(sbom_path))
+            try:
+                sbom_path = artifact_path(run_dir, sbom_spec, stage_id=stage["id"])
+            except FactoryError as exc:
+                errors.append(str(exc))
+            else:
+                if sbom_path.is_file():
+                    errors.extend(validate_sbom(sbom_path))
     return missing, errors, validated
 
 
@@ -382,7 +400,10 @@ def reliability_check(run_id: str, *, root: str | Path | None = None) -> dict[st
     checks.append(_budget_check(run_id, root))
 
     failed = [c["name"] for c in checks if c["status"] == "FAIL"]
-    if any(name in {"hash_chain", "state_anchor", "checkpoint"} for name in failed):
+    if any(
+        name in {"hash_chain", "state_anchor", "artifact_integrity", "checkpoint"}
+        for name in failed
+    ):
         overall = "FAIL"
         action = (
             "escalate to a human with this report; do not edit state.json or the "

@@ -36,6 +36,10 @@ PROTOCOL_VERSION = "2024-11-05"
 SERVER_NAME = "autonomous-sw-factory"
 MAX_MESSAGE_BYTES = 1024 * 1024  # 1 MiB per JSON-RPC message line
 
+
+def _reject_json_constant(token: str) -> Any:
+    raise ValueError(f"non-finite JSON number {token!r} is not allowed")
+
 _RUN_ID_SCHEMA = {
     "type": "string",
     "description": "Run id (lowercase letters, digits, hyphens)",
@@ -158,7 +162,10 @@ def _tool_verify(arguments: dict[str, Any], runs_root: str | None) -> dict[str, 
     run_dir = safe_run_dir(run_id, _runs_root(arguments, runs_root))
     errors = verify_run(run_dir, stage, require_gate=require_gate)
     errors.extend(verify_checkpoint(run_dir))
-    status = checkpoint_state(run_dir)
+    try:
+        status = checkpoint_state(run_dir)
+    except (FactoryError, OSError) as exc:
+        status = {"status": "error", "error": str(exc)}
     rerecords = rerecord_summary(run_dir)
     details = {
         "run_id": run_id,
@@ -343,7 +350,10 @@ def handle_message(message: Any, runs_root: str | None = None) -> dict[str, Any]
             return _error_response(msg_id, exc.code, exc.message)
         result = {
             "content": [
-                {"type": "text", "text": json.dumps(payload, ensure_ascii=False)}
+                {
+                    "type": "text",
+                    "text": json.dumps(payload, ensure_ascii=False, allow_nan=False),
+                }
             ]
         }
         if payload.get("ok") is False:
@@ -423,7 +433,9 @@ def serve(stream_in: TextIO, stream_out: TextIO, *, runs_root: str | None = None
             response = _error_response(
                 None, -32700, f"Parse error: invalid UTF-8: {exc.reason}"
             )
-            stream_out.write(json.dumps(response, ensure_ascii=False) + "\n")
+            stream_out.write(
+                json.dumps(response, ensure_ascii=False, allow_nan=False) + "\n"
+            )
             stream_out.flush()
             continue
         if raw is None:
@@ -434,16 +446,20 @@ def serve(stream_in: TextIO, stream_out: TextIO, *, runs_root: str | None = None
             response = _error_response(
                 None, -32700, f"Parse error: message exceeds {MAX_MESSAGE_BYTES} bytes"
             )
-            stream_out.write(json.dumps(response, ensure_ascii=False) + "\n")
+            stream_out.write(
+                json.dumps(response, ensure_ascii=False, allow_nan=False) + "\n"
+            )
             stream_out.flush()
             continue
         line = raw.strip()
         if not line:
             continue
         try:
-            message = json.loads(line)
+            message = json.loads(line, parse_constant=_reject_json_constant)
         except json.JSONDecodeError as exc:
             response = _error_response(None, -32700, f"Parse error: {exc.msg}")
+        except ValueError as exc:
+            response = _error_response(None, -32700, f"Parse error: {exc}")
         else:
             try:
                 response = handle_message(message, runs_root)
@@ -453,7 +469,9 @@ def serve(stream_in: TextIO, stream_out: TextIO, *, runs_root: str | None = None
                     msg_id, -32603, f"Internal error ({type(exc).__name__})"
                 )
         if response is not None:
-            stream_out.write(json.dumps(response, ensure_ascii=False) + "\n")
+            stream_out.write(
+                json.dumps(response, ensure_ascii=False, allow_nan=False) + "\n"
+            )
             stream_out.flush()
 
 

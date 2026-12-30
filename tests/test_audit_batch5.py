@@ -19,7 +19,7 @@ import pytest
 
 import factory.eval as eval_module
 from factory.engine import init_run
-from factory.errors import FactoryError, JournalError
+from factory.errors import ConfigError, FactoryError
 from factory.eval import (
     _artifact_errors,
     _case_run_id,
@@ -530,7 +530,7 @@ def test_eval_write_baseline_refuses_a_symlink_target(tmp_path):
         },
         "metrics": {"verification_coverage": 1.0, "traceability_coverage": 1.0},
     }
-    with pytest.raises(JournalError):
+    with pytest.raises(ConfigError):
         write_baseline(link, [result])
     assert victim.read_text(encoding="utf-8") == "original\n"
 

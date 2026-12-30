@@ -480,7 +480,12 @@ def test_seed_into_uses_a_single_tarfile_handle(tmp_path, monkeypatch):
     run_dir.mkdir()
     seed = {
         "archive": archive,
-        "manifest": {"require_git": False, "commit": "0" * 40, "archive": archive.name},
+        "manifest": {
+            "require_git": False,
+            "commit": "0" * 40,
+            "archive": archive.name,
+            "sha256": hashlib.sha256(archive.read_bytes()).hexdigest(),
+        },
     }
     calls: list[tuple[Any, ...]] = []
     real_open = tarfile.open
@@ -588,7 +593,7 @@ def test_reliability_detects_tampered_past_artifacts(tmp_path, monkeypatch):
     integrity = _check(report, "artifact_integrity")
     assert integrity["status"] == "FAIL"
     assert "tampered" in integrity["details"]
-    assert report["overall_status"] == "NEEDS_RECOVERY"
+    assert report["overall_status"] == "FAIL"
 
 
 def test_reliability_budget_over_cap_is_fail(nano_run):

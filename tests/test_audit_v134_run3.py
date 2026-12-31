@@ -641,9 +641,9 @@ def test_staging_rollback_survives_journal_error(tmp_path, monkeypatch):
     entries = []
     for name in ("a.txt", "b.txt", "c.txt"):
         target = run_dir / name
-        target.write_text(f"{name}-old\n", encoding="utf-8")
+        target.write_bytes(f"{name}-old\n".encode())
         staged_file = staged_dir / name
-        staged_file.write_text(f"{name}-new\n", encoding="utf-8")
+        staged_file.write_bytes(f"{name}-new\n".encode())
         targets[name] = target
         entries.append(StagedPath(target=target, staged=staged_file, kind="file"))
 

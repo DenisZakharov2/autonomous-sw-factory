@@ -5,7 +5,8 @@ Checks:
 - stray CJK / Devanagari / Arabic characters in Markdown and source code;
 - mixed Cyrillic-Latin tokens (homoglyphs such as `Сnapshot`) in Markdown;
 - broken relative Markdown links outside fenced code blocks;
-- the version in VERSION matches README.md, README.en.md, PROJECT_STATUS.md and HANDOFF.md.
+- the version in VERSION matches README.md, README.en.md, DESIGN.md, docs/quickstart.md,
+  docs/runtime.md, PROJECT_STATUS.md and HANDOFF.md.
 
 Prints `path:line: message` for every violation and exits 1 if any are found.
 Run from anywhere; the default root is the parent of this script's directory.
@@ -55,6 +56,9 @@ VERSION_DECLARATIONS: dict[str, tuple[re.Pattern[str], ...]] = {
         re.compile(r"version-(\d+\.\d+\.\d+)-"),
         re.compile(r"Version\s+(\d+\.\d+\.\d+)"),
     ),
+    "DESIGN.md": (re.compile(r"v(\d+\.\d+\.\d+)"),),
+    "docs/quickstart.md": (re.compile(r"factory\s+(\d+\.\d+\.\d+)"),),
+    "docs/runtime.md": (re.compile(r"версии\s+`(\d+\.\d+\.\d+)`"),),
     "PROJECT_STATUS.md": (re.compile(r"Версия:\*\*\s*(\d+\.\d+\.\d+)"),),
     "HANDOFF.md": (re.compile(r"Версия репозитория:\*\*\s*(\d+\.\d+\.\d+)"),),
 }

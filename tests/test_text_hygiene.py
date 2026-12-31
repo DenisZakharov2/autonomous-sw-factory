@@ -33,6 +33,19 @@ def _make_repo(root: Path, version: str = "1.2.3") -> None:
         f"**Version {version}.**\n",
         encoding="utf-8",
     )
+    (root / "DESIGN.md").write_text(
+        f"# DESIGN.md — концепция v{version}\n",
+        encoding="utf-8",
+    )
+    (root / "docs").mkdir()
+    (root / "docs" / "quickstart.md").write_text(
+        f"Ожидаемо: `factory {version}`.\n",
+        encoding="utf-8",
+    )
+    (root / "docs" / "runtime.md").write_text(
+        f"версии `{version}`\n",
+        encoding="utf-8",
+    )
     (root / "PROJECT_STATUS.md").write_text(
         f"**Версия:** {version} (main)\n", encoding="utf-8"
     )
@@ -49,7 +62,7 @@ def test_current_repository_passes():
 
 def test_clean_fixture_passes(tmp_path):
     _make_repo(tmp_path)
-    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs").mkdir(exist_ok=True)
     (tmp_path / "docs" / "note.md").write_text("# Заметка\n\nОбычный текст.\n", encoding="utf-8")
     result = _run(tmp_path)
     assert result.returncode == 0, result.stdout + result.stderr
@@ -83,7 +96,7 @@ def test_mixed_cyrillic_latin_homoglyph_is_reported(tmp_path):
 
 def test_broken_relative_markdown_link_is_reported(tmp_path):
     _make_repo(tmp_path)
-    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs").mkdir(exist_ok=True)
     (tmp_path / "docs" / "note.md").write_text(
         "[Верх](../README.md)\n\n[Битая](missing.md)\n\n"
         "```\n[в коде](nope.md)\n```\n",
@@ -121,7 +134,7 @@ def test_relative_link_escaping_the_repository_is_reported(tmp_path):
     repo = tmp_path / "repo"
     _make_repo(repo)
     (tmp_path / "outside.md").write_text("outside\n", encoding="utf-8")
-    (repo / "docs").mkdir()
+    (repo / "docs").mkdir(exist_ok=True)
     (repo / "docs" / "note.md").write_text(
         "[Outside](../../outside.md)\n\n[Верх](../README.md)\n", encoding="utf-8"
     )

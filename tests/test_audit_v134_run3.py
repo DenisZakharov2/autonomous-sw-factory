@@ -756,10 +756,8 @@ def test_worktree_changes_skip_ignored_cache_files(tmp_path):
 
 
 def test_worktree_changes_ignore_host_excludes_file(tmp_path, monkeypatch):
-    excludes = tmp_path / "ignore.txt"
-    excludes.write_text("secret.txt\n", encoding="utf-8")
     host_cfg = tmp_path / "gitconfig"
-    host_cfg.write_text(f"[core]\n\texcludesFile = {excludes}\n", encoding="utf-8")
+    host_cfg.write_text("[core]\n\texcludesFile = ignore.txt\n", encoding="utf-8")
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(host_cfg))
     run_dir = tmp_path / "run"
     (run_dir / "product" / "src").mkdir(parents=True)

@@ -674,6 +674,11 @@ def test_sta4_05_verify_run_reports_symlinked_artifact_without_crashing(
     assert any("symlink" in error for error in errors), errors
 
 
+POSIX_ONLY = pytest.mark.skipif(os.name != "posix", reason="POSIX-only semantics")
+
+
+
+@POSIX_ONLY
 def test_sta4_05_executor_boundary_errors_refuses_writable_helper(
     tmp_path: Path, monkeypatch
 ) -> None:
@@ -784,6 +789,7 @@ def test_sta4_08_load_case_rejects_symlinked_directories(tmp_path: Path) -> None
         load_case(link)
 
 
+@POSIX_ONLY
 def test_sta4_08_seed_into_verifies_digest_and_preserves_exec_mode(
     tmp_path: Path,
 ) -> None:

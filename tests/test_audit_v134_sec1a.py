@@ -9,11 +9,17 @@ from __future__ import annotations
 import contextlib
 import os
 import platform
+import shutil
 import tempfile
 from pathlib import Path
 from unittest.mock import patch
 
 import pytest
+
+try:  # pwd нет на Windows
+    import pwd
+except ImportError:  # pragma: no cover - Windows
+    pwd = None
 
 from factory.host_verify import _forbidden_execution_flag, replay_report
 from factory.runtime import isolation, root_helper, sandbox
@@ -21,10 +27,35 @@ from factory.runtime.base import RuntimeFailure
 from factory.runtime.isolation import ExecutorUserError
 from factory.runtime.root_helper import HelperError
 
+
+def _posix_user_available(name: str) -> bool:
+    """Реальный системный пользователь existe (нужен для POSIX ACL в тестах)."""
+    if pwd is None or os.name != "posix":
+        return False
+    try:
+        pwd.getpwnam(name)
+        return True
+    except KeyError:
+        return False
+
+
+POSIX_ONLY = pytest.mark.skipif(os.name != "posix", reason="POSIX-only semantics")
+SETRESUID_ONLY = pytest.mark.skipif(not hasattr(os, "getresuid"), reason="setresuid is POSIX-only")
+GETEUID_ONLY = pytest.mark.skipif(not hasattr(os, "geteuid"), reason="geteuid is POSIX-only")
+BWRP_ONLY = pytest.mark.skipif(shutil.which("bwrap") is None, reason="bubblewrap is not installed")
+EXECUTOR_ACL_ONLY = pytest.mark.skipif(
+    os.name != "posix"
+    or shutil.which("setfacl") is None
+    or not _posix_user_available("factory-executor"),
+    reason="executor ACL needs POSIX setfacl and the factory-executor user",
+)
+
+
 # =============================================================================
 # SEC-1A-01 — _effective_ids must use setresuid/setresgid (not seteuid/setegid)
 # =============================================================================
 
+@SETRESUID_ONLY
 def test_effective_ids_uses_setresuid_setresgid() -> None:
     """_effective_ids(uid, gid) must change both ruid and euid to uid, and
     both rgid and egid to gid, leaving suid/sgid at 0.  On restore (including
@@ -71,9 +102,10 @@ def test_effective_ids_uses_setresuid_setresgid() -> None:
 # before pid_path creation
 # =============================================================================
 
-def test_validate_command_rejects_non_regular_file() -> None:
+def test_validate_command_rejects_non_regular_file(tmp_path: Path) -> None:
     """_validate_command must reject a directory (not a regular file)."""
-    bin_dir = Path("/usr/bin")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
     assert bin_dir.is_dir()
     with pytest.raises(HelperError, match="regular file"):
         root_helper._validate_command([str(bin_dir)])
@@ -87,6 +119,7 @@ def test_validate_command_rejects_non_executable() -> None:
             root_helper._validate_command([str(hostname)])
 
 
+@GETEUID_ONLY
 def test_run_as_rejects_unsupported_arch_before_pid_path(tmp_path: Path) -> None:
     """_run_as must reject an unsupported architecture before creating pid_path
     and before setuid — no .pid file may be left behind."""
@@ -247,6 +280,7 @@ def test_setfacl_quiet_still_raises_on_real_error(tmp_path: Path) -> None:
 # SEC-1A-06 — grant_run_tree rejects intermediate symlinks and escapes
 # =============================================================================
 
+@EXECUTOR_ACL_ONLY
 def test_grant_run_tree_rejects_intermediate_symlink(tmp_path: Path) -> None:
     """grant_run_tree must raise ExecutorUserError when an intermediate
     component of an EXECUTOR_WRITE_DIRS path is a symlink outside run_dir."""
@@ -261,6 +295,7 @@ def test_grant_run_tree_rejects_intermediate_symlink(tmp_path: Path) -> None:
         isolation.grant_run_tree("factory-executor", run_dir)
 
 
+@EXECUTOR_ACL_ONLY
 def test_grant_run_tree_rejects_escape_to_run_root(tmp_path: Path) -> None:
     """grant_run_tree must reject a relative path that resolves to run_dir
     itself (brownfield product_src: '.')."""
@@ -311,6 +346,7 @@ def test_forbidden_execution_flag_allows_valid(argv: list[str]) -> None:
 # SEC-1A-05 — sandbox_command read_write must check intermediate symlinks
 # =============================================================================
 
+@BWRP_ONLY
 def test_sandbox_read_write_rejects_intermediate_symlink(tmp_path: Path) -> None:
     """sandbox_command with read_write through a symlinked intermediate dir
     must raise RuntimeFailure."""
@@ -330,6 +366,7 @@ def test_sandbox_read_write_rejects_intermediate_symlink(tmp_path: Path) -> None
         )
 
 
+@BWRP_ONLY
 def test_sandbox_read_write_allows_real_path(tmp_path: Path) -> None:
     """sandbox_command with a real (non-symlink) read_write path still works."""
     run = tmp_path / "run"
@@ -355,6 +392,7 @@ def test_constraints_md_forbidden() -> None:
     assert "constraints.md" in sandbox.CONTROL_PLANE_FILES
 
 
+@BWRP_ONLY
 def test_sandbox_read_write_rejects_constraints_md(tmp_path: Path) -> None:
     """sandbox_command must reject mounting constraints.md writable."""
     run = tmp_path / "run"
@@ -372,6 +410,7 @@ def test_sandbox_read_write_rejects_constraints_md(tmp_path: Path) -> None:
 # SEC-1A-07 — executor_user masks SYSTEM_ROOTS overrides
 # =============================================================================
 
+@BWRP_ONLY
 def test_executor_user_masks_system_roots_override(tmp_path: Path, monkeypatch) -> None:
     """When executor_user is set and FACTORY_POLICIES_FILE points into a
     SYSTEM_ROOT, bwrap args must include --ro-bind /dev/null <path>."""

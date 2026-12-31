@@ -64,6 +64,10 @@ def test_write_bytes_nofollow_windows_rejects_existing_directory(monkeypatch, tm
     assert len(tmp_files) == 0
 
 
+POSIX_ONLY = pytest.mark.skipif(os.name != "posix", reason="POSIX-only semantics")
+
+
+
 def test_write_bytes_nofollow_windows_rejects_symlink(monkeypatch, tmp_path: Path) -> None:
     """Windows branch must reject symlinks in path."""
     monkeypatch.delattr(os, "O_NOFOLLOW", raising=False)
@@ -81,6 +85,7 @@ def test_write_bytes_nofollow_windows_rejects_symlink(monkeypatch, tmp_path: Pat
         write_bytes_nofollow(link / "file.txt", b"data", anchor=tmp_path)
 
 
+@POSIX_ONLY
 def test_write_bytes_nofollow_posix_expanduser_on_path(monkeypatch, tmp_path: Path) -> None:
     """POSIX branch must apply expanduser() to path, not just anchor."""
     # This test verifies the fix for the expanduser() symmetry issue
@@ -104,19 +109,22 @@ def test_write_bytes_nofollow_posix_expanduser_on_path(monkeypatch, tmp_path: Pa
 
 
 def test_write_bytes_nofollow_windows_tmp_cleanup_on_error(monkeypatch, tmp_path: Path) -> None:
-    """Windows branch must clean up .tmp file on OSError during replace."""
+    """The .tmp cleanup on replace failure must work on Windows too: chmod
+    0o555 is not a deny-write ACL there, so force os.replace to raise instead."""
     monkeypatch.delattr(os, "O_NOFOLLOW", raising=False)
     monkeypatch.delattr(os, "O_DIRECTORY", raising=False)
 
-    target = tmp_path / "readonly_dir"
+    target = tmp_path / "dir"
     target.mkdir()
-    target.chmod(0o555)  # Read-only
+    path = target / "file.txt"
 
-    try:
-        with pytest.raises(JournalError):
-            write_bytes_nofollow(target / "file.txt", b"data", anchor=tmp_path)
-    finally:
-        target.chmod(0o755)  # Restore for cleanup
+    def failing_replace(src, dst, *args, **kwargs):
+        raise OSError("read-only filesystem")
+
+    monkeypatch.setattr(os, "replace", failing_replace)
+
+    with pytest.raises(JournalError, match="refusing to write"):
+        write_bytes_nofollow(path, b"data", anchor=tmp_path)
 
     # No .tmp files should remain
     tmp_files = list(tmp_path.glob("*.tmp"))

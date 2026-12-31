@@ -70,12 +70,24 @@ SKIP_ANYWHERE = set(IGNORED_DIR_NAMES)
 GIT_TIMEOUT_S = 60
 
 
+# Командная строка Git имеет приоритет над хост-конфигом (GIT_CONFIG_GLOBAL,
+# ~/.gitconfig): autocrlf, gpgsign, hooksPath и excludesFile со стороны хоста
+# не должны влиять на коммит базы, worktree и слияние прогона.
+_GIT_FORCE_HOST_CONFIG_IGNORE = (
+    "-c", "core.autocrlf=false",
+    "-c", "core.safecrlf=false",
+    "-c", "commit.gpgsign=false",
+    "-c", f"core.hooksPath={os.devnull}",
+    "-c", "core.excludesFile=",
+)
+
+
 def _run_git(
     repo: Path, *args: str, text: bool = True
 ) -> subprocess.CompletedProcess[Any]:
     try:
         return subprocess.run(
-            ["git", "-C", str(repo), *args],  # noqa: S607
+            ["git", "-C", str(repo), *_GIT_FORCE_HOST_CONFIG_IGNORE, *args],  # noqa: S607
             capture_output=True,
             text=text,
             check=False,

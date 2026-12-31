@@ -1,10 +1,10 @@
 # PROJECT_STATUS — снимок состояния проекта
 
 **Дата снимка:** 2026-12-29  \
-**Версия:** 1.3.4 (ветка `main`, закрыты 49 Medium-находок аудита волнами 1–3: PR1–3)  \
-**Коммит `main`:** `d1bbb97` (PR3 #54; волны 1–3 аудита Medium)  \
-**Последний релиз:** [v1.3.4](https://github.com/DenisZakharov2/autonomous-sw-factory/releases/tag/v1.3.4)  \
-**Состояние репозитория:** v1.3.4 — 49 Medium-находок аудита закрыты волнами 1–3 (PR #52, #53, #54); регрессии в `tests/test_audit_batches_wave1.py` … `tests/test_audit_batches_wave3.py`.
+**Версия:** 1.3.5 (ветка `main`, закрыты 57 находок аудита волнами 1–6)  \
+**Коммит `main`:** `ea24491` (волна 6: UI, CLI, Docker, CI, portable test suite)  \
+**Последний релиз:** [v1.3.5](https://github.com/DenisZakharov2/autonomous-sw-factory/releases/tag/v1.3.5)  \
+**Состояние репозитория:** v1.3.5 — полный аудит 57 находок закрыт волнами 1–6; Docker CI gate добавлен; все Linux CI зелёные.
 
 > Это снимок «как есть» на указанную дату. Плановый документ — `HANDOFF.md`, история изменений — `CHANGELOG.md`.
 

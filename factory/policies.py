@@ -301,7 +301,7 @@ def evaluate_policies(
                 result.failures.extend(failures)
             else:
                 (result.failures if required else result.warnings).extend(failures)
-            status = "FAIL" if required else "WARN"
+            status = "FAIL" if policy["type"] == "command" else ("FAIL" if required else "WARN")
         else:
             status = "PASS"
         result.evidence.append(f"policy {pid} ({policy['type']}, {detail}): {status}")

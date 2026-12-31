@@ -346,13 +346,12 @@ class ReplayExecutor:
         rel = Path(relpath)
         if rel.is_absolute() or ".." in rel.parts or not rel.parts:
             raise RuntimeFailure(f"replay cassette path escapes the run: {relpath!r}")
-        root_resolved = Path(root).resolve()
-        dest = root_resolved / rel
+        dest = root / rel
         # Промежуточный симлинк внутри run_dir не должен вести в защищённый
         # каталог (RUN-06).
-        reject_symlink_chain(root_resolved, dest)
-        parent = dest.parent.resolve()
-        if parent != root_resolved and root_resolved not in parent.parents:
+        reject_symlink_chain(root, dest)
+        parent = dest.parent
+        if parent != root and root not in parent.parents:
             raise RuntimeFailure(f"replay cassette path escapes the run: {relpath!r}")
         return dest
 
@@ -413,7 +412,7 @@ class ReplayExecutor:
             root = area_root(area)
             dest = self._dest(root, relpath)
             dest.parent.mkdir(parents=True, exist_ok=True)
-            write_bytes_nofollow(dest, payload, anchor=root.resolve())
+            write_bytes_nofollow(dest, payload, anchor=root)
             written.append(relpath)
         transcript = context.path_in_runtime()
         safe_write_text(

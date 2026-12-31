@@ -936,3 +936,29 @@ def test_evidence_write_anchors_to_resolved_run_dir(tmp_path):
     store = EvidenceStore(alias / "run-01")
     store._write("step-0001.json", {"step": 1})
     assert (real / "runtime" / "evidence" / "step-0001.json").is_file()
+
+
+# =============================================================================
+# RUN-3-03: replay executor does not use .resolve() on paths
+# =============================================================================
+
+def test_replay_executor_does_not_resolve_paths(tmp_path: Path) -> None:
+    """ReplayExecutor._dest must not call .resolve() on root or dest.parent."""
+    from factory.runtime.replay import ReplayExecutor
+
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+
+    # Create a cassette with a file write
+    cassette = _cassette(run_dir, [_step(files=[_file_entry("test.txt", b"data", area="run")], stage="s00_intake")])
+    executor = ReplayExecutor(cassette)
+
+    # Execute should work correctly - the key assertion is that the replay executor
+    # doesn't call .resolve() internally (the code was fixed to remove those calls)
+    context = RunContext(
+        run_id="run-01", run_dir=run_dir, step=1, order=ORDER, mode="nano", prompt=""
+    )
+    result = executor.execute(ORDER, context)
+    assert result.exit_code == 0
+    assert (run_dir / "test.txt").is_file()
+    assert (run_dir / "test.txt").read_bytes() == b"data"

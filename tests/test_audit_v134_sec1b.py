@@ -905,3 +905,38 @@ def test_reject_symlink_chain_allows_os_level_symlinks_above_anchor(tmp_path: Pa
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
+
+
+# =============================================================================
+# SEC-1B-04: command policies always record FAIL in evidence
+# =============================================================================
+
+def test_policies_command_always_fail_in_evidence(tmp_path: Path) -> None:
+    """For command policies, evidence must show FAIL even when required: false."""
+    # Create a policies file with a command policy that fails, required=false
+    policies_file = tmp_path / "policies.yaml"
+    policies_file.write_text("""
+schema_version: "1.0"
+policies:
+  gate_s1:
+    - id: "test-command-fail"
+      type: "command"
+      required: false
+      argv: ["/bin/false"]
+      cwd_relative: "."
+      timeout_s: 60
+      expected_exit: 0
+""", encoding="utf-8")
+
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+
+    result = evaluate_policies(run_dir, "gate_s1", path=policies_file)
+
+    # The command failed, so there should be failures
+    assert not result.ok
+    assert result.failures
+    # Evidence should show FAIL, not WARN, because command policies are security-critical
+    evidence = " ".join(result.evidence)
+    assert "FAIL" in evidence, f"expected FAIL in evidence, got: {evidence}"
+    assert "WARN" not in evidence, f"unexpected WARN in evidence: {evidence}"

@@ -333,3 +333,12 @@ def test_parallel_workers_use_run_runtime_and_task_scoped_step_tokens(build_env)
             for item in batch.outcomes
             for changed in item.changed
         )
+
+
+def test_read_regular_preserves_crlf_and_ctrl_z_bytes(tmp_path: Path):
+    from factory.runtime.staging import _read_regular
+
+    sample = tmp_path / "crlf_bin.txt"
+    expected = b"line1\r\nline2\x1aline3\r\n"
+    sample.write_bytes(expected)
+    assert _read_regular(sample) == expected

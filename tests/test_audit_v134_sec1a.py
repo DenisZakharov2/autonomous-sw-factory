@@ -490,10 +490,15 @@ def test_replay_report_duplicate_command_invalidates_second(tmp_path: Path) -> N
         run_count[0] += 1
         return (0, "1 passed\n", None)
 
-    # Patch _run at the module level where replay_report uses it.
+    # Patch _run and sandbox_status so the test does not depend on host bwrap
+    # availability (Windows/macOS runners skip replay when bwrap is absent).
     import factory.host_verify as hv
     # Configure verify_commands allowlist so "pytest tests/" is replayable.
-    with patch.object(hv, "load_budget", return_value={"verify_commands": [["pytest"]]}),          patch.object(hv, "_run", side_effect=fake_run):
+    with (
+        patch.object(hv, "load_budget", return_value={"verify_commands": [["pytest"]]}),
+        patch.object(hv, "sandbox_status", return_value=(True, "mocked")),
+        patch.object(hv, "_run", side_effect=fake_run),
+    ):
         result = replay_report(report_path, run_dir)
 
     assert not result.ok, f"expected ok=False, errors={result.errors}"

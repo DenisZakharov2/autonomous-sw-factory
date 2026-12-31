@@ -65,7 +65,7 @@
           <button type="button" data-export="runs">Все прогоны · CSV</button>
         </div>
       </div>
-      <div class="menu-wrap">
+      <div class="menu-wrap" id="layout-wrap">
         <button class="btn" id="btn-layout" aria-expanded="false" title="Экспорт, импорт и сброс раскладки">Раскладка ▾</button>
         <div class="menu" id="menu-layout" hidden>
           <button type="button" data-layout="export">Экспорт раскладки</button>
@@ -81,7 +81,7 @@
 <input type="file" id="import-file" accept=".json,application/json" hidden>
 <div id="toast" role="status" aria-live="polite"></div>
 
-<div id="drawer" class="drawer" hidden>
+<div id="drawer" class="drawer" hidden role="dialog" aria-modal="true" aria-labelledby="drawer-title">
   <div class="drawer-head">
     <h2 id="drawer-title">Карточка</h2>
     <button class="drawer-close" id="drawer-close" aria-label="Закрыть">×</button>

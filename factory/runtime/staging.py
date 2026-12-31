@@ -370,10 +370,11 @@ def _read_regular(path: Path, *, max_bytes: int = MAX_FILE_BYTES) -> bytes:
         else:
             # Windows lacks O_NOFOLLOW: symlinks require admin/developer mode,
             # so the race is not practically exploitable here.  Guard with
-            # is_symlink instead.
+            # is_symlink instead.  O_BINARY prevents CRLF->LF translation and
+            # Ctrl-Z truncation during raw byte / git-show comparisons.
             if path.is_symlink():
                 raise OSError("refusing to follow symlink on Windows")
-            fd = os.open(path, os.O_RDONLY)
+            fd = os.open(path, os.O_RDONLY | getattr(os, "O_BINARY", 0))
     except OSError as exc:
         raise RuntimeFailure(f"refusing to promote {path}: {exc}") from exc
     try:

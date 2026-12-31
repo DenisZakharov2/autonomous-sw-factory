@@ -322,7 +322,7 @@ async function loadPortfolio() {
     if (res.status === 304 || !res.ok) return;
     portfolioEtag = res.headers.get("ETag");
     const data = await res.json();
-    portfolioById = {};
+    portfolioById = Object.create(null);
     for (const row of data.runs || []) portfolioById[row.id] = row;
     renderPortfolioSummary(data);
     if (runsData) renderRuns(runsData);
@@ -337,7 +337,7 @@ function renderPortfolioSummary(data) {
   const summary = data.summary || {};
   const blocked = rows.filter((r) => r.status === "blocked").length;
   const complete = rows.filter((r) => r.status === "complete").length;
-  const chip = (label, value, cls) =>
+  const chip = (label, value) =>
     `<span class="pf-chip"><span class="muted">${esc(label)}</span> <b>${esc(value)}</b></span>`;
   box.hidden = false;
   box.innerHTML =
@@ -415,6 +415,8 @@ function renderRuns(data) {
       <th data-sort="updated_at">Обновлён</th>
     </tr></thead><tbody>${rows}</tbody></table></div>`;
   const count = q ? `найдено ${sorted.length} из ${runs.length}` : `${runs.length} прогонов`;
+  $("#runs-count").textContent = count;
+  updateCompareButton();
   if (!sorted.length) {
     $("#runs-body").innerHTML = `<div class="empty">ничего не найдено — <a href="#" id="runs-reset">сбросить</a></div>`;
     const r = $("#runs-reset");
@@ -422,8 +424,6 @@ function renderRuns(data) {
     return;
   }
   $("#runs-body").innerHTML = header;
-  $("#runs-count").textContent = count;
-  updateCompareButton();
   for (const row of document.querySelectorAll("#runs-body tbody tr")) {
     row.addEventListener("click", (ev) => {
       if (ev.target.matches("input.compare-checkbox")) return;
@@ -442,7 +442,6 @@ function renderRuns(data) {
   }
   for (const th of document.querySelectorAll("#runs-body thead th")) {
     if (!th.dataset.sort) continue;
-    th.style.cursor = "pointer";
     th.addEventListener("click", () => {
       const key = th.dataset.sort;
       const cur = params.get("sort") || "updated_at";
@@ -698,7 +697,7 @@ function renderTimeseries(data) {
   const bucket = ts.bucket || "stage";
 
   // Group points by metric
-  const byMetric = {};
+  const byMetric = Object.create(null);
   for (const p of points) {
     if (!byMetric[p.metric]) byMetric[p.metric] = [];
     byMetric[p.metric].push(p);
@@ -734,7 +733,7 @@ function renderTimeseries(data) {
       </div>
     </div>
     <canvas id="ts-chart" width="600" height="200"></canvas>
-    ${chartData.length === 0 ? '<div class="empty mt-8">нет точек для этого метрика/bucket</div>' : ""}
+    ${chartData.length === 0 ? '<div class="empty mt-8">нет точек для этой метрики/bucket</div>' : ""}
   `;
 
   // Draw chart
@@ -777,6 +776,7 @@ function drawChart(canvas, seriesList, metric) {
   const fgColor = css.getPropertyValue("--fg").trim() || "#E7E9F0";
   const dpr = window.devicePixelRatio || 1;
   const rect = canvas.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0) return;
   canvas.width = rect.width * dpr;
   canvas.height = rect.height * dpr;
   ctx.scale(dpr, dpr);
@@ -786,27 +786,37 @@ function drawChart(canvas, seriesList, metric) {
   const padding = { top: 20, right: 10, bottom: 30, left: 50 };
   const plotWidth = width - padding.left - padding.right;
   const plotHeight = height - padding.top - padding.bottom;
+  if (plotWidth <= 0 || plotHeight <= 0) return;
 
   // Per-series relative X (seconds since the series' first point) on a shared
   // scale: runs started at different wall-clock times overlay honestly.
   const allValues = [];
   let maxRel = 0;
   const series = seriesList.map(s => {
-    // Unmeasured buckets carry value null: skip them instead of plotting zero.
-    const points = (s.points || []).filter(p => p.value != null);
+    // Unmeasured/non-finite buckets are skipped instead of poisoning the scale.
+    const points = (s.points || []).filter(p => typeof p.value === "number" && Number.isFinite(p.value));
     const times = points.map(p => {
       const t = new Date(p.t).getTime();
       return Number.isNaN(t) ? 0 : t;
     });
-    const t0 = times.length ? Math.min(...times) : 0;
+    let t0 = times.length ? times[0] : 0;
+    for (let i = 1; i < times.length; i++) if (times[i] < t0) t0 = times[i];
     const rel = times.map(t => (t - t0) / 1000);
-    if (rel.length) maxRel = Math.max(maxRel, ...rel);
+    for (let i = 0; i < rel.length; i++) if (rel[i] > maxRel) maxRel = rel[i];
     for (const p of points) allValues.push(p.value);
     return { color: s.color, points, rel };
   });
   const relRange = maxRel || 1;
-  const minVal = allValues.length ? Math.min(...allValues) : 0;
-  const maxVal = allValues.length ? Math.max(...allValues) : 1;
+  let minVal = 0;
+  let maxVal = 1;
+  if (allValues.length) {
+    minVal = allValues[0];
+    maxVal = allValues[0];
+    for (const v of allValues) {
+      if (v < minVal) minVal = v;
+      if (v > maxVal) maxVal = v;
+    }
+  }
   const valRange = maxVal - minVal || 1;
 
   // Clear
@@ -978,9 +988,6 @@ function renderJournal(data) {
   }
   jRows = rows.slice().reverse();
   if (!body.querySelector(".p7-scroll")) {
-    body.style.display = "flex";
-    body.style.flexDirection = "column";
-    body.style.overflow = "hidden";
     body.innerHTML = `
       <div class="p7-tools">
         <button class="btn" id="btn-chain">Проверить цепочку</button>
@@ -1032,8 +1039,8 @@ function renderJournal(data) {
   if (textFilter.value !== q) textFilter.value = q;
   const total = Math.max(jEvents.length, journal.total || 0);
   body.querySelector("#p7-count").textContent = active ? `найдено ${jRows.length} из ${total}` : `всего ${total}`;
-  body.querySelector("#p7-chain").innerHTML = chain ? `<div class="${chain.status === "OK" ? "warnbox" : "errbox"}">
-      цепочка: <b>${chain.status}</b>${chain.seq ? ` · первая ошибка в seq ${chain.seq}` : ""}
+  body.querySelector("#p7-chain").innerHTML = chain ? `<div class="${chain.status === "OK" ? "okbox" : "errbox"}">
+      цепочка: <b>${esc(chain.status || "—")}</b>${chain.seq != null ? ` · первая ошибка в seq ${esc(chain.seq)}` : ""}
       <div class="muted mt-4">${esc(chain.checked_at || "")}</div>
       ${(chain.errors || []).slice(0, 5).map((e) => `<div class="mono fs-11">${esc(e)}</div>`).join("")}
     </div>` : "";
@@ -1406,7 +1413,6 @@ function compareWiring() {
   if (back) {
     back.addEventListener("click", (ev) => {
       ev.preventDefault();
-      history.replaceState(null, "", location.pathname);
       location.search = "";
     });
   }
@@ -1480,8 +1486,11 @@ function editionWiring() {
     ev.target.value = "";
   });
   document.addEventListener("click", (ev) => {
-    if (!ev.target.closest(".rel")) { $("#catalog").hidden = true; }
-    if (!ev.target.closest(".menu-wrap")) {
+    if (!ev.target.closest(".rel")) {
+      $("#catalog").hidden = true;
+      $("#btn-catalog").setAttribute("aria-expanded", "false");
+    }
+    if (!ev.target.closest("#layout-wrap")) {
       $("#menu-layout").hidden = true;
       $("#btn-layout").setAttribute("aria-expanded", "false");
     }
@@ -1736,9 +1745,11 @@ function renderCompareMetrics(metrics) {
     const b = d.b;
     const delta = d.delta;
     const deltaPct = d.delta_pct;
-    const valueA = fmt[key] ? fmt[key](a) : (a == null ? "не измерено" : a);
-    const valueB = fmt[key] ? fmt[key](b) : (b == null ? "не измерено" : b);
-    return `<div class="stat"><div class="k">${esc(labels[key] || key)}</div>
+    const hasOwn = (obj, k) => Object.prototype.hasOwnProperty.call(obj, k);
+    const fn = hasOwn(fmt, key) ? fmt[key] : null;
+    const valueA = fn ? fn(a) : (a == null ? "не измерено" : a);
+    const valueB = fn ? fn(b) : (b == null ? "не измерено" : b);
+    return `<div class="stat"><div class="k">${esc(hasOwn(labels, key) ? labels[key] : key)}</div>
       <div class="v"><span class="mono">${esc(valueA)}</span> → <span class="mono">${esc(valueB)}</span> ${deltaBadge(delta, deltaPct, LOWER_IS_BETTER.has(key))}</div></div>`;
   }).join("")}</div>`;
 }
@@ -1768,9 +1779,11 @@ function renderCompareTotals(totals) {
     const b = d.b;
     const delta = d.delta;
     const deltaPct = d.delta_pct;
-    const valueA = fmt[key] ? fmt[key](a) : (a == null ? "не измерено" : a);
-    const valueB = fmt[key] ? fmt[key](b) : (b == null ? "не измерено" : b);
-    return `<div class="stat"><div class="k">${esc(labels[key] || key)}</div>
+    const hasOwn = (obj, k) => Object.prototype.hasOwnProperty.call(obj, k);
+    const fn = hasOwn(fmt, key) ? fmt[key] : null;
+    const valueA = fn ? fn(a) : (a == null ? "не измерено" : a);
+    const valueB = fn ? fn(b) : (b == null ? "не измерено" : b);
+    return `<div class="stat"><div class="k">${esc(hasOwn(labels, key) ? labels[key] : key)}</div>
       <div class="v"><span class="mono">${esc(valueA)}</span> → <span class="mono">${esc(valueB)}</span> ${deltaBadge(delta, deltaPct, LOWER_IS_BETTER.has(key))}</div></div>`;
   }).join("")}</div>`;
 }
@@ -1857,9 +1870,11 @@ function renderCompareTrace(trace) {
 
 // ---------------- compare timeseries ----------------
 let compareTsEtag = null;
+let compareTsReqId = 0;
 let lastCompareTs = null;
 
 async function loadCompareTimeseries() {
+  const reqId = ++compareTsReqId;
   try {
     const headers = {};
     if (compareTsEtag) headers["If-None-Match"] = compareTsEtag;
@@ -1868,11 +1883,15 @@ async function loadCompareTimeseries() {
     const url = `/api/compare/timeseries?a=${encodeURIComponent(compareIdA)}&b=${encodeURIComponent(compareIdB)}` +
       `&metrics=tokens,seconds,usd,api_calls&bucket=${encodeURIComponent(bucket)}`;
     const res = await fetch(url, { headers });
+    if (reqId !== compareTsReqId) return;
     if (res.status === 304) return;
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     compareTsEtag = res.headers.get("ETag");
-    renderCompareTimeseries(await res.json());
+    const data = await res.json();
+    if (reqId !== compareTsReqId) return;
+    renderCompareTimeseries(data);
   } catch (err) {
+    if (reqId !== compareTsReqId) return;
     $("#c-ts-body").innerHTML = `<div class="errbox">Не удалось загрузить time-series: ${esc(err.message)}</div>`;
   }
 }
@@ -1918,7 +1937,7 @@ function renderCompareTimeseries(data) {
     </div>
     <div class="legend-row">${legendHtml}</div>
     <canvas id="c-ts-chart" width="600" height="220"></canvas>
-    ${total === 0 ? '<div class="empty mt-8">нет точек для этого метрика/bucket</div>' : ""}
+    ${total === 0 ? '<div class="empty mt-8">нет точек для этой метрики/bucket</div>' : ""}
   `;
   applyDataStyles(body);
 
@@ -1939,6 +1958,7 @@ function renderCompareTimeseries(data) {
       const params = new URLSearchParams(location.search);
       params.set("bucket", bucketSelect.value);
       history.replaceState(null, "", "?" + params.toString());
+      compareTsEtag = null;
       loadCompareTimeseries();  // the bucket is aggregated server-side
     });
   }
@@ -1947,9 +1967,11 @@ function renderCompareTimeseries(data) {
 // ---------------- compare artifacts --------------------
 const ARTIFACT_NAMES = ["spec", "acceptance", "plan"];
 let compareArtifactsEtag = null;
+let compareArtifactsReqId = 0;
 let compareArtifactsName = "spec";
 
 async function loadCompareArtifacts() {
+  const reqId = ++compareArtifactsReqId;
   try {
     const headers = {};
     if (compareArtifactsEtag) headers["If-None-Match"] = compareArtifactsEtag;
@@ -1958,11 +1980,15 @@ async function loadCompareArtifacts() {
     compareArtifactsName = name;
     const url = `/api/compare/artifact?a=${encodeURIComponent(compareIdA)}&b=${encodeURIComponent(compareIdB)}&name=${encodeURIComponent(name)}`;
     const res = await fetch(url, { headers });
+    if (reqId !== compareArtifactsReqId) return;
     if (res.status === 304) return;
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     compareArtifactsEtag = res.headers.get("ETag");
-    renderCompareArtifacts(await res.json());
+    const data = await res.json();
+    if (reqId !== compareArtifactsReqId) return;
+    renderCompareArtifacts(data);
   } catch (err) {
+    if (reqId !== compareArtifactsReqId) return;
     $("#c-artifacts-body").innerHTML = `<div class="errbox">Не удалось загрузить дифф артефактов: ${esc(err.message)}</div>`;
   }
 }
@@ -2029,6 +2055,7 @@ function renderCompareArtifacts(data) {
       const params = new URLSearchParams(location.search);
       params.set("artifact", btn.dataset.cmpArtifact);
       history.replaceState(null, "", "?" + params.toString());
+      compareArtifactsEtag = null;
       loadCompareArtifacts();
     });
   }
@@ -2111,12 +2138,17 @@ function openDrawer(title, html) {
   const body = $("#drawer-body");
   const titleEl = $("#drawer-title");
   if (!drawer || !overlay || !body) return;
+  const wasHidden = drawer.hidden;
+  if (wasHidden) lastFocused = document.activeElement;
   titleEl.textContent = title;
   body.innerHTML = html;
   drawer.hidden = false;
   overlay.hidden = false;
   document.body.style.overflow = "hidden";
-  lastFocused = document.activeElement;
+  if (wasHidden) {
+    const closeBtn = $("#drawer-close");
+    if (closeBtn) closeBtn.focus();
+  }
 }
 function closeDrawer() {
   const drawer = $("#drawer");
@@ -2187,7 +2219,6 @@ async function showDrawerTask(taskId) {
     <div class="kv"><span class="k">lease</span><span class="v">${escHtml(task.lease || "—")}</span></div>
     <div class="kv"><span class="k">REQ</span><span class="v">${escHtml((task.reqs || []).join(", ") || "—")}</span></div>
     <div class="kv"><span class="k">разрешенные файлы</span><span class="v">${escHtml((task.allowed_files || []).join("\n") || "—")}</span></div>
-    <div class="kv"><span class="k">artefacts</span><span class="v">${escHtml((task.artifacts || []).length ? task.artifacts.join("\n") : "—")}</span></div>
     ${artifactsHtml}${reasonsHtml}
   `);
 }
@@ -2201,7 +2232,9 @@ async function showDrawerEvent(seq) {
   const reqId = ++drawerReqId;
   openDrawer(`Событие #${seq}`, '<div class="muted drawer-loading">загружаю…</div>');
   try {
-    const res = await fetch(`/api/runs/${encodeURIComponent(payload.run_id)}/events/${seq}`);
+    const activeRunId = (payload && payload.run_id) || runId;
+    if (!activeRunId) throw new Error("прогон не выбран");
+    const res = await fetch(`/api/runs/${encodeURIComponent(activeRunId)}/events/${seq}`);
     if (reqId !== drawerReqId) return;
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));

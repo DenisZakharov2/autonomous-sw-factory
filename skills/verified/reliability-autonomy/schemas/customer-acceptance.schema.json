@@ -2,23 +2,26 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "CustomerAcceptance",
   "type": "object",
+  "additionalProperties": false,
   "required": ["run_id", "criteria", "all_met"],
   "properties": {
-    "run_id": {"type": "string"},
+    "run_id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"},
     "criteria": {
       "type": "array",
+      "maxItems": 500,
       "items": {
         "type": "object",
+        "additionalProperties": false,
         "required": ["id", "description", "status", "evidence"],
         "properties": {
-          "id": {"type": "string"},
-          "description": {"type": "string"},
+          "id": {"type": "string", "minLength": 1, "maxLength": 128},
+          "description": {"type": "string", "maxLength": 2048},
           "status": {"type": "string", "enum": ["MET", "NOT_MET", "PARTIAL"]},
-          "evidence": {"type": "string"}
+          "evidence": {"type": "string", "maxLength": 4096}
         }
       }
     },
     "all_met": {"type": "boolean"},
-    "remaining_blockers": {"type": "array", "items": {"type": "string"}}
+    "remaining_blockers": {"type": "array", "maxItems": 200, "items": {"type": "string", "maxLength": 1024}}
   }
 }

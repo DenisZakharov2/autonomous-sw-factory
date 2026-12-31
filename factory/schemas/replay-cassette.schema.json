@@ -21,22 +21,23 @@
           "stage": {"type": ["string", "null"]},
           "task_id": {"type": ["string", "null"]},
           "next_role": {"type": ["string", "null"]},
-          "exit_code": {"type": "integer"},
-          "stdout": {"type": "string"},
-          "stderr": {"type": "string"},
-          "summary": {"type": "string"},
-          "usage": {"type": "object"},
+          "exit_code": {"type": "integer", "minimum": -255, "maximum": 255},
+          "stdout": {"type": "string", "maxLength": 1048576},
+          "stderr": {"type": "string", "maxLength": 1048576},
+          "summary": {"type": "string", "maxLength": 65536},
+          "usage": {"type": "object", "maxProperties": 32},
           "files": {
             "type": "array",
+            "maxItems": 2000,
             "items": {
               "type": "object",
               "additionalProperties": false,
               "required": ["path", "area", "sha256", "content_b64"],
               "properties": {
-                "path": {"type": "string", "minLength": 1},
+                "path": {"type": "string", "minLength": 1, "maxLength": 1024},
                 "area": {"type": "string", "enum": ["staging", "run"]},
                 "sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
-                "content_b64": {"type": "string"}
+                "content_b64": {"type": "string", "maxLength": 16777216}
               }
             }
           },

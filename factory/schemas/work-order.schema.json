@@ -37,14 +37,14 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "tokens_spent": {"type": ["integer", "null"]},
-        "tokens_cap": {"type": ["integer", "null"]},
-        "usd_spent": {"type": ["number", "null"]},
-        "usd_cap": {"type": ["number", "null"]},
-        "minutes_spent": {"type": ["number", "null"]},
-        "minutes_cap": {"type": ["number", "null"]},
-        "remaining_pct": {"type": ["number", "null"]},
-        "alert": {"type": ["string", "null"]}
+        "tokens_spent": {"type": ["integer", "null"], "minimum": 0},
+        "tokens_cap": {"type": ["integer", "null"], "minimum": 0},
+        "usd_spent": {"type": ["number", "null"], "minimum": 0},
+        "usd_cap": {"type": ["number", "null"], "minimum": 0},
+        "minutes_spent": {"type": ["number", "null"], "minimum": 0},
+        "minutes_cap": {"type": ["number", "null"], "minimum": 0},
+        "remaining_pct": {"type": ["number", "null"], "minimum": 0, "maximum": 100},
+        "alert": {"type": ["string", "null"], "maxLength": 256}
       }
     },
     "reliability": {
@@ -60,9 +60,9 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "max_attempts": {"type": "integer"},
-        "current_attempt": {"type": "integer"},
-        "allowed_actions": {"type": "array", "items": {"type": "string"}},
+        "max_attempts": {"type": "integer", "minimum": 1, "maximum": 100},
+        "current_attempt": {"type": "integer", "minimum": 0, "maximum": 100},
+        "allowed_actions": {"type": "array", "maxItems": 32, "items": {"type": "string", "maxLength": 256}},
         "human_action_required": {"type": "boolean"},
         "autonomy_level": {"type": "string", "enum": ["strict", "balanced", "aggressive"]}
       }

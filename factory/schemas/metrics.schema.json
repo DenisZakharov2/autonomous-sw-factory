@@ -9,7 +9,7 @@
     "schema_version": {"type": "string", "const": "1.0.0"},
     "run_id": {"type": "string", "minLength": 1},
     "first_pass_rate": {"type": ["number", "null"], "minimum": 0, "maximum": 1},
-    "rework_rate": {"type": ["number", "null"], "minimum": 0},
+    "rework_rate": {"type": ["number", "null"], "minimum": 0, "description": "Rework events per task or stage unit; may exceed 1.0 when units are reworked more than once."},
     "escaped_defect_rate": {"type": ["number", "null"], "minimum": 0, "maximum": 1},
     "cycle_time_p50_minutes": {"type": ["number", "null"], "minimum": 0},
     "cycle_time_p90_minutes": {"type": ["number", "null"], "minimum": 0},

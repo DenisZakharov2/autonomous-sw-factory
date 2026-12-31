@@ -39,6 +39,21 @@ def validate_schemas() -> list[str]:
             errors.extend(
                 schema_parity_errors(state_schema, name, load_json(SCHEMA_DIR / name), key)
             )
+        skill_rc = (
+            SCHEMA_DIR.parents[1]
+            / "skills"
+            / "verified"
+            / "reliability-autonomy"
+            / "schemas"
+            / "reliability-check.schema.json"
+        )
+        if skill_rc.is_file():
+            factory_rc = load_json(SCHEMA_DIR / "reliability-check.schema.json")
+            if load_json(skill_rc) != factory_rc:
+                errors.append(
+                    "skills/verified/reliability-autonomy/schemas/reliability-check.schema.json "
+                    "has drifted from factory/schemas/reliability-check.schema.json"
+                )
     except ConfigError as exc:
         errors.append(str(exc))
     return errors

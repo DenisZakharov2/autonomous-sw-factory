@@ -230,6 +230,7 @@ artifacts:
     template: templates/user-guide.tmpl
     owner: "21-technical-writer"
     required_sections: ["## 1. Начало", "## 2. Основные действия", "## 3. Ошибки"]
+  # Remappable directory target (REMAPPABLE_PRODUCT_ARTIFACTS), not a direct stage output.
   product_docs:
     path: product/docs/
     owner: "21-technical-writer"

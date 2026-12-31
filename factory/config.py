@@ -357,6 +357,19 @@ def load_models() -> dict[str, Any]:
     tiers = data.get("tiers")
     if not isinstance(tiers, dict) or not tiers:
         raise ConfigError("factory/models.yaml must define tiers")
+    default_tier = data.get("default_tier")
+    if default_tier not in tiers:
+        raise ConfigError(f"factory/models.yaml: default_tier {default_tier!r} not in tiers")
+    fallback = data.get("fallback")
+    if not isinstance(fallback, list) or not fallback or any(t not in tiers for t in fallback):
+        raise ConfigError("factory/models.yaml: fallback must be a non-empty list of known tiers")
+    valid_efforts = {"low", "medium", "high", "max"}
+    for name, spec in tiers.items():
+        if not isinstance(spec, dict):
+            raise ConfigError(f"factory/models.yaml: tier {name!r} must be a mapping")
+        effort = spec.get("effort")
+        if effort not in valid_efforts:
+            raise ConfigError(f"factory/models.yaml: tier {name!r} effort must be one of {sorted(valid_efforts)}")
     return data
 
 
@@ -477,9 +490,19 @@ def load_budget() -> dict[str, Any]:
         raise ConfigError("budget.yaml: max_veto_retries must be a positive integer")
     if data.get("on_attempts_exhausted", "escalate") not in {"escalate", "pause"}:
         raise ConfigError("budget.yaml: on_attempts_exhausted must be escalate or pause")
+    if data.get("on_budget_exhausted", "pause") not in {"pause", "escalate"}:
+        raise ConfigError("budget.yaml: on_budget_exhausted must be pause or escalate")
+    if data.get("on_model_unavailable", "fallback_then_escalate") not in {
+        "fallback_then_escalate",
+        "escalate",
+        "pause",
+    }:
+        raise ConfigError(
+            "budget.yaml: on_model_unavailable must be fallback_then_escalate, escalate, or pause"
+        )
     enforce = data.get("enforce", {})
-    if not isinstance(enforce, dict):
-        raise ConfigError("budget.yaml: enforce must be a mapping")
+    if not isinstance(enforce, dict) or not all(isinstance(v, bool) for v in enforce.values()):
+        raise ConfigError("budget.yaml: enforce must be a mapping of booleans")
     _validate_verify_config(data)
     _validate_credential_proxy(data)
     return data

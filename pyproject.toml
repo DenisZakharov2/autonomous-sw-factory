@@ -51,7 +51,7 @@ factory = "factory.cli:main"
 include = ["factory*"]
 
 [tool.setuptools.package-data]
-factory = ["pipeline.yaml", "models.yaml", "budget.yaml", "artifacts.yaml", "FACTORY_GLOSSARY.md", "orchestrator/*.md", "roles/*.md", "schemas/*.json", "templates/**/*.tmpl", "memory/*.md", "ui/static/*", "runtime/fixtures/**/*"]
+factory = ["pipeline.yaml", "models.yaml", "budget.yaml", "artifacts.yaml", "policies.example.yaml", "FACTORY_GLOSSARY.md", "orchestrator/*.md", "roles/*.md", "schemas/*.json", "templates/**/*.tmpl", "memory/*.md", "ui/static/*", "runtime/fixtures/**/*"]
 
 [tool.setuptools.dynamic]
 version = {file = ["VERSION"]}
@@ -79,6 +79,9 @@ files = [
   "factory/ui/export.py",
   "factory/ui/data.py",
   "factory/ui/server.py",
+  "factory/verify/schemas.py",
+  "factory/reliability.py",
+  "factory/runtime/replay.py",
   "factory/engine/",
 ]
 ignore_missing_imports = true

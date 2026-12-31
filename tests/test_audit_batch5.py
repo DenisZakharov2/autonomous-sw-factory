@@ -678,6 +678,19 @@ def _make_text_repo(root: Path) -> None:
         f"![Version](https://img.shields.io/badge/version-{version}-blue.svg)\n\n**Version {version}.**\n",
         encoding="utf-8",
     )
+    (root / "DESIGN.md").write_text(
+        f"# DESIGN.md — концепция v{version}\n",
+        encoding="utf-8",
+    )
+    (root / "docs").mkdir()
+    (root / "docs" / "quickstart.md").write_text(
+        f"Ожидаемо: `factory {version}`.\n",
+        encoding="utf-8",
+    )
+    (root / "docs" / "runtime.md").write_text(
+        f"версии `{version}`\n",
+        encoding="utf-8",
+    )
     (root / "PROJECT_STATUS.md").write_text(f"**Версия:** {version}\n", encoding="utf-8")
     (root / "HANDOFF.md").write_text(f"**Версия репозитория:** {version}\n", encoding="utf-8")
 
@@ -687,7 +700,7 @@ def test_text_hygiene_resolves_links_from_the_right_base_and_skips_inline_code(t
     (tmp_path / "b.md").write_text("# root b\n", encoding="utf-8")
     (tmp_path / "rootfile.md").write_text("# root\n", encoding="utf-8")
     docs = tmp_path / "docs"
-    docs.mkdir()
+    docs.mkdir(exist_ok=True)
     note = docs / "a.md"
     note.write_text(
         "[local](b.md)\n\n[abs](/rootfile.md)\n\n`[example](missing.md)`\n",

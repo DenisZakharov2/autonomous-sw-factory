@@ -37,7 +37,7 @@ factory next --run-id <id>
 factory task import --run-id <id>                 # из plan.md
 factory task list --run-id <id>
 factory task claim --run-id <id> --task-id TASK-001 --role 12-fullstack-developer
-factory task submit --run-id <id> --task-id TASK-001 --role 12-fullstack-developer --artifact product/src/x.py
+factory task submit --run-id <id> --task-id TASK-001 --role 12-fullstack-developer --artifact product/src/x.py --artifact tasks/TASK-001/deliverable.md
 factory task accept --run-id <id> --task-id TASK-001
 factory task reject --run-id <id> --task-id TASK-001 --reason "test missing"
 ```

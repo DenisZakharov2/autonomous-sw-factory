@@ -21,7 +21,7 @@ blackbox_logging: "required"
 * Описание идеи от человека (`s00_intake`) либо доступ на чтение к репозиторию и акт `runs/<run_id>/artifacts/restore-drill.md` (`s_in`); шаблоны `interview-brief.tmpl`, `onboarding-plan.tmpl`, `GLOSSARY.tmpl`.
 
 ## 3. Процедура (Procedure)
-1. На `s_in` проверь наличие `pre-factory.bundle`, `dirty-worktree.tar.gz` и статус `PASS` в `restore-drill.md`.
+1. На `s_in` убедись в наличии `pre-factory.bundle` и `dirty-worktree.tar.gz`, выполни проверку восстановления и зафиксируй фактический вывод (статус `PASS` только после проверки) в `restore-drill.md`.
 2. Уровень 1: определи профиль (`USER_NON_TECH`, `TECH_MANAGER`, `DEVELOPER`).
 3. Уровень 2: задавай по 1–3 вопроса за шаг с обязательной рекомендацией лучшего варианта.
 4. Уровень 3 (`JTBD & Design Tree`): выяви крайние случаи, `Untouchable Paths` и собери `runs/<run_id>/artifacts/GLOSSARY.md`.

@@ -24,7 +24,7 @@ blackbox_logging: "required"
 1. Создай `runs/<run_id>/state.json` и событие `EVT-000001` со статусом `INIT_OK` (без самоприсвоения `PASS`).
 2. Направь `Greenfield` на `s00_intake` (`01-smart-interviewer`), а `Brownfield` на `s_in` (сначала бэкап `git bundle` + `dirty-worktree.tar.gz` + `restore-drill.md`).
 3. Заблокируй переход `s1_spec -> s15_quarantine -> s2_architecture` без одобрения `spec-human.md` человеком.
-4. На `s15_quarantine` выполни `factory quarantine scan <path> --lock skills-lock.json`; при неполном скане установка блокируется.
+4. На `s15_quarantine` выполни `factory quarantine scan <path> --lock skills-lock.json --run-id <run_id>`; при неполном скане установка блокируется.
 5. При достижении 3 возвратов по блокирующему вето останови цикл и эскалируй человеку.
 
 ## 4. Выходы (Outputs)

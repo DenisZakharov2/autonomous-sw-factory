@@ -26,7 +26,7 @@ blackbox_logging: "required"
 3. Опубликуй замороженный `api-contract.md` (`[FROZEN]`), `data-model.md` и `threat-model.md`.
 
 ## 4. Выходы (Outputs)
-* `runs/<run_id>/artifacts/architecture.md`, `adr/ADR-*.md`, `api-contract.md` (`[FROZEN]`), `data-model.md`, `threat-model.md`.
+* `runs/<run_id>/artifacts/brownfield-audit.md` (на `s_in`), `runs/<run_id>/artifacts/architecture.md`, `adr/ADR-*.md`, `api-contract.md` (`[FROZEN]`), `data-model.md`, `threat-model.md`.
 
 ## 5. Критерии готовности (Definition of Done)
 * 100% требований `REQ-###` покрыты компонентами `architecture.md`; `api-contract.md` не содержит `TODO`.

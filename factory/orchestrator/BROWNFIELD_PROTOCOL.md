@@ -23,7 +23,8 @@ find . -type f -not -path './.git/*' -not -path './runs/*' -not -path './node_mo
 ## 3. Проверка восстановления
 
 ```bash
-TMP=$(mktemp -d)
+TMP="$RUN/restore-tmp"
+rm -rf "$TMP" && mkdir -p "$TMP"
 git clone "$RUN/pre-factory.bundle" "$TMP/restore"
 tar -xzf "$RUN/dirty-worktree.tar.gz" -C "$TMP/restore"
 cd "$TMP/restore"

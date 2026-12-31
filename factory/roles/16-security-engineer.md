@@ -20,7 +20,7 @@ blackbox_logging: "required"
 2. На `s2_architecture/s6_security`: ревью `threat-model.md` и аудит безопасности кода продукта с отчётом `runs/<run_id>/artifacts/security-review-app.md`.
 
 ## 2. Входы (Inputs)
-* На `s15_quarantine`: скиллы в `skills/.quarantine/` и JSON-отчёт `skillspector scan --format json --fail-on-incomplete`; на `s6_security`: дерево кода продукта (по `work order`) и `threat-model.md`.
+* На `s15_quarantine`: скиллы в `skills/` (карантинная очистка отклонений — `skills/.quarantine/`) и JSON-отчёт `skillspector scan --format json --fail-on-incomplete`; на `s6_security`: дерево кода продукта (по `work order`) и `threat-model.md`.
 
 ## 3. Процедура (Procedure)
 1. На `s15_quarantine` проверь отчёт `SkillSpector`: автодопуск только при `exit_code == 0`, `is_complete == true`, `recommendation == 'SAFE'`, `severity == 'LOW'`. При `is_complete == false` заблокируй (`BLOCK_INCOMPLETE`).

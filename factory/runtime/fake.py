@@ -114,6 +114,21 @@ def _product_check_block(run_dir: Path) -> str:
         command = shlex.split(claim)
         if command[0] in {"python", "python3"}:
             command[0] = sys.executable
+        from shutil import which
+        if not which(command[0]):
+            # The tool this plan check needs (e.g. the Unity Editor) is not
+            # installed in this sandbox.  Report it honestly as deferred to the
+            # host instead of dying with FileNotFoundError and burning the
+            # whole step on a 900 s timeout.
+            return (
+                "\n### Проверка 4: команда проверки задачи из `plan.md`\n\n"
+                f"- Команда: `{claim}`\n"
+                f"- Код возврата: `DEFERRED_TO_HOST`\n"
+                "- Вывод:\n\n"
+                "```text\n"
+                f"в песочнице исполнителя нет `{command[0]}`; прогон на хосте перед gate_s7\n"
+                "```\n\n"
+            )
     else:
         tests = [
             path

@@ -126,8 +126,11 @@ def test_lir03_masks_hermes_gateway_service_without_touching_host(tmp_path: Path
 
     args = home_mask_args(tmp_path, include_hermes=True)
     assert unit.is_file()
-    idx = args.index(str(unit))
-    assert args[idx - 2 : idx] == ["--ro-bind", "/dev/null"]
+    # Hermes checks for the unit with lstat(): a /dev/null bind keeps the path
+    # present, so the unit directory is replaced with a tmpfs instead.
+    idx = args.index(str(unit.parent))
+    assert args[idx - 1] == "--tmpfs"
+    assert str(unit) not in args
 
 
 def test_lir04_hermes_installs_bound_rw_when_present(tmp_path: Path) -> None:

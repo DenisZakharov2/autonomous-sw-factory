@@ -201,9 +201,11 @@ HERMES_HOME_PASSTHROUGH = ("cache", "logs", "installs")
 # `hermes` itself (and every Python the executor runs) unresolvable.  They are
 # bound back read-only: code, not operator credentials.
 HERMES_HOME_READ_ONLY = ("hermes-agent", "tools")
-# Systemd user sockets are masked inside bwrap; hide the gateway unit file so
+# Systemd user sockets are masked inside bwrap; hide the gateway unit so
 # Hermes does not invoke `systemctl --user` and fail with
-# `service_manager_unavailable`. Host files are never moved or modified.
+# `service_manager_unavailable`. Hermes tests unit existence with lstat(), so
+# a /dev/null bind over the file still counts as installed: mask the whole
+# unit directory with a tmpfs instead. Host files are never moved or modified.
 HERMES_SYSTEMD_UNIT_MASKS = (".config/systemd/user/hermes-gateway.service",)
 
 # The `factory/` package itself; binding its repository root would let an
@@ -500,7 +502,9 @@ def home_mask_args(  # noqa: C901
                     # fails on a read-only home.
                     args.extend(["--tmpfs", str(shared)])
         for unit_rel in HERMES_SYSTEMD_UNIT_MASKS:
-            append_mask(home / unit_rel)
+            unit_path = home / unit_rel
+            if unit_path.exists() or unit_path.is_symlink():
+                append_mask(unit_path.parent)
     # Code, not credentials: the Hermes checkout and the interpreters it
     # manages stay resolvable even when the rest of `~/.hermes` is masked —
     # otherwise every Python that lives there fails execvp inside the sandbox.

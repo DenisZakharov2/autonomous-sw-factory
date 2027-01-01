@@ -23,8 +23,7 @@ find . -type f -not -path './.git/*' -not -path './runs/*' -not -path './node_mo
 ## 3. Проверка восстановления
 
 ```bash
-TMP="$RUN/restore-tmp"
-rm -rf "$TMP" && mkdir -p "$TMP"
+TMP="$(mktemp -d)"
 git clone "$RUN/pre-factory.bundle" "$TMP/restore"
 tar -xzf "$RUN/dirty-worktree.tar.gz" -C "$TMP/restore"
 cd "$TMP/restore"
@@ -32,6 +31,8 @@ git status --porcelain > "$TMP/status-after.txt"
 diff -u "$RUN/git-status.txt" "$TMP/status-after.txt"
 sha256sum -c "$RUN/manifest.sha256" --quiet
 ```
+
+Каталог восстановления создаётся через `mktemp -d` в tmpfs песочницы (`/tmp`), вне `runs/<run_id>/backups/`: так клон не попадает в staging и не упирается в лимит promote 64 МиБ на APK и других больших бинарниках.
 
 Фактический вывод и код возврата записываются в `artifacts/restore-drill.md`. `PASS` ставится только после успешного diff и проверки хешей.
 
@@ -73,3 +74,4 @@ untouchable:
 - **Аддитивные правки:** в `brownfield` существующие файлы не переписываются с нуля; публичные классы, методы и функции сохраняются. Защита от деструктивного сжатия (`>40%` потерь строк для файлов `>50` строк) реализована в `factory/runtime/staging.py`.
 - **`exit 127` и симлинки в `bwrap`:** ошибка `exit 127` / `No such file or directory` внутри `bwrap` (например, симлинк на несмонтированный `/run/media/...`) не доказывает отсутствие тулчейна на хосте и не может засчитываться как `PASS`.
 - **Unity 6 / Xcode и `host verify`:** в `verify_commands` включайте только офлайн read-only валидаторы. Записываемые batchmode-прогоны (`Library/`, `Logs/`, `-testResults`, `DerivedData`) выполняются вне `bwrap` и фиксируются как отдельное host-evidence.
+- **Unity `-runTests` и `-quit`:** никогда не передавайте `-quit` вместе с `-runTests` в Unity batchmode. Unity выходит с кодом `0`, не запустив тесты и не создав XML-файл результатов (тихий ложный `PASS`). Всегда опускайте `-quit` при вызове `-runTests` и требуйте проверки, что ожидаемый XML-файл результатов существует и не пуст.

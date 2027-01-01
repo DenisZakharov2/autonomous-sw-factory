@@ -8,6 +8,7 @@ scope, the report grammar, and the journal order.
 from __future__ import annotations
 
 import json
+import os
 import shutil
 from pathlib import Path
 
@@ -791,6 +792,7 @@ def test_a_task_report_may_defer_a_check_its_sandbox_cannot_run(tmp_path):
     )
 
 
+@pytest.mark.skipif(os.name != "posix", reason="fake adds the product check block only on POSIX")
 def test_stage_report_keeps_the_real_product_check_but_never_defers(tmp_path):
     """A stage PASS needs a replayable product check when the tool exists, and
     it may not borrow the task-only DEFERRED_TO_HOST escape hatch."""

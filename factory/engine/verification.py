@@ -418,6 +418,30 @@ def _feedback(
             continue
         reason = _verify_fail_reason(latest) or "вердикт FAIL без причины"
         notes.append(f"{label}: {reason} (VERIFY FAIL, {latest.get('event_id')})")
+    stage_label = f"стадия {stage_id}"
+    if task_id is None and not any(note.startswith(stage_label + ":") for note in notes):
+        # An engine-level gate rejection (for example a plan task owned by the
+        # verifier) carries its reason only in the GATE_DECISION evidence, with
+        # no VERIFY event: hand it to the producer so the rework names the
+        # defect instead of re-verifying the same bytes.
+        for event in reversed(events):
+            if (
+                event.get("event_type") == "GATE_DECISION"
+                and str(event.get("stage") or "") == stage_id
+                and not event.get("task_id")
+                and str((event.get("verdict") or {}).get("status")) == "FAIL"
+            ):
+                evidence = [
+                    str(item).strip()
+                    for item in (event.get("verdict") or {}).get("evidence") or []
+                    if str(item).strip()
+                ]
+                if evidence:
+                    notes.append(
+                        f"{stage_label}: " + "; ".join(evidence[:3])
+                        + f" (GATE_DECISION, {event.get('event_id')})"
+                    )
+                break
     return notes
 
 

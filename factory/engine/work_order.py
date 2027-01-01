@@ -372,7 +372,17 @@ def _stage_work_order(
         verify_due = bool(report_errors) or not _report_is_current(
             run_dir, stage_id=stage["id"], task_id=None, report_path=report_path
         )
-        if declares_witness and not producer_pending and not producer_errors and verify_due:
+        # A rejected gate sends the stage back to its producer: re-verifying the
+        # same bytes cannot flip the rejection, so the producer goes first and
+        # the verifier runs again only after a new submission makes the report
+        # stale (GATE_REJECTED sets it stale by itself).
+        if (
+            declares_witness
+            and gate.get("status") != "rejected"
+            and not producer_pending
+            and not producer_errors
+            and verify_due
+        ):
             action, artifacts, instructions, next_command = verifier_step()
         else:
             action = "produce"

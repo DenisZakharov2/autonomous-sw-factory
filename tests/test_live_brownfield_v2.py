@@ -67,3 +67,73 @@ def test_sandbox_mounts_realpath_when_factory_root_is_a_symlink(tmp_path, monkey
     monkeypatch.setenv("FACTORY_ROOT", str(link))
     cmd = sandbox_command(["true"], run)
     assert _has_ro_bind(cmd, project.resolve()), cmd
+
+
+def test_rejected_gate_routes_rework_to_the_producer(tmp_path, monkeypatch):
+    import factory.engine.work_order as wo
+
+    stage = {
+        "id": "s3_plan",
+        "title": "Plan",
+        "roles": ["04-team-lead", "02-independent-verifier"],
+        "artifacts": ["plan", "technical_debt", "verification"],
+        "gate": {"id": "gate_s3", "approvers": ["02-independent-verifier"]},
+    }
+    specs = [
+        {"id": "plan", "path": "artifacts/plan.md", "owner": "04-team-lead", "resolved_path": "artifacts/plan.md"},
+        {"id": "technical_debt", "path": "artifacts/technical-debt.md", "owner": "04-team-lead", "resolved_path": "artifacts/technical-debt.md"},
+        {"id": "verification", "path": "artifacts/verification/s3_plan/verification.md", "owner": "02-independent-verifier", "report": "verification", "resolved_path": "artifacts/verification/s3_plan/verification.md"},
+    ]
+    state = {
+        "mode": "brownfield",
+        "verification_policy": "role",
+        "stage_status": {"s3_plan": "in_progress"},
+        "gate_status": {"gate_s3": {"status": "rejected", "approvals": [], "rejections": []}},
+        "tasks": {},
+    }
+    registry = {"artifacts": {"verification": {"id": "verification"}}}
+    from factory.config import load_pipeline
+
+    pipeline = load_pipeline()
+    monkeypatch.setattr(wo, "stage_artifacts", lambda *a, **k: list(specs))  # noqa: ARG005
+    monkeypatch.setattr(wo, "validate_stage", lambda *a, **k: [])  # noqa: ARG005
+    monkeypatch.setattr(wo, "_pending_artifacts", lambda *a, **k: [])  # noqa: ARG005
+    monkeypatch.setattr(
+        wo, "verification_report",
+        lambda *a, **k: (tmp_path / "verification.md", [], "FAIL", "reason"),  # noqa: ARG005
+    )
+    monkeypatch.setattr(wo, "_report_is_current", lambda *a, **k: False)  # noqa: ARG005
+    monkeypatch.setattr(
+        wo, "_feedback",
+        lambda *a, **k: ["стадия s3_plan: plan task TASK-006 cannot be owned by the verifier"],  # noqa: ARG005
+    )
+
+    order = wo._stage_work_order(tmp_path, "run-01", state, stage, pipeline, registry)
+    assert order["action"] == "produce"
+    assert order["next_role"] == "04-team-lead"
+    assert order["feedback"]
+
+    # Before a rejection the verifier still goes first once the report is stale.
+    state["gate_status"]["gate_s3"]["status"] = "pending"
+    order = wo._stage_work_order(tmp_path, "run-01", state, stage, pipeline, registry)
+    assert order["action"] == "verify"
+
+
+def test_feedback_hands_gate_rejection_evidence_to_the_producer(tmp_path):
+    import json
+
+    from factory.engine.verification import _feedback
+
+    event = {
+        "event_id": "EVT-000036",
+        "event_type": "GATE_DECISION",
+        "stage": "s3_plan",
+        "task_id": None,
+        "verdict": {
+            "status": "FAIL",
+            "evidence": ["plan task TASK-006 cannot be owned by the verifier"],
+        },
+    }
+    (tmp_path / "blackbox.jsonl").write_text(json.dumps(event) + "\n", encoding="utf-8")
+    notes = _feedback(tmp_path, stage_id="s3_plan")
+    assert notes and "plan task TASK-006 cannot be owned by the verifier" in notes[0]

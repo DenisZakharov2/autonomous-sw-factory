@@ -20,7 +20,7 @@ from factory.state import load_state
 
 def test_lir01_shrinkage_guard_blocks_destructive_rewrite(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.delenv("FACTORY_ALLOW_SHRINKAGE", raising=False)
-    target = tmp_path / "FreeRoamController.cs"
+    target = tmp_path / "Controller.cs"
     old = "\n".join(f"// line {i}" for i in range(202)).encode("utf-8")
     new = "\n".join(f"// line {i}" for i in range(55)).encode("utf-8")
     with pytest.raises(RuntimeFailure, match="refusing destructive shrinkage"):
@@ -29,7 +29,7 @@ def test_lir01_shrinkage_guard_blocks_destructive_rewrite(tmp_path: Path, monkey
 
 def test_lir01_shrinkage_guard_allows_small_diff_and_opt_in(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.delenv("FACTORY_ALLOW_SHRINKAGE", raising=False)
-    target = tmp_path / "FreeRoamController.cs"
+    target = tmp_path / "Controller.cs"
     old = "\n".join(f"// line {i}" for i in range(100)).encode("utf-8")
     slightly_smaller = "\n".join(f"// line {i}" for i in range(85)).encode("utf-8")
     check_shrinkage(target, old, slightly_smaller)
@@ -44,8 +44,8 @@ def test_lir01_promote_enforces_shrinkage_only_when_guarded(
 ) -> None:
     monkeypatch.delenv("FACTORY_ALLOW_SHRINKAGE", raising=False)
     run_dir = tmp_path / "run"
-    target = run_dir / "src" / "FreeRoamController.cs"
-    staged = run_dir / "runtime" / "agent" / "out" / "src" / "FreeRoamController.cs"
+    target = run_dir / "src" / "Controller.cs"
+    staged = run_dir / "runtime" / "agent" / "out" / "src" / "Controller.cs"
     target.parent.mkdir(parents=True)
     staged.parent.mkdir(parents=True)
     old = "\n".join(f"// line {i}" for i in range(202)) + "\n"
@@ -262,16 +262,16 @@ def test_lir07_doctor_prints_optional_proxy_hint(
 def test_lir08_warn_missing_tests_dir_suggests_existing_candidates(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    (tmp_path / "Assets" / "_Project" / "Tests" / "EditMode").mkdir(parents=True)
+    (tmp_path / "src" / "app" / "Tests" / "EditMode").mkdir(parents=True)
     suggestions = _warn_missing_tests_dir(
         "brownfield",
-        "Assets/_Project",
-        "Assets/Tests",
+        "src/app",
+        "src/tests",
         base=tmp_path,
     )
     captured = capsys.readouterr()
-    assert "Assets/_Project/Tests" in suggestions
-    assert "WARNING: --tests-dir 'Assets/Tests' does not exist." in captured.err
+    assert "src/app/Tests" in suggestions
+    assert "WARNING: --tests-dir 'src/tests' does not exist." in captured.err
 
-    assert _warn_missing_tests_dir("nano", "Assets/_Project", "Assets/Tests", base=tmp_path) == []
-    assert _warn_missing_tests_dir("brownfield", "Assets/_Project", "Assets/_Project/Tests", base=tmp_path) == []
+    assert _warn_missing_tests_dir("nano", "src/app", "src/tests", base=tmp_path) == []
+    assert _warn_missing_tests_dir("brownfield", "src/app", "src/app/Tests", base=tmp_path) == []

@@ -27,6 +27,29 @@ blackbox_logging: "required"
 4. На `s15_quarantine` выполни `factory quarantine scan <path> --lock skills-lock.json --run-id <run_id>`; при неполном скане установка блокируется.
 5. При достижении 3 возвратов по блокирующему вето останови цикл и эскалируй человеку.
 
+### Human-Gate Plain-Language Summary (Greenfield & Brownfield)
+
+Обязательно для всех человеческих гейтов greenfield и brownfield: `gate_s_in`, `gate_s00`, `gate_s0`, `gate_s1`, `gate_s7`, `gate_s9`. Сначала выдай эти 3 коротких блока — до путей, EVT-кодов, хешей, размеров в байтах и CLI-флагов:
+
+### What was done
+Briefly describe what this stage finished in 2–3 plain sentences for a non-specialist reader. Avoid EVT codes, byte counts, commit hashes, schema keys, or internal jargon.
+
+### What to check before approving
+- Ask 1–2 concrete, plain-language questions so the human actually inspects the key decision or result before approving (for example: "Does the proposed scope match what you want built?" or "Are the listed changes limited to the files you expect?").
+
+### What happens next
+One short sentence explaining the next stage that will run right after approval.
+
+<details>
+<summary>Technical details</summary>
+
+- Gate: `<gate_id>` (`gate_s_in` | `gate_s00` | `gate_s0` | `gate_s1` | `gate_s7` | `gate_s9`)
+- Run / artifacts: `runs/<run_id>/...`
+- Approval command: `factory gate approve --run <run_id> --gate <gate_id> ...` (use exact command printed by the orchestrator)
+- Event / evidence IDs: `<EVT-IDs if needed>`
+
+</details>
+
 ## 4. Выходы (Outputs)
 * `runs/<run_id>/state.json`, `runs/<run_id>/blackbox.jsonl`, `runs/<run_id>/AUDIT_TRAIL.md`, на `s9_learn` — `runs/<run_id>/artifacts/metrics.json` и `lessons-learned.md`.
 

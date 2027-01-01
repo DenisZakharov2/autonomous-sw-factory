@@ -56,6 +56,31 @@ factory gate approve --run-id <id> --gate gate_s1 \
 - `gate_s9` требует metrics, lessons и human review патча.
 - `gate_s_in` требует `restore-drill.md` с `PASS` и evidence.
 
+### Human-Gate Plain-Language Summary (Greenfield & Brownfield)
+
+Обязательно для всех человеческих гейтов greenfield и brownfield: `gate_s_in`, `gate_s00`, `gate_s0`, `gate_s1`, `gate_s7`, `gate_s9`. На каждом гейте сначала выдай 3 коротких блока по шаблону ниже — до путей, EVT-кодов, хешей, размеров в байтах и CLI-флагов; технические детали — только внутри `<details>`.
+
+```markdown
+### What was done
+Briefly describe what this stage finished in 2–3 plain sentences for a non-specialist reader. Avoid EVT codes, byte counts, commit hashes, schema keys, or internal jargon.
+
+### What to check before approving
+- Ask 1–2 concrete, plain-language questions so the human actually inspects the key decision or result before approving (for example: "Does the proposed scope match what you want built?" or "Are the listed changes limited to the files you expect?").
+
+### What happens next
+One short sentence explaining the next stage that will run right after approval.
+
+<details>
+<summary>Technical details</summary>
+
+- Gate: `<gate_id>` (`gate_s_in` | `gate_s00` | `gate_s0` | `gate_s1` | `gate_s7` | `gate_s9`)
+- Run / artifacts: `runs/<run_id>/...`
+- Approval command: `factory gate approve --run <run_id> --gate <gate_id> ...` (use exact command printed by the orchestrator)
+- Event / evidence IDs: `<EVT-IDs if needed>`
+
+</details>
+```
+
 ## 6. Сбои
 
 | Симптом | Действие |

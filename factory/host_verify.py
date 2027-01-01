@@ -551,6 +551,31 @@ def run_command(
     )
 
 
+def _replay_cwd(run_dir: Path) -> Path:
+    """Where the report's checks were run, as far as the host can tell.
+
+    A greenfield run keeps its product inside the run directory.  A brownfield
+    run edits a project that lives in its own tree: the verifier stands at the
+    repository root when it runs `python3 scripts/validate_gamedata.py` or the
+    project's tests, and a replay from `runs/<run_id>` (two levels below) would
+    turn that honest command into "No such file or directory".
+    """
+    from .errors import FactoryError
+
+    try:
+        from .state import load_state
+
+        state = load_state(run_dir)
+    except (FactoryError, OSError):
+        return run_dir
+    if str(state.get("mode") or "") != "brownfield":
+        return run_dir
+    from .config import project_root
+
+    root = project_root().resolve()
+    return root if root.is_dir() else run_dir
+
+
 def replay_report(  # noqa: C901
     report_path: Path,
     run_dir: Path,
@@ -653,12 +678,13 @@ def replay_report(  # noqa: C901
 
     # SEC-1A-08: run _run once per unique argv, validate every check against
     # the cached result.
+    cwd = _replay_cwd(run_dir)
     ran: dict[tuple[str, ...], tuple[int | None, str, str | None]] = {}
     for check, argv in planned:
         key = tuple(argv)
         command = " ".join(argv)
         if key not in ran:
-            exit_code, output, problem = _run(argv, run_dir, cfg["timeout_s"])
+            exit_code, output, problem = _run(argv, run_dir, cfg["timeout_s"], cwd)
             ran[key] = (exit_code, output, problem)
             result.executed += 1
         else:

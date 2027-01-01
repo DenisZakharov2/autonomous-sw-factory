@@ -750,7 +750,15 @@ def sandbox_command(  # noqa: C901
 
     run = run_dir.resolve()
     work = (cwd.resolve() if cwd is not None else run)
-    if work != run and run not in work.parents:
+    from ..config import project_root
+
+    project = project_root().resolve()
+    # A brownfield replay runs the report's command from the project root: the
+    # repository is what its checks describe (`python3 scripts/validate_gamedata.py`,
+    # the project's own tests), not `runs/<run_id>` two levels below it.  The
+    # root is mounted read-only below, so it is a legal working directory.
+    from_project_root = work == project and project.is_dir()
+    if work != run and run not in work.parents and not from_project_root:
         raise RuntimeFailure(f"working directory escapes the run: {work}")
     home = Path.home()
     # argv[0] is the absolute bwrap path: under --executor-user this argv is
@@ -823,9 +831,7 @@ def sandbox_command(  # noqa: C901
     # (skills-lock.json).  A repo under $HOME is already covered by the home
     # read-only bind; mount the resolved real path so a symlinked location
     # (FACTORY_ROOT -> /run/media/...) is visible where the link points.
-    from ..config import project_root
-
-    project = project_root().resolve()
+    # (project root already resolved above)
     home_resolved = home.resolve()
     if (
         project.is_dir()

@@ -624,7 +624,12 @@ def run_parallel_tasks(  # noqa: C901
             changed: list[str] = []
             if error is None:
                 try:
-                    promote_staging(prepared.plan, run_dir=worktree, project=project_root())
+                    promote_staging(
+                        prepared.plan,
+                        run_dir=worktree,
+                        project=project_root(),
+                        guard_shrinkage=state["mode"] == "brownfield",
+                    )
                 except FactoryError as exc:
                     error = f"{type(exc).__name__}: {exc}"
             try:

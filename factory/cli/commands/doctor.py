@@ -123,7 +123,13 @@ def cmd_doctor(args: argparse.Namespace) -> int:  # noqa: C901
         cred_proxy = report.get("credential_proxy")
         if cred_proxy:
             if not cred_proxy.get("configured"):
-                print("credential proxy: not configured (add credential_proxy to budget.yaml)")
+                if cred_proxy.get("optional"):
+                    print(
+                        "credential proxy: not configured "
+                        "(optional; create ~/.config/factory/operator.yaml to enable)"
+                    )
+                else:
+                    print("credential proxy: not configured (add credential_proxy to budget.yaml)")
             elif cred_proxy.get("error"):
                 print(f"credential proxy: configuration error: {cred_proxy['error']}")
             elif cred_proxy.get("operator_resolution_failed"):

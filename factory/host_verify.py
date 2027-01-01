@@ -510,6 +510,14 @@ def _run(  # noqa: C901
         first = next((line.strip() for line in output.splitlines() if line.strip()), "")
         if first.startswith("bwrap:"):
             return None, output, f"sandbox unavailable: {first[:400]}"
+        if proc.returncode == 127:
+            return (
+                127,
+                output,
+                "command exited 127 inside bwrap (not found or symlink target "
+                "is unmounted inside the sandbox, e.g. /run/media/...; this "
+                "does NOT prove the tool is missing from the host)",
+            )
     return proc.returncode, output, None
 
 

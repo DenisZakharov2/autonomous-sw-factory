@@ -2,9 +2,61 @@
 from __future__ import annotations
 
 import argparse
+import os
+import sys
+from pathlib import Path
 
 from ...engine import init_run
 from ..common import _print_json, _runs_root
+
+_SKIP_SCAN_DIRS = frozenset({".git", "node_modules", ".venv", "venv", "runs", "__pycache__"})
+
+
+def _discover_test_dirs(root: Path, *, max_depth: int = 4, limit: int = 5) -> list[str]:
+    """Find directories whose name contains 'test' under `root`."""
+    if not root.is_dir():
+        return []
+    found: list[str] = []
+    root_depth = len(root.parts)
+    for current, dirs, _files in os.walk(root, followlinks=False):
+        current_path = Path(current)
+        depth = len(current_path.parts) - root_depth
+        if depth >= max_depth:
+            dirs[:] = []
+            continue
+        dirs[:] = sorted(d for d in dirs if d not in _SKIP_SCAN_DIRS)
+        for name in dirs:
+            if "test" in name.lower():
+                candidate = (current_path / name).relative_to(root).as_posix()
+                found.append(candidate)
+                if len(found) >= limit:
+                    return found
+    return found
+
+
+def _warn_missing_tests_dir(
+    mode: str,
+    src_dir: str | None,
+    tests_dir: str | None,
+    *,
+    base: Path | None = None,
+) -> list[str]:
+    """Warn in brownfield mode when `--tests-dir` does not exist on disk."""
+    if mode != "brownfield" or not tests_dir:
+        return []
+    root = Path.cwd() if base is None else base
+    target = root / tests_dir
+    if target.exists():
+        return []
+    scan_root = (root / src_dir) if src_dir and (root / src_dir).is_dir() else root
+    suggestions = _discover_test_dirs(scan_root)
+    prefix = scan_root.relative_to(root).as_posix() if scan_root != root else ""
+    formatted = [f"{prefix}/{s}" if prefix else s for s in suggestions]
+    msg = f"WARNING: --tests-dir {tests_dir!r} does not exist."
+    if formatted:
+        msg += " Discovered candidates: " + ", ".join(formatted)
+    print(msg, file=sys.stderr)
+    return formatted
 
 
 def _artifact_paths_from_args(args: argparse.Namespace) -> dict[str, str] | None:
@@ -17,6 +69,11 @@ def _artifact_paths_from_args(args: argparse.Namespace) -> dict[str, str] | None
 
 
 def cmd_init(args: argparse.Namespace) -> int:
+    _warn_missing_tests_dir(
+        args.mode,
+        getattr(args, "src_dir", None),
+        getattr(args, "tests_dir", None),
+    )
     run_dir, state, event = init_run(
         args.run_id,
         args.mode,

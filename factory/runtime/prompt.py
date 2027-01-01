@@ -519,6 +519,13 @@ def build_prompt(  # noqa: C901
     lines.append("- Пиши артефакты на русском языке, в стиле шаблонов.")
     tests_dir = str((registry.get("artifacts") or {}).get("product_tests", {}).get("path") or "product/tests/")
     lines.append(f"- После `s5_acceptance` тесты продукта заморожены: не меняй `{tests_dir}`.")
+    if state.get("mode") == "brownfield":
+        lines.append(
+            "- Режим `brownfield`: вноси только точечные аддитивные правки. "
+            "Запрещено переписывать существующие файлы с нуля, сокращать их "
+            "структуру или удалять публичные классы, методы и функции без явного "
+            "требования задачи."
+        )
     lines.append("- Не запускай сетевые установки и не подключай новые зависимости без разрешения.")
     lines.append(
         "- Не запускай команды `factory ...` (submit, verify, gate, task): это делает рантайм. "

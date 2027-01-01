@@ -201,6 +201,10 @@ HERMES_HOME_PASSTHROUGH = ("cache", "logs", "installs")
 # `hermes` itself (and every Python the executor runs) unresolvable.  They are
 # bound back read-only: code, not operator credentials.
 HERMES_HOME_READ_ONLY = ("hermes-agent", "tools")
+# Systemd user sockets are masked inside bwrap; hide the gateway unit file so
+# Hermes does not invoke `systemctl --user` and fail with
+# `service_manager_unavailable`. Host files are never moved or modified.
+HERMES_SYSTEMD_UNIT_MASKS = (".config/systemd/user/hermes-gateway.service",)
 
 # The `factory/` package itself; binding its repository root would let an
 # executor rewrite the code that judges it.
@@ -485,10 +489,18 @@ def home_mask_args(  # noqa: C901
                     raise RuntimeFailure(
                         f"refusing to pass a symlinked Hermes adapter directory through: {shared}"
                     )
-                # bwrap creates the mount point inside the already-masked
-                # `~/.hermes` tmpfs; touching the host home is unnecessary and
-                # fails on a read-only home.
-                args.extend(["--tmpfs", str(shared)])
+                # `~/.hermes/installs` holds the committed dependency
+                # environment; bind it writable when it exists on the host so
+                # Hermes does not fail with `no dependency environment is committed`.
+                if name == "installs" and shared.is_dir():
+                    args.extend(["--bind", str(shared), str(shared)])
+                else:
+                    # bwrap creates the mount point inside the already-masked
+                    # `~/.hermes` tmpfs; touching the host home is unnecessary and
+                    # fails on a read-only home.
+                    args.extend(["--tmpfs", str(shared)])
+        for unit_rel in HERMES_SYSTEMD_UNIT_MASKS:
+            append_mask(home / unit_rel)
     # Code, not credentials: the Hermes checkout and the interpreters it
     # manages stay resolvable even when the rest of `~/.hermes` is masked —
     # otherwise every Python that lives there fails execvp inside the sandbox.

@@ -161,6 +161,7 @@ factory ui --runs-dir examples --open
 - На **Linux** реальные исполнители (`hermes`, `opencode`) по умолчанию запускаются в песочнице `bwrap` (`factory/runtime/sandbox.py`): корневая ФС и управляющая плоскость (`state.json`, журнал, lock, usage, evidence) смонтированы read-only, сеть изолирована (`--unshare-net`), домашние секреты маскируются.
 - Для разделения привилегий используется отдельный пользователь-исполнитель (`factory/runtime/isolation.py`) и привилегированный помощник `factory/runtime/root_helper.py` (покрывается тестами `tests/test_root_helper.py` и `tests/test_isolation.py`).
 - На **macOS** и **Windows** `bwrap` не поддерживается (`none`), о чём рантайм предупреждает через `RuntimeWarning`. Подробная таблица гарантий: [docs/sandbox-matrix.md](docs/sandbox-matrix.md).
+- **Тяжёлые тулчейны (Unity 6, Xcode и аналоги):** `host verify` запускает команды из `verify_commands` внутри `bwrap` с read-only ФС и без сети. В `verify_commands` держите быстрые офлайн-валидаторы (например, `python3 scripts/validate_gamedata.py`, линтеры, headless-тесты), а сборки и тесты, требующие записываемых каталогов (`Library/`, `Logs/`, `-testResults`, `DerivedData`), запускайте отдельно на хосте вне `bwrap` и прикладывайте как evidence.
 
 ## Hosted runtime (Docker)
 

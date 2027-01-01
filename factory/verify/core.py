@@ -574,13 +574,14 @@ def _check_resource_limits() -> list[str]:
     return errors
 
 
-def doctor_report() -> dict[str, Any]:
+def doctor_report() -> dict[str, Any]:  # noqa: C901
     from ..artifacts import validate_templates
     from ..config import (
         PACKAGE_ROOT,
         load_artifacts,
         load_budget,
         load_pipeline,
+        operator_config_path,
         project_root,
     )
     from ..credential_proxy import CREDENTIAL_PROXY_DEFAULT_KEYS, load_settings
@@ -683,7 +684,14 @@ def doctor_report() -> dict[str, Any]:
     except ConfigError as exc:
         credential_proxy_status = {"configured": True, "error": str(exc)}
     except RuntimeFailure as exc:
-        credential_proxy_status = {"configured": True, "operator_resolution_failed": str(exc)}
+        if not operator_config_path().exists():
+            credential_proxy_status = {
+                "configured": False,
+                "optional": True,
+                "detail": str(exc),
+            }
+        else:
+            credential_proxy_status = {"configured": True, "operator_resolution_failed": str(exc)}
 
     return {
         "roles": len(roles),

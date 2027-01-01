@@ -41,6 +41,42 @@ IGNORED_FILE_SUFFIXES = (".pyc", ".pyo")
 MAX_PROMOTE_FILES = 4096
 MAX_PROMOTE_BYTES = 64 * 1024 * 1024
 
+SHRINKAGE_MIN_LINES = 50
+SHRINKAGE_MAX_LOSS_RATIO = 0.40
+ALLOW_SHRINKAGE_ENV = "FACTORY_ALLOW_SHRINKAGE"
+
+
+def check_shrinkage(
+    target: Path,
+    previous: bytes | None,
+    payload: bytes,
+    *,
+    min_lines: int = SHRINKAGE_MIN_LINES,
+    max_loss_ratio: float = SHRINKAGE_MAX_LOSS_RATIO,
+) -> None:
+    """Refuse promoting a UTF-8 text file that shrinks drastically."""
+    if previous is None:
+        return
+    if os.environ.get(ALLOW_SHRINKAGE_ENV, "").strip() == "1":
+        return
+    try:
+        old_text = previous.decode("utf-8")
+        new_text = payload.decode("utf-8")
+    except UnicodeDecodeError:
+        return
+    old_lines = len(old_text.splitlines())
+    if old_lines <= min_lines:
+        return
+    new_lines = len(new_text.splitlines())
+    if new_lines < old_lines * (1.0 - max_loss_ratio):
+        loss_pct = round((1.0 - new_lines / old_lines) * 100)
+        raise RuntimeFailure(
+            f"refusing destructive shrinkage of {target.name}: "
+            f"{old_lines} -> {new_lines} lines ({loss_pct}% loss; limit "
+            f"{round(max_loss_ratio * 100)}%). Apply additive edits instead, "
+            f"or set {ALLOW_SHRINKAGE_ENV}=1 when removal is intentional."
+        )
+
 
 @dataclass(frozen=True, slots=True)
 class WritableEntry:
@@ -536,7 +572,13 @@ def _write(target: Path, payload: bytes, anchor: Path) -> None:
     write_bytes_nofollow(target, payload, anchor=anchor)
 
 
-def promote(plan: Sequence[StagedPath], *, run_dir: Path, project: Path) -> list[Path]:  # noqa: C901
+def promote(  # noqa: C901
+    plan: Sequence[StagedPath],
+    *,
+    run_dir: Path,
+    project: Path,
+    guard_shrinkage: bool = False,
+) -> list[Path]:
     """Check every staged destination, then copy it into the real tree."""
     run = Path(run_dir).resolve()
     project = Path(project).resolve()
@@ -657,6 +699,8 @@ def promote(plan: Sequence[StagedPath], *, run_dir: Path, project: Path) -> list
             previous = _read_regular(target) if target.is_file() else None
             if previous == payload:
                 continue
+            if guard_shrinkage:
+                check_shrinkage(target, previous, payload)
             backups.append((target, previous, anchor))
             _write(target, payload, anchor)
             promoted.append(target)

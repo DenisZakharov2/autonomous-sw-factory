@@ -44,6 +44,22 @@ from .sandbox import sandbox_command, sandbox_env
 
 MAX_USAGE_BYTES = 1024 * 1024
 
+# Modular rejects `reasoning_effort: medium` (HTTP 400) for specific models
+# that only accept none/low/high/max.
+MODEL_REASONING_FALLBACKS: dict[str, dict[str, str]] = {
+    "deepseek/deepseek-v4.1-flash-1214": {"medium": "high"},
+}
+
+
+def resolve_reasoning_effort(model: str | None, reasoning: str | None) -> str | None:
+    """Return a provider-compatible reasoning effort for known model quirks."""
+    if not reasoning or not model:
+        return reasoning
+    mapping = MODEL_REASONING_FALLBACKS.get(model.strip().lower())
+    if not mapping:
+        return reasoning
+    return mapping.get(reasoning.strip().lower(), reasoning)
+
 
 def _reject_constant(value: str) -> Any:
     raise ValueError(f"non-finite JSON constant: {value}")
@@ -206,8 +222,9 @@ class HermesExecutor:
         ]
         if self.model:
             cmd.extend(["-m", self.model])
-        if self.reasoning:
-            cmd.extend(["--reasoning", self.reasoning])
+        effective_reasoning = resolve_reasoning_effort(self.model, self.reasoning)
+        if effective_reasoning:
+            cmd.extend(["--reasoning", effective_reasoning])
         toolset = self.toolset_for(stage, action=action)
         if toolset:
             cmd.extend(["-t", toolset])
@@ -373,11 +390,18 @@ class HermesExecutor:
             f"## usage\n{json.dumps(usage, ensure_ascii=False, indent=2)}\n\n"
             f"## stdout\n{completed.stdout[-40000:]}\n\n## stderr\n{completed.stderr[-20000:]}\n",
         )
-        summary = (completed.stdout or "").strip()[-2000:] or (completed.stderr or "").strip()[-2000:]
+        stderr_text = completed.stderr or ("" if not failed else "hermes reported a failed turn")
+        if exit_code != 0 and "400" in stderr_text and "reasoning_effort" in stderr_text.lower():
+            stderr_text = (
+                f"{stderr_text.rstrip()}\n"
+                "Hint: the provider rejected reasoning_effort; retry with "
+                "--reasoning high or --reasoning low."
+            )
+        summary = (completed.stdout or "").strip()[-2000:] or stderr_text.strip()[-2000:]
         return ExecutionResult(
             exit_code=exit_code,
             stdout=completed.stdout,
-            stderr=completed.stderr or ("" if not failed else "hermes reported a failed turn"),
+            stderr=stderr_text,
             summary=summary,
             usage=usage,
             transcript_path=str(transcript),

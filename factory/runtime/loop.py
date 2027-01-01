@@ -1179,7 +1179,12 @@ def _run_loop_impl(  # noqa: C901
         promote_note = ""
         if result.ok:
             try:
-                promote_staging(plan, run_dir=run_dir, project=project_root())
+                promote_staging(
+                    plan,
+                    run_dir=run_dir,
+                    project=project_root(),
+                    guard_shrinkage=mode == "brownfield",
+                )
             except FactoryError as exc:
                 promote_note = f"{type(exc).__name__}: {exc}"
         try:

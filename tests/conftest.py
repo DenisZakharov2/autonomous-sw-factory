@@ -14,11 +14,14 @@ from factory.engine import init_run  # noqa: E402 — the repo root goes on sys.
 
 
 @contextmanager
-def _hidden_factory_env():
+def _hidden_factory_env(empty_operator_config: Path | None = None):
     """Hide the operator's FACTORY_* roots for the duration of the block."""
     old_root = os.environ.pop("FACTORY_ROOT", None)
     old_runs = os.environ.pop("FACTORY_RUNS_ROOT", None)
     old_plugins = os.environ.pop("FACTORY_PLUGINS_DIR", None)
+    old_operator = os.environ.get("FACTORY_OPERATOR_CONFIG")
+    if empty_operator_config is not None:
+        os.environ["FACTORY_OPERATOR_CONFIG"] = str(empty_operator_config)
     try:
         yield
     finally:
@@ -28,12 +31,25 @@ def _hidden_factory_env():
             os.environ["FACTORY_RUNS_ROOT"] = old_runs
         if old_plugins is not None:
             os.environ["FACTORY_PLUGINS_DIR"] = old_plugins
+        if empty_operator_config is not None:
+            if old_operator is None:
+                os.environ.pop("FACTORY_OPERATOR_CONFIG", None)
+            else:
+                os.environ["FACTORY_OPERATOR_CONFIG"] = old_operator
+
+
+@pytest.fixture(scope="session")
+def _empty_operator_config(tmp_path_factory) -> Path:
+    """An empty operator config: tests never read the operator's ~/.config."""
+    path = tmp_path_factory.mktemp("operator-config") / "operator.yaml"
+    path.write_text('schema_version: "1.0.0"\n', encoding="utf-8")
+    return path
 
 
 @pytest.fixture(autouse=True)
-def _clean_factory_env():
+def _clean_factory_env(_empty_operator_config):
     """A test must not depend on where the operator pointed `FACTORY_ROOT`."""
-    with _hidden_factory_env():
+    with _hidden_factory_env(_empty_operator_config):
         yield
 
 

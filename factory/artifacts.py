@@ -594,7 +594,7 @@ def verification_reason(text: str) -> str:
     return match.group(1).strip().strip("`").strip()
 
 
-def validate_verification_report(
+def validate_verification_report(  # noqa: C901
     path: Path, *, require_deterministic_check: bool = True
 ) -> list[str]:
     """A verifier's report is only valid with three checks, outputs and a verdict.
@@ -642,6 +642,31 @@ def validate_verification_report(
         )
     _verdict, verdict_errors = verification_verdict(text)
     errors.extend(f"{path}: {error}" for error in verdict_errors)
+    if _verdict == "PASS":
+        for index, block in enumerate(blocks, 1):
+            exit_found, exit_val = _field_value(block, "Код возврата")
+            cmd_found, cmd_val = _field_value(block, "Команда")
+            out_found, out_val = _field_value(block, "Вывод")
+            exit_is_127 = (
+                exit_found and EXIT_CODE_RE.match(exit_val) is not None and int(exit_val) == 127
+            )
+            out_lower = out_val.lower() if out_found else ""
+            missing_marker = (
+                "command not found" in out_lower or "no such file or directory" in out_lower
+            )
+            cmd_text = cmd_val.strip() if cmd_found else ""
+            if exit_is_127:
+                errors.append(
+                    f"{path}: check {index} ({cmd_text or 'unknown'}) exited 127 "
+                    "(command not found or unmounted symlink inside bwrap); "
+                    "a PASS report cannot treat exit 127 as a passing check or "
+                    "claim the tool is absent on the host"
+                )
+            elif missing_marker and _runs_deterministic_verify(cmd_text):
+                errors.append(
+                    f"{path}: check {index} ({cmd_text}) reported missing file or "
+                    "command; cannot accept PASS"
+                )
     return errors
 
 

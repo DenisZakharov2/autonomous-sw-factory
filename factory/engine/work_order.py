@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Any
 
 from ..artifacts import (
+    DEFERRED_EXIT,
     collect_artifact_entries,
     resolve_recorded_path,
     validate_artifact,
@@ -242,7 +243,12 @@ def _task_work_order(
             f"Task {task['task_id']} is submitted and waits for independent verification. "
             f"Read (do not edit) {deliverables}. Run at least three adversarial checks — "
             "one of them the task's own check command from `plan.md` — and write "
-            f"`{report_rel}` with the commands and their real output. In the "
+            f"`{report_rel}` with the commands and their real output. When the plan "
+            "command's tool is not installed in this sandbox (the Unity editor, for "
+            "instance), write it as its own check with `- Код возврата: "
+            f"{DEFERRED_EXIT}` and the reason in `- Вывод:`: a check that exits 127 "
+            f"invalidates a PASS report, and a '{DEFERRED_EXIT}' check does not count "
+            "toward the three — the host runs that command before the release gate. In the "
             "`- Вердикт:` line write exactly one word: `PASS` or `FAIL`. Leaving the "
             "template's `PASS | FAIL` choice in place is invalid: the runtime rejects "
             "the report and the step repeats. You may write only that report."

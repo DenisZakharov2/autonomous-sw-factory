@@ -748,6 +748,59 @@ def test_the_task_verifier_is_told_to_write_exactly_one_word(build_run):
     assert "the task's own check command from `plan.md`" in order["instructions"]
 
 
+def test_a_plan_check_with_a_missing_tool_is_deferred_not_reported_as_127(build_run):
+    """Inside bwrap the Unity editor is not installed: a 127 check voids a PASS.
+
+    The verifier otherwise keeps rewriting the report against the validator
+    (the live brownfield run burned a 900 s step on exactly that loop) and
+    never reaches the three checks the validator does accept.
+    """
+    instructions = next_action("run-01", root=build_run.parent)["instructions"]
+    assert "exits 127 invalidates a PASS report" in instructions
+    assert "`- Код возврата: DEFERRED_TO_HOST`" in instructions
+    assert "does not count" in instructions
+
+
+DEFERRED_BLOCK = (
+    "### Проверка 4: команда проверки задачи из `plan.md`\n\n"
+    "- Команда: `Unity -batchmode -nographics -runTests -quit`\n"
+    "- Код возврата: `DEFERRED_TO_HOST`\n"
+    "- Вывод:\n\n"
+    "```text\n"
+    "в песочнице исполнителя нет Unity Editor; прогон на хосте перед gate_s7\n"
+    "```\n\n"
+)
+
+
+def _with_deferred_block(text: str) -> str:
+    head, tail = text.split("## 3. Вердикт", 1)
+    return head + DEFERRED_BLOCK + "## 3. Вердикт" + tail
+
+
+def test_a_task_report_may_defer_a_check_its_sandbox_cannot_run(tmp_path):
+    """A Unity plan command exits 127 in bwrap; a PASS needs an honest
+    'not runnable here' and three checks of its own."""
+    path = tmp_path / "verification.md"
+    path.write_text(
+        _with_deferred_block(verification_report_text("task TASK-001")), encoding="utf-8"
+    )
+    assert validate_verification_report(path, require_deterministic_check=False) == []
+    # A stage report runs in the sandbox it describes: no deferral there.
+    assert any(
+        "DEFERRED_TO_HOST" in error for error in validate_verification_report(path)
+    )
+
+
+def test_a_deferred_check_does_not_count_toward_the_three(tmp_path):
+    path = tmp_path / "verification.md"
+    path.write_text(
+        _with_deferred_block(verification_report_text("task TASK-001", checks=2)),
+        encoding="utf-8",
+    )
+    errors = validate_verification_report(path, require_deterministic_check=False)
+    assert any("does not count" in error for error in errors), errors
+
+
 @pytest.mark.skipif(not sandbox_usable(network=False), reason="host replay sandbox is not usable in this environment")
 def test_an_invalid_report_leaves_evidence_and_retries(tmp_path, monkeypatch):
     """A retry after a rejected report must be visible in the audit, not silent."""

@@ -23,6 +23,13 @@ MIN_SECTION_WORDS = 1
 REPORT_CHECKS_MIN = 3
 CHECK_HEADING_RE = re.compile(r"^###\s+Проверка\s+\d+\b.*$", re.MULTILINE)
 EXIT_CODE_RE = re.compile(r"^\d{1,3}$")
+# A task check whose tool is not installed in the executor sandbox (the Unity
+# editor, for example) may be recorded as deferred instead of run and reported
+# as exit 127: a PASS report cannot carry a 127, so without this marker the
+# verifier has no honest way to say "not runnable in the sandbox".  The host
+# runs the deferred command before the release gate; the block never counts
+# toward the three adversarial checks and a stage report cannot use it.
+DEFERRED_EXIT = "DEFERRED_TO_HOST"
 SBOM_SPEC_RE = re.compile(r"^1\.(4|5|6)$")
 # The deterministic `factory verify` run is a promise the report made in prose
 # and nothing checked.  A stage report is only a witness if one of its checks
@@ -613,11 +620,7 @@ def validate_verification_report(  # noqa: C901
         return [f"{path}: cannot read artifact: {exc}"]
     errors: list[str] = []
     blocks = _check_blocks(text)
-    if len(blocks) < REPORT_CHECKS_MIN:
-        errors.append(
-            f"{path}: {len(blocks)} verification check(s); at least {REPORT_CHECKS_MIN} adversarial "
-            "checks are required under '## 2. Проверки' (headings '### Проверка N')"
-        )
+    deferred: set[int] = set()
     for index, block in enumerate(blocks, 1):
         for field in ("Команда", "Вывод"):
             found, value = _field_value(block, field)
@@ -628,11 +631,25 @@ def validate_verification_report(  # noqa: C901
         found, value = _field_value(block, "Код возврата")
         if not found:
             errors.append(f"{path}: check {index} has no 'Код возврата:' field")
+        elif value == DEFERRED_EXIT:
+            if require_deterministic_check:
+                errors.append(
+                    f"{path}: check {index} is '{DEFERRED_EXIT}'; a stage report runs its "
+                    "checks in the sandbox and cannot defer one to the host"
+                )
+            deferred.add(index)
         elif not EXIT_CODE_RE.match(value) or int(value) > 255:
             errors.append(
                 f"{path}: check {index} has an invalid 'Код возврата:' value "
-                f"{value!r} (expected an integer 0..255)"
+                f"{value!r} (expected an integer 0..255 or '{DEFERRED_EXIT}')"
             )
+    counted = len(blocks) - len(deferred)
+    if counted < REPORT_CHECKS_MIN:
+        errors.append(
+            f"{path}: {counted} verification check(s); at least {REPORT_CHECKS_MIN} adversarial "
+            "checks are required under '## 2. Проверки' (headings '### Проверка N')"
+            + (f"; a check marked '{DEFERRED_EXIT}' does not count" if deferred else "")
+        )
     if require_deterministic_check and not any(
         _runs_deterministic_verify(_field_value(block, "Команда")[1]) for block in blocks
     ):
@@ -644,6 +661,8 @@ def validate_verification_report(  # noqa: C901
     errors.extend(f"{path}: {error}" for error in verdict_errors)
     if _verdict == "PASS":
         for index, block in enumerate(blocks, 1):
+            if index in deferred:
+                continue
             exit_found, exit_val = _field_value(block, "Код возврата")
             cmd_found, cmd_val = _field_value(block, "Команда")
             out_found, out_val = _field_value(block, "Вывод")

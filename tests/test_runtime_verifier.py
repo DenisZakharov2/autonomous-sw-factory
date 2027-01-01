@@ -791,6 +791,57 @@ def test_a_task_report_may_defer_a_check_its_sandbox_cannot_run(tmp_path):
     )
 
 
+def test_stage_report_keeps_the_real_product_check_but_never_defers(tmp_path):
+    """A stage PASS needs a replayable product check when the tool exists, and
+    it may not borrow the task-only DEFERRED_TO_HOST escape hatch."""
+    from factory.runtime.fake import _verification_report
+
+    run_dir, _, _ = init_run(
+        "bf-fake",
+        "brownfield",
+        root=tmp_path,
+        artifact_paths={"product_src": "src", "product_tests": "tests"},
+    )
+    (run_dir / "tests").mkdir()
+    (run_dir / "tests" / "test_ok.py").write_text(
+        "def test_ok():\n    assert True\n", encoding="utf-8"
+    )
+    plan_head = (
+        "| `task_id` | Роль | `REQ` | `depends_on` | `Allowed Files` | Команда проверки |\n"
+        "| :--- | :--- | :--- | :--- | :--- | :--- |\n"
+    )
+    spec = {
+        "template": "templates/verification.tmpl",
+        "resolved_path": "artifacts/verification/s4_build/verification.md",
+    }
+    order = {"run_id": "bf-fake", "stage": "s4_build", "task_id": None}
+
+    (run_dir / "artifacts" / "plan.md").write_text(
+        plan_head
+        + "| `TASK-001` | `12-fullstack-developer` | `REQ-001` | `-` | `tests/test_ok.py` | "
+        "`python3 -m pytest -q tests` |\n",
+        encoding="utf-8",
+    )
+    stage_text = _verification_report(spec, order, run_dir, [], "PASS")
+    assert "### Проверка 4: тесты продукта" in stage_text
+    assert "- Код возврата: `DEFERRED_TO_HOST`" not in stage_text
+
+    (run_dir / "artifacts" / "plan.md").write_text(
+        plan_head
+        + "| `TASK-001` | `12-fullstack-developer` | `REQ-001` | `-` | `tests/test_ok.py` | "
+        "`Unity -batchmode -runTests` |\n",
+        encoding="utf-8",
+    )
+    stage_missing = _verification_report(spec, order, run_dir, [], "PASS")
+    assert "- Код возврата: `DEFERRED_TO_HOST`" not in stage_missing
+    assert "### Проверка 4" not in stage_missing
+
+    task_missing = _verification_report(
+        spec, {**order, "task_id": "TASK-001"}, run_dir, [], "PASS"
+    )
+    assert "DEFERRED_TO_HOST" in task_missing
+
+
 def test_a_deferred_check_does_not_count_toward_the_three(tmp_path):
     path = tmp_path / "verification.md"
     path.write_text(

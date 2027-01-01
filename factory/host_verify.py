@@ -674,9 +674,12 @@ def replay_report(  # noqa: C901
             continue
         assert exit_code is not None
         if check.exit_code is None:
-            result.errors.append(
-                f"verification check {check.number} ({command}): "
-                "the report has no valid exit code to compare"
+            # The check was deferred to the host (its tool is absent in the
+            # sandbox — e.g. the Unity Editor).  The host runs it before the
+            # release gate; it never counts as replay evidence here.
+            result.evidence.append(
+                f"verification check {check.number} ({command}): deferred to host, "
+                "not replayed here"
             )
             continue
         if exit_code != check.exit_code:

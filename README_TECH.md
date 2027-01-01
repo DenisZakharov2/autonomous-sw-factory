@@ -2,11 +2,11 @@
 
 [![CI](https://github.com/DenisZakharov2/autonomous-sw-factory/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/DenisZakharov2/autonomous-sw-factory/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-1.3.5-blue.svg)](https://github.com/DenisZakharov2/autonomous-sw-factory/releases/tag/v1.3.5)
+[![Version](https://img.shields.io/badge/version-1.3.6-blue.svg)](https://github.com/DenisZakharov2/autonomous-sw-factory/releases/tag/v1.3.6)
 
 [Обзор для пользователей: README.md](README.md) · [English README](README.en.md) · [Лицензия](LICENSE) · [Пример прогона](examples/nano-todo/) · [Архитектурный обзор (EN)](TECHNICAL_README.md) · [Быстрый старт](docs/quickstart.md) · [Backup и restore](docs/backup-restore.md)
 
-**Версия 1.3.5.**
+**Версия 1.3.6.**
 
 Этот файл содержит полную техническую версию основного `README.md` для разработчиков, инженеров по безопасности, интеграторов и пользователей CLI/Docker. Простой гайд для не-программистов вынесен в [README.md](README.md).
 

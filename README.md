@@ -2,11 +2,11 @@
 
 [![CI](https://github.com/DenisZakharov2/autonomous-sw-factory/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/DenisZakharov2/autonomous-sw-factory/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-1.3.5-blue.svg)](https://github.com/DenisZakharov2/autonomous-sw-factory/releases/tag/v1.3.5)
+[![Version](https://img.shields.io/badge/version-1.3.6-blue.svg)](https://github.com/DenisZakharov2/autonomous-sw-factory/releases/tag/v1.3.6)
 
 [Для разработчиков: README_TECH.md](README_TECH.md) · [English README](README.en.md) · [Пример проекта](examples/nano-todo/) · [Лицензия](LICENSE)
 
-**Версия 1.3.5.**
+**Версия 1.3.6.**
 
 ## Что это такое простыми словами
 
@@ -39,7 +39,7 @@
 Скопируйте этот текст и замените фразу в квадратных скобках на свою идею:
 
 ```text
-Используй этот репозиторий Autonomous Software Factory (v1.3.5) как свой
+Используй этот репозиторий Autonomous Software Factory (v1.3.6) как свой
 пошаговый регламент и набор инструкций.
 
 Прочитай AGENTS.md и docs/quickstart.md (для нового проекта) или правила

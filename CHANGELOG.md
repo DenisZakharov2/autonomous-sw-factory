@@ -4,6 +4,37 @@ All notable changes are recorded here. From `1.0.0` the project follows Semantic
 
 ---
 
+## [1.3.6] - 2027-01-01
+
+Консолидация исправлений живого brownfield-прогона, UX-01/BRF-01 и гигиены конфигурации.
+
+### Live brownfield run fixes (LIR-01..09, `0bf1eb4`)
+- **LIR-01:** brownfield shrinkage guard подключён к stage/worktree promotion; деструктивное сокращение существующих файлов блокируется.
+- **LIR-02:** `exit 127` и симлинки в `bwrap` диагностируются отдельно и не засчитываются как `PASS`.
+- **LIR-03:** каталог `~/.config/systemd/user` маскируется tmpfs вместо `/dev/null`.
+- **LIR-04:** `~/.hermes/installs` монтируется rw автоматически.
+- **LIR-05:** регрессионный тест инварианта `restore_drill_passed` (инвариант сохранялся после записи в журнал).
+- **LIR-06:** fallback `reasoning_effort` для `deepseek/deepseek-v4.1-flash-1214`.
+- **LIR-07:** статус необязательного `operator.yaml` в выводе `factory doctor`.
+- **LIR-08:** предупреждение `--tests-dir` при `factory init`.
+- **LIR-09:** документация по тяжёлым хост-тулчейнам.
+
+### PR #56 (`6968aaa`)
+- **FACTORY_ROOT / sandbox:** проброс `FACTORY_ROOT` в `sandbox_env` и read-only bind resolved project root внутри `bwrap`.
+- **DEFERRED_TO_HOST:** отложенные проверки хостовых тулчейнов в task-отчётах; host replay их пропускает, stage-отчёт defer не использует.
+- **host_verify:** brownfield replay выполняется из корня проекта (`_replay_cwd`).
+- **restore-drill:** восстановление выполняется во временном каталоге `mktemp -d` (tmpfs), вне staging и лимита promote 64 МиБ.
+
+### PR #57 (UX-01, BRF-01)
+- **UX-01:** шаблон человекочитаемой сводки для всех человеческих гейтов greenfield и brownfield (`gate_s_in`, `gate_s00`, `gate_s0`, `gate_s1`, `gate_s7`, `gate_s9`) в `00-orchestrator.md`, `PLAYBOOK.md`, `README.md`.
+- **BRF-01:** синхронизация `BROWNFIELD_PROTOCOL.md`: `mktemp -d` в restore drill и предупреждение про Unity `-runTests`/`-quit`.
+
+### Гигиена конфигурации
+- Удалён проектный `scripts/validate_gamedata.py` из дефолтного `verify_commands` в `factory/budget.yaml` (проектные валидаторы — в `operator.yaml`).
+- Игровые примеры в `host_verify.py`, `sandbox.py`, `README_TECH.md` и тестовых фикстурах заменены нейтральными.
+
+---
+
 ## [1.3.4] — 2026-12-28
 
 Закрытие полного code review `autonomous-sw-factory` v1.3.3 (батчи 1–5, 48 находок), выполнено волнами 1–5; регрессионные тесты — `tests/test_audit_v133.py` (волна 1) и `tests/test_audit_wave2.py` … `tests/test_audit_wave5.py`.

@@ -865,7 +865,7 @@ def test_real_executors_default_to_the_sandbox():
     assert getattr(_build_executor(args), "sandbox", False) is False
 
 
-def test_sandbox_env_drops_factory_control_variables():
+def test_sandbox_env_keeps_only_factory_root_control_variable():
     env = sandbox_env(
         {
             "FACTORY_ROOT": "/repo",
@@ -877,7 +877,9 @@ def test_sandbox_env_drops_factory_control_variables():
             "LC_ALL": "C",
         }
     )
-    assert "FACTORY_ROOT" not in env
+    # `factory verify` runs inside the sandbox and resolves root artifacts
+    # (skills-lock.json) against FACTORY_ROOT; the other control vars stay out.
+    assert env["FACTORY_ROOT"] == "/repo"
     assert "FACTORY_RUNS_ROOT" not in env
     assert "FACTORY_HERMES_MODEL" not in env
     assert "PYTHONPATH" not in env

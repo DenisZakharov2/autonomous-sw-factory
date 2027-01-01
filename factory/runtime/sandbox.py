@@ -315,11 +315,17 @@ def sandbox_env(base: dict[str, str] | None = None) -> dict[str, str]:
     """
     env = os.environ if base is None else base
     allowed = ENV_ALLOWED | (ENV_ALLOWED_WINDOWS if os.name == "nt" else frozenset())
-    return {
+    result = {
         key: value
         for key, value in env.items()
         if key in allowed or key.startswith(ENV_ALLOWED_PREFIXES)
     }
+    # The verifier runs `factory verify` inside the sandbox and project-root
+    # artifacts (skills-lock.json) resolve against FACTORY_ROOT, so that one
+    # path is passed through.  The other FACTORY_* control variables stay out.
+    if env.get("FACTORY_ROOT"):
+        result["FACTORY_ROOT"] = env["FACTORY_ROOT"]
+    return result
 
 
 def _mask_scope_roots(home: Path) -> tuple[Path, ...]:
@@ -811,6 +817,23 @@ def sandbox_command(  # noqa: C901
     # `constraints.md`) to the executor.  A declared path is now replaced by a
     # staging copy instead, so a rename stays inside the directory it was
     # given and the run root keeps its mode.
+    # The target repository must stay readable inside the sandbox even when it
+    # lives outside $HOME behind a symlink: brownfield executors read the
+    # existing sources and the verifier reads project-root artifacts
+    # (skills-lock.json).  A repo under $HOME is already covered by the home
+    # read-only bind; mount the resolved real path so a symlinked location
+    # (FACTORY_ROOT -> /run/media/...) is visible where the link points.
+    from ..config import project_root
+
+    project = project_root().resolve()
+    home_resolved = home.resolve()
+    if (
+        project.is_dir()
+        and project != run
+        and project != home_resolved
+        and project not in home_resolved.parents
+    ):
+        args.extend(["--ro-bind", str(project), str(project)])
     args.extend(["--ro-bind", str(run), str(run)])
     for item in read_only:
         readonly = Path(item).expanduser()

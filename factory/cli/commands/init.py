@@ -6,6 +6,7 @@ import os
 import sys
 from pathlib import Path
 
+from ...config import project_root
 from ...engine import init_run
 from ..common import _print_json, _runs_root
 
@@ -68,12 +69,28 @@ def _artifact_paths_from_args(args: argparse.Namespace) -> dict[str, str] | None
     return overrides or None
 
 
+def _warn_default_project_root(mode: str, *, base: Path | None = None) -> None:
+    """Warn when project-root artifacts would resolve to the factory repo."""
+    if mode != "brownfield" or os.environ.get("FACTORY_ROOT", "").strip():
+        return
+    cwd = (Path.cwd() if base is None else base).resolve()
+    default = project_root().resolve()
+    if cwd == default:
+        return
+    print(
+        f"WARNING: FACTORY_ROOT is not set; project-level artifacts (skills-lock.json) "
+        f"resolve to {default}, not {cwd}. Export FACTORY_ROOT={cwd} for this repository.",
+        file=sys.stderr,
+    )
+
+
 def cmd_init(args: argparse.Namespace) -> int:
     _warn_missing_tests_dir(
         args.mode,
         getattr(args, "src_dir", None),
         getattr(args, "tests_dir", None),
     )
+    _warn_default_project_root(args.mode)
     run_dir, state, event = init_run(
         args.run_id,
         args.mode,

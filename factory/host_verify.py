@@ -556,7 +556,7 @@ def _replay_cwd(run_dir: Path) -> Path:
 
     A greenfield run keeps its product inside the run directory.  A brownfield
     run edits a project that lives in its own tree: the verifier stands at the
-    repository root when it runs `python3 scripts/validate_gamedata.py` or the
+    repository root when it runs `python3 scripts/validate_data.py` or the
     project's tests, and a replay from `runs/<run_id>` (two levels below) would
     turn that honest command into "No such file or directory".
     """

@@ -754,7 +754,7 @@ def sandbox_command(  # noqa: C901
 
     project = project_root().resolve()
     # A brownfield replay runs the report's command from the project root: the
-    # repository is what its checks describe (`python3 scripts/validate_gamedata.py`,
+    # repository is what its checks describe (`python3 scripts/validate_data.py`,
     # the project's own tests), not `runs/<run_id>` two levels below it.  The
     # root is mounted read-only below, so it is a legal working directory.
     from_project_root = work == project and project.is_dir()

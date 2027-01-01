@@ -25,6 +25,39 @@ from .verification import (
 )
 
 
+def _producer_submitted_since_rejection(run_dir: Path, stage_id: str) -> bool:
+    """True when a producer submission followed the latest FAIL gate decision.
+
+    A rejection makes the verifier's report stale by itself, so staleness alone
+    cannot tell "producer still owes a rework" from "producer fixed the bytes,
+    verify them again".  The journal answers it: a non-verifier ARTIFACT_SUBMIT
+    after the rejecting GATE_DECISION means the rework has landed.
+    """
+    log = run_dir / "blackbox.jsonl"
+    if not log.is_file():
+        return False
+    from ..journal import read_events
+
+    reject_seq = 0
+    submit_seq = 0
+    for event in read_events(log):
+        if str(event.get("stage") or "") != stage_id:
+            continue
+        seq = int(event.get("seq") or 0)
+        if event.get("event_type") == "GATE_DECISION":
+            if (
+                not event.get("task_id")
+                and str((event.get("verdict") or {}).get("status")) == "FAIL"
+            ):
+                reject_seq = max(reject_seq, seq)
+        elif (
+            event.get("event_type") == "ARTIFACT_SUBMIT"
+            and str(event.get("role") or "") != VERIFIER
+        ):
+            submit_seq = max(submit_seq, seq)
+    return reject_seq > 0 and submit_seq > reject_seq
+
+
 def _check_stage_artifact_owners(
     run_dir: Path,
     stage: dict[str, Any],
@@ -334,14 +367,19 @@ def _stage_work_order(
             "--approver human:<id> --evidence <text>"
         )
     elif status == "review":
-        errors = validate_stage(
-            run_dir, stage, registry, state["tasks"], verification_policy=policy
+        # Split the review validation: the verifier's own report is checked by
+        # `report_errors` / `_report_is_current` below and only the verifier
+        # may rewrite it.  A deterministic error in a producer artifact sends
+        # the stage back to the producer; an invalid or stale verification
+        # report goes to the verifier.
+        producer_errors = validate_stage(
+            run_dir, stage, registry, state["tasks"], verification_policy=None
         )
-        if errors:
+        if producer_errors:
             action = "produce"
             instructions = (
                 "Artifacts are submitted but deterministic validation fails: "
-                + "; ".join(errors[:3])
+                + "; ".join(producer_errors[:3])
             )
             next_command = f"factory verify --run-id {run_id} --stage {stage['id']}"
             pending = _pending_artifacts(run_dir, state, stage, pipeline, registry)
@@ -375,10 +413,14 @@ def _stage_work_order(
         # A rejected gate sends the stage back to its producer: re-verifying the
         # same bytes cannot flip the rejection, so the producer goes first and
         # the verifier runs again only after a new submission makes the report
-        # stale (GATE_REJECTED sets it stale by itself).
+        # stale (GATE_REJECTED sets it stale by itself, hence the journal
+        # lookup instead of the report-freshness flag alone).
+        rework_due = gate.get("status") == "rejected" and not _producer_submitted_since_rejection(
+            run_dir, str(stage["id"])
+        )
         if (
             declares_witness
-            and gate.get("status") != "rejected"
+            and not rework_due
             and not producer_pending
             and not producer_errors
             and verify_due

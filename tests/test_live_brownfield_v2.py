@@ -137,3 +137,68 @@ def test_feedback_hands_gate_rejection_evidence_to_the_producer(tmp_path):
     (tmp_path / "blackbox.jsonl").write_text(json.dumps(event) + "\n", encoding="utf-8")
     notes = _feedback(tmp_path, stage_id="s3_plan")
     assert notes and "plan task TASK-006 cannot be owned by the verifier" in notes[0]
+
+
+def test_review_routes_invalid_report_to_verifier_not_producer(tmp_path, monkeypatch):
+    import factory.engine.work_order as wo
+    from factory.config import load_pipeline
+
+    stage = {
+        "id": "s3_plan",
+        "title": "Plan",
+        "roles": ["04-team-lead", "02-independent-verifier"],
+        "artifacts": ["plan", "verification"],
+        "gate": {"id": "gate_s3", "approvers": ["02-independent-verifier"]},
+    }
+    specs = [
+        {"id": "plan", "path": "artifacts/plan.md", "owner": "04-team-lead", "resolved_path": "artifacts/plan.md"},
+        {"id": "verification", "path": "artifacts/verification/s3_plan/verification.md", "owner": "02-independent-verifier", "report": "verification", "resolved_path": "artifacts/verification/s3_plan/verification.md"},
+    ]
+    state = {
+        "mode": "brownfield",
+        "verification_policy": "role",
+        "stage_status": {"s3_plan": "review"},
+        "gate_status": {"gate_s3": {"status": "pending", "approvals": [], "rejections": []}},
+        "tasks": {},
+    }
+    registry = {"artifacts": {"verification": {"id": "verification"}}}
+    monkeypatch.setattr(wo, "stage_artifacts", lambda *a, **k: list(specs))  # noqa: ARG005
+    monkeypatch.setattr(wo, "_pending_artifacts", lambda *a, **k: [])  # noqa: ARG005
+    monkeypatch.setattr(wo, "_report_is_current", lambda *a, **k: True)  # noqa: ARG005
+    monkeypatch.setattr(
+        wo, "verification_report",
+        lambda *a, **k: (tmp_path / "verification.md", ["verification.md: check 1 has no 'Вывод:' field"], "PASS", "x"),  # noqa: ARG005
+    )
+    errors_seen: list[str] = []
+
+    def fake_validate(*args, **kwargs):
+        errors_seen.append(kwargs.get("verification_policy"))
+        return ["plan.md does not cover REQ-002"] if kwargs.get("verification_policy") is None else ["bad report"]
+
+    monkeypatch.setattr(wo, "validate_stage", fake_validate)
+
+    order = wo._stage_work_order(tmp_path, "run-01", state, stage, load_pipeline(), registry)
+    assert order["action"] == "produce"
+    assert order["next_role"] == "04-team-lead"
+
+    # Producer artifacts pass; only the verification report is invalid.
+    monkeypatch.setattr(wo, "validate_stage", lambda *a, **k: [])  # noqa: ARG005
+    order = wo._stage_work_order(tmp_path, "run-01", state, stage, load_pipeline(), registry)
+    assert order["action"] == "verify"
+
+
+def test_producer_submission_after_rejection_marks_rework_landed(tmp_path):
+    import json
+
+    from factory.engine.work_order import _producer_submitted_since_rejection
+
+    events = [
+        {"seq": 1, "event_type": "GATE_DECISION", "stage": "s3_plan", "task_id": None, "verdict": {"status": "FAIL"}},
+        {"seq": 2, "event_type": "ARTIFACT_SUBMIT", "stage": "s3_plan", "role": "02-independent-verifier"},
+    ]
+    log = tmp_path / "blackbox.jsonl"
+    log.write_text("\n".join(json.dumps(e) for e in events) + "\n", encoding="utf-8")
+    assert _producer_submitted_since_rejection(tmp_path, "s3_plan") is False
+    events.append({"seq": 3, "event_type": "ARTIFACT_SUBMIT", "stage": "s3_plan", "role": "04-team-lead"})
+    log.write_text("\n".join(json.dumps(e) for e in events) + "\n", encoding="utf-8")
+    assert _producer_submitted_since_rejection(tmp_path, "s3_plan") is True

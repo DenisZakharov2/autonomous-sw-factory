@@ -209,7 +209,10 @@ def _verification_report(
     }
     text = PLACEHOLDER_RE.sub(lambda match: values.get(match.group(1), "n/a"), template)
     text = text.replace("PASS | FAIL", verdict)
-    if verdict == "PASS" and not task_id and os.name == "posix":
+    if verdict == "PASS" and task_id and os.name == "posix":
+        # A task report may honestly defer a check its sandbox cannot run
+        # (e.g. the Unity Editor).  A stage report runs in the sandbox it
+        # audits and may not defer anything: keep its three checks only.
         block = _product_check_block(run_dir)
         if block:
             text = text.replace("\n## 3. Вердикт", block + "\n## 3. Вердикт", 1)

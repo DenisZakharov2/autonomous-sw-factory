@@ -85,7 +85,7 @@ def _plan_check_command(run_dir: Path) -> str:
     return ""
 
 
-def _product_check_block(run_dir: Path) -> str:
+def _product_check_block(run_dir: Path, *, allow_deferred: bool = True) -> str:
     """The product's own test run, claimed verbatim, so the host can replay it.
 
     The fake has no model, but it can run a command as well as one.  A stage
@@ -114,6 +114,25 @@ def _product_check_block(run_dir: Path) -> str:
         command = shlex.split(claim)
         if command[0] in {"python", "python3"}:
             command[0] = sys.executable
+        from shutil import which
+        if not which(command[0]):
+            if not allow_deferred:
+                # A stage report runs in the sandbox it audits and cannot
+                # defer a check to the host; omit the block instead.
+                return ""
+            # The tool this plan check needs (e.g. the Unity Editor) is not
+            # installed in this sandbox.  Report it honestly as deferred to the
+            # host instead of dying with FileNotFoundError and burning the
+            # whole step on a 900 s timeout.
+            return (
+                "\n### Проверка 4: команда проверки задачи из `plan.md`\n\n"
+                f"- Команда: `{claim}`\n"
+                f"- Код возврата: `DEFERRED_TO_HOST`\n"
+                "- Вывод:\n\n"
+                "```text\n"
+                f"в песочнице исполнителя нет `{command[0]}`; прогон на хосте перед gate_s7\n"
+                "```\n\n"
+            )
     else:
         tests = [
             path
@@ -194,8 +213,12 @@ def _verification_report(
     }
     text = PLACEHOLDER_RE.sub(lambda match: values.get(match.group(1), "n/a"), template)
     text = text.replace("PASS | FAIL", verdict)
-    if verdict == "PASS" and not task_id and os.name == "posix":
-        block = _product_check_block(run_dir)
+    if verdict == "PASS" and os.name == "posix":
+        # A task report may honestly defer a check its sandbox cannot run
+        # (e.g. the Unity Editor).  A stage report runs in the sandbox it
+        # audits and may not defer anything; when the tool exists it still
+        # carries the real product check so host replay can verify its PASS.
+        block = _product_check_block(run_dir, allow_deferred=bool(task_id))
         if block:
             text = text.replace("\n## 3. Вердикт", block + "\n## 3. Вердикт", 1)
     return text.rstrip() + "\n"

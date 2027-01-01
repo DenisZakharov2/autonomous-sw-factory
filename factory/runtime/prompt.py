@@ -308,11 +308,16 @@ def build_prompt(  # noqa: C901
             build_roles = effective_roles(
                 pipeline, state["mode"], find_stage(pipeline, "s4_build")
             )
+            # The verifier never owns a plan task: `_validate_plan_graph`
+            # rejects it at the gate, so offering it as an owner role only
+            # produces a plan the gate refuses.
+            owner_roles = [role for role in build_roles if role != "02-independent-verifier"]
             lines.append(
                 "Колонка роли в таблице `plan.md` должна содержать только роли, "
                 f"активные на `s4_build` в режиме `{state['mode']}`: "
-                + ", ".join(f"`{role}`" for role in build_roles)
-                + ". Роль, которая писала план, не обязана исполнять задачи. "
+                + ", ".join(f"`{role}`" for role in owner_roles)
+                + ". Роль `02-independent-verifier` не может владеть задачей плана. "
+                "Роль, которая писала план, не обязана исполнять задачи. "
                 "Пути в колонке `Allowed Files` — относительно каталога прогона, "
                 "без префикса `runs/<run_id>/`."
             )
@@ -533,9 +538,12 @@ def build_prompt(  # noqa: C901
     )
     if stage is not None and stage["id"] == "s_in":
         lines.append(
-            "- На `s_in` разрешено и требуется выполнять `git` и `tar` внутри каталога прогона: "
-            "бэкап-бандл, архив worktree и манифест кладутся в `backups/`, восстановление "
-            "проверяется во временном каталоге внутри прогона. Читать `.git` нужно, менять — нет."
+            "- На `s_in` разрешено и требуется выполнять `git` и `tar`: "
+            "бэкап-бандл, архив worktree и манифест кладутся в `backups/`. "
+            "Восстановление проверяется во временном каталоге `mktemp -d` в tmpfs песочницы "
+            "(`/tmp`) — это единственное исключение из запрета писать вне прогона: клон из "
+            "архива не попадает в staging и не упирается в лимит promote. "
+            "Читать `.git` нужно, менять — нет."
         )
     lines.append("")
     lines.append("# Формат ответа")

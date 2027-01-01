@@ -962,13 +962,16 @@ def _run_loop_impl(  # noqa: C901
             action == "produce"
             and not order.get("task_id")
             and not order.get("pending_artifacts")
+            and not order.get("feedback")
             and not evidence
         ):
             # Nothing is missing *by shape*, but the stage has rules of its own
             # (acceptance rows, REQ parity, the plan and task graphs).  If one
             # of them fails, a producer has work to do and the step must run;
             # submitting the same files again would loop forever and mint an
-            # ARTIFACT_SUBMIT per iteration.
+            # ARTIFACT_SUBMIT per iteration.  A rejection handed back as
+            # `feedback` is rework too: resubmitting unchanged bytes would
+            # silently skip the executor that has to read the note.
             current = load_state(run_dir)
             stage_errors = validate_stage(
                 run_dir,

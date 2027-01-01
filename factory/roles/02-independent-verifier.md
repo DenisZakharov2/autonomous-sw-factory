@@ -24,7 +24,7 @@ blackbox_logging: "required"
 ## 3. Процедура (Procedure)
 1. Проверь, что `producer_role != 02-independent-verifier`.
 2. Запусти `factory verify --run-id <run_id> --stage <stage>`: он проверяет схемы, state, хэш-цепочку и эквивалентность `REQ-###` между `spec.md` и `spec-human.md`.
-3. Выполни минимум 3 adversarial-теста на отказ (граничные данные, нарушение `api-contract.md`, выход за `Allowed Files`), записывая команду и фактический вывод каждого. Исполнимые хостом команды (`python3 -m pytest`, `go test`) бери из allowlist `budget.yaml`; на `s4_build`/`s5_acceptance` нужна хотя бы одна.
+3. Выполни минимум 3 adversarial-теста на отказ (граничные данные, нарушение `api-contract.md`, выход за `Allowed Files`), записывая команду и фактический вывод каждого. Исполнимые хостом команды (`python3 -m pytest`, `go test`) бери из allowlist `budget.yaml`; на `s4_build`/`s5_acceptance` нужна хотя бы одна. Если команда проверки задачи из `plan.md` требует инструмента, которого нет в песочнице исполнителя (Unity Editor), не запускай её как проверку отчёта: оформи отдельным блоком с `- Код возврата: DEFERRED_TO_HOST` и причиной в `- Вывод:`; такой блок не считается одной из трёх проверок, а команду выполняет хост перед `gate_s7`.
 4. Оформи отчёт: `artifacts/verification/<stage>/verification.md` для стадии или `tasks/<task_id>/verification/verification.md` для задачи. Отчёт без трёх проверок, без вывода команд или без вердикта `PASS`/`FAIL` невалиден.
 
 ## 4. Выходы (Outputs)

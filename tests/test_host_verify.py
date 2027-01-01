@@ -480,3 +480,27 @@ def test_run_reports_an_unusable_sandbox_as_infrastructure(tmp_path, monkeypatch
     assert output == ""
     assert problem is not None and problem.startswith("sandbox unavailable: loopback")
 
+
+def test_a_brownfield_replay_runs_from_the_project_root(tmp_path, monkeypatch):
+    """`runs/<run_id>` sits two levels below the repository a brownfield run
+    edits.  A verifier's `python3 scripts/...` command was run at the root —
+    replaying it from the run directory would fail an honest check."""
+    if not _works():
+        pytest.skip("bubblewrap cannot create a namespace here")
+    project = tmp_path / "Game"
+    (project / "scripts").mkdir(parents=True)
+    (project / "scripts" / "check.py").write_text("print('ok-27')\n", encoding="utf-8")
+    run = project / "runs" / "run-01"
+    run.mkdir(parents=True)
+    monkeypatch.setenv("FACTORY_ROOT", str(project))
+    monkeypatch.setattr("factory.state.load_state", lambda run_dir: {"mode": "brownfield"})  # noqa: ARG005
+    _replay_cfg(monkeypatch, commands=[["python3", "scripts/check.py"]])
+    report = _report(run / "verification.md", [
+        ("python3 scripts/check.py", 0, "ok-27"),
+        ("factory verify --run-id run-01 --stage s4_build", 0, "VERIFY OK"),
+        ("factory verify --run-id run-01 --stage s4_build", 0, "VERIFY OK"),
+    ])
+    result = replay_report(report, run)
+    assert result.ok, result.errors
+    assert result.executed == 1
+

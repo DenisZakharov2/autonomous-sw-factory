@@ -201,9 +201,11 @@ HERMES_HOME_PASSTHROUGH = ("cache", "logs", "installs")
 # `hermes` itself (and every Python the executor runs) unresolvable.  They are
 # bound back read-only: code, not operator credentials.
 HERMES_HOME_READ_ONLY = ("hermes-agent", "tools")
-# Systemd user sockets are masked inside bwrap; hide the gateway unit file so
+# Systemd user sockets are masked inside bwrap; hide the gateway unit so
 # Hermes does not invoke `systemctl --user` and fail with
-# `service_manager_unavailable`. Host files are never moved or modified.
+# `service_manager_unavailable`. Hermes tests unit existence with lstat(), so
+# a /dev/null bind over the file still counts as installed: mask the whole
+# unit directory with a tmpfs instead. Host files are never moved or modified.
 HERMES_SYSTEMD_UNIT_MASKS = (".config/systemd/user/hermes-gateway.service",)
 
 # The `factory/` package itself; binding its repository root would let an
@@ -313,11 +315,17 @@ def sandbox_env(base: dict[str, str] | None = None) -> dict[str, str]:
     """
     env = os.environ if base is None else base
     allowed = ENV_ALLOWED | (ENV_ALLOWED_WINDOWS if os.name == "nt" else frozenset())
-    return {
+    result = {
         key: value
         for key, value in env.items()
         if key in allowed or key.startswith(ENV_ALLOWED_PREFIXES)
     }
+    # The verifier runs `factory verify` inside the sandbox and project-root
+    # artifacts (skills-lock.json) resolve against FACTORY_ROOT, so that one
+    # path is passed through.  The other FACTORY_* control variables stay out.
+    if env.get("FACTORY_ROOT"):
+        result["FACTORY_ROOT"] = env["FACTORY_ROOT"]
+    return result
 
 
 def _mask_scope_roots(home: Path) -> tuple[Path, ...]:
@@ -500,7 +508,9 @@ def home_mask_args(  # noqa: C901
                     # fails on a read-only home.
                     args.extend(["--tmpfs", str(shared)])
         for unit_rel in HERMES_SYSTEMD_UNIT_MASKS:
-            append_mask(home / unit_rel)
+            unit_path = home / unit_rel
+            if unit_path.exists() or unit_path.is_symlink():
+                append_mask(unit_path.parent)
     # Code, not credentials: the Hermes checkout and the interpreters it
     # manages stay resolvable even when the rest of `~/.hermes` is masked —
     # otherwise every Python that lives there fails execvp inside the sandbox.
@@ -740,7 +750,15 @@ def sandbox_command(  # noqa: C901
 
     run = run_dir.resolve()
     work = (cwd.resolve() if cwd is not None else run)
-    if work != run and run not in work.parents:
+    from ..config import project_root
+
+    project = project_root().resolve()
+    # A brownfield replay runs the report's command from the project root: the
+    # repository is what its checks describe (`python3 scripts/validate_gamedata.py`,
+    # the project's own tests), not `runs/<run_id>` two levels below it.  The
+    # root is mounted read-only below, so it is a legal working directory.
+    from_project_root = work == project and project.is_dir()
+    if work != run and run not in work.parents and not from_project_root:
         raise RuntimeFailure(f"working directory escapes the run: {work}")
     home = Path.home()
     # argv[0] is the absolute bwrap path: under --executor-user this argv is
@@ -807,6 +825,21 @@ def sandbox_command(  # noqa: C901
     # `constraints.md`) to the executor.  A declared path is now replaced by a
     # staging copy instead, so a rename stays inside the directory it was
     # given and the run root keeps its mode.
+    # The target repository must stay readable inside the sandbox even when it
+    # lives outside $HOME behind a symlink: brownfield executors read the
+    # existing sources and the verifier reads project-root artifacts
+    # (skills-lock.json).  A repo under $HOME is already covered by the home
+    # read-only bind; mount the resolved real path so a symlinked location
+    # (FACTORY_ROOT -> /run/media/...) is visible where the link points.
+    # (project root already resolved above)
+    home_resolved = home.resolve()
+    if (
+        project.is_dir()
+        and project != run
+        and project != home_resolved
+        and project not in home_resolved.parents
+    ):
+        args.extend(["--ro-bind", str(project), str(project)])
     args.extend(["--ro-bind", str(run), str(run)])
     for item in read_only:
         readonly = Path(item).expanduser()

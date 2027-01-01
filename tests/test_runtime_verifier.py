@@ -8,6 +8,7 @@ scope, the report grammar, and the journal order.
 from __future__ import annotations
 
 import json
+import os
 import shutil
 from pathlib import Path
 
@@ -746,6 +747,111 @@ def test_the_task_verifier_is_told_to_write_exactly_one_word(build_run):
     assert order["action"] == "verify" and order["task_id"] == "TASK-001"
     assert "`- Вердикт:` line write exactly one word" in order["instructions"]
     assert "the task's own check command from `plan.md`" in order["instructions"]
+
+
+def test_a_plan_check_with_a_missing_tool_is_deferred_not_reported_as_127(build_run):
+    """Inside bwrap the Unity editor is not installed: a 127 check voids a PASS.
+
+    The verifier otherwise keeps rewriting the report against the validator
+    (the live brownfield run burned a 900 s step on exactly that loop) and
+    never reaches the three checks the validator does accept.
+    """
+    instructions = next_action("run-01", root=build_run.parent)["instructions"]
+    assert "exits 127 invalidates a PASS report" in instructions
+    assert "`- Код возврата: DEFERRED_TO_HOST`" in instructions
+    assert "does not count" in instructions
+
+
+DEFERRED_BLOCK = (
+    "### Проверка 4: команда проверки задачи из `plan.md`\n\n"
+    "- Команда: `Unity -batchmode -nographics -runTests -quit`\n"
+    "- Код возврата: `DEFERRED_TO_HOST`\n"
+    "- Вывод:\n\n"
+    "```text\n"
+    "в песочнице исполнителя нет Unity Editor; прогон на хосте перед gate_s7\n"
+    "```\n\n"
+)
+
+
+def _with_deferred_block(text: str) -> str:
+    head, tail = text.split("## 3. Вердикт", 1)
+    return head + DEFERRED_BLOCK + "## 3. Вердикт" + tail
+
+
+def test_a_task_report_may_defer_a_check_its_sandbox_cannot_run(tmp_path):
+    """A Unity plan command exits 127 in bwrap; a PASS needs an honest
+    'not runnable here' and three checks of its own."""
+    path = tmp_path / "verification.md"
+    path.write_text(
+        _with_deferred_block(verification_report_text("task TASK-001")), encoding="utf-8"
+    )
+    assert validate_verification_report(path, require_deterministic_check=False) == []
+    # A stage report runs in the sandbox it describes: no deferral there.
+    assert any(
+        "DEFERRED_TO_HOST" in error for error in validate_verification_report(path)
+    )
+
+
+@pytest.mark.skipif(os.name != "posix", reason="fake adds the product check block only on POSIX")
+def test_stage_report_keeps_the_real_product_check_but_never_defers(tmp_path):
+    """A stage PASS needs a replayable product check when the tool exists, and
+    it may not borrow the task-only DEFERRED_TO_HOST escape hatch."""
+    from factory.runtime.fake import _verification_report
+
+    run_dir, _, _ = init_run(
+        "bf-fake",
+        "brownfield",
+        root=tmp_path,
+        artifact_paths={"product_src": "src", "product_tests": "tests"},
+    )
+    (run_dir / "tests").mkdir()
+    (run_dir / "tests" / "test_ok.py").write_text(
+        "def test_ok():\n    assert True\n", encoding="utf-8"
+    )
+    plan_head = (
+        "| `task_id` | Роль | `REQ` | `depends_on` | `Allowed Files` | Команда проверки |\n"
+        "| :--- | :--- | :--- | :--- | :--- | :--- |\n"
+    )
+    spec = {
+        "template": "templates/verification.tmpl",
+        "resolved_path": "artifacts/verification/s4_build/verification.md",
+    }
+    order = {"run_id": "bf-fake", "stage": "s4_build", "task_id": None}
+
+    (run_dir / "artifacts" / "plan.md").write_text(
+        plan_head
+        + "| `TASK-001` | `12-fullstack-developer` | `REQ-001` | `-` | `tests/test_ok.py` | "
+        "`python3 -m pytest -q tests` |\n",
+        encoding="utf-8",
+    )
+    stage_text = _verification_report(spec, order, run_dir, [], "PASS")
+    assert "### Проверка 4: тесты продукта" in stage_text
+    assert "- Код возврата: `DEFERRED_TO_HOST`" not in stage_text
+
+    (run_dir / "artifacts" / "plan.md").write_text(
+        plan_head
+        + "| `TASK-001` | `12-fullstack-developer` | `REQ-001` | `-` | `tests/test_ok.py` | "
+        "`Unity -batchmode -runTests` |\n",
+        encoding="utf-8",
+    )
+    stage_missing = _verification_report(spec, order, run_dir, [], "PASS")
+    assert "- Код возврата: `DEFERRED_TO_HOST`" not in stage_missing
+    assert "### Проверка 4" not in stage_missing
+
+    task_missing = _verification_report(
+        spec, {**order, "task_id": "TASK-001"}, run_dir, [], "PASS"
+    )
+    assert "DEFERRED_TO_HOST" in task_missing
+
+
+def test_a_deferred_check_does_not_count_toward_the_three(tmp_path):
+    path = tmp_path / "verification.md"
+    path.write_text(
+        _with_deferred_block(verification_report_text("task TASK-001", checks=2)),
+        encoding="utf-8",
+    )
+    errors = validate_verification_report(path, require_deterministic_check=False)
+    assert any("does not count" in error for error in errors), errors
 
 
 @pytest.mark.skipif(not sandbox_usable(network=False), reason="host replay sandbox is not usable in this environment")

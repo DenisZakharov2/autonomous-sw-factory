@@ -551,6 +551,31 @@ def run_command(
     )
 
 
+def _replay_cwd(run_dir: Path) -> Path:
+    """Where the report's checks were run, as far as the host can tell.
+
+    A greenfield run keeps its product inside the run directory.  A brownfield
+    run edits a project that lives in its own tree: the verifier stands at the
+    repository root when it runs `python3 scripts/validate_gamedata.py` or the
+    project's tests, and a replay from `runs/<run_id>` (two levels below) would
+    turn that honest command into "No such file or directory".
+    """
+    from .errors import FactoryError
+
+    try:
+        from .state import load_state
+
+        state = load_state(run_dir)
+    except (FactoryError, OSError):
+        return run_dir
+    if str(state.get("mode") or "") != "brownfield":
+        return run_dir
+    from .config import project_root
+
+    root = project_root().resolve()
+    return root if root.is_dir() else run_dir
+
+
 def replay_report(  # noqa: C901
     report_path: Path,
     run_dir: Path,
@@ -653,12 +678,13 @@ def replay_report(  # noqa: C901
 
     # SEC-1A-08: run _run once per unique argv, validate every check against
     # the cached result.
+    cwd = _replay_cwd(run_dir)
     ran: dict[tuple[str, ...], tuple[int | None, str, str | None]] = {}
     for check, argv in planned:
         key = tuple(argv)
         command = " ".join(argv)
         if key not in ran:
-            exit_code, output, problem = _run(argv, run_dir, cfg["timeout_s"])
+            exit_code, output, problem = _run(argv, run_dir, cfg["timeout_s"], cwd)
             ran[key] = (exit_code, output, problem)
             result.executed += 1
         else:
@@ -674,9 +700,12 @@ def replay_report(  # noqa: C901
             continue
         assert exit_code is not None
         if check.exit_code is None:
-            result.errors.append(
-                f"verification check {check.number} ({command}): "
-                "the report has no valid exit code to compare"
+            # The check was deferred to the host (its tool is absent in the
+            # sandbox — e.g. the Unity Editor).  The host runs it before the
+            # release gate; it never counts as replay evidence here.
+            result.evidence.append(
+                f"verification check {check.number} ({command}): deferred to host, "
+                "not replayed here"
             )
             continue
         if exit_code != check.exit_code:
